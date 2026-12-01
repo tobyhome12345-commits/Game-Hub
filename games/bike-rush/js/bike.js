@@ -33,11 +33,11 @@ export const TUNING = {
   crouchTime: 0.28,
   coyote: 0.15, // seconds after leaving a lip you can still pop
   popBoost: 1.25, // lip pops are stronger than flat-ground hops
-  airSpinAccel: 24,
+  airSpinAccel: 26,
   airSpinMax: 6.8, // ~1 full spin per second
-  airFlipAccel: 20,
-  airFlipMax: 5.6,
-  airDamp: 4,
+  airFlipAccel: 24,
+  airFlipMax: 6.2,
+  airDamp: 7, // how quickly spins/flips stop when you let go
   landPitchMax: (50 * Math.PI) / 180,
   landYawMax: (65 * Math.PI) / 180,
   landImpactMax: 16,
@@ -48,6 +48,7 @@ export const TUNING = {
 const T = TUNING;
 const TAU = Math.PI * 2;
 const wrap = (a) => a - TAU * Math.round(a / TAU); // -> [-π, π]
+const ASSIST_RANGE = (55 * Math.PI) / 180; // landing help only kicks in this close
 
 export function createBike() {
   return {
@@ -312,7 +313,8 @@ function airStep(b, input, dt, trail, released) {
   if (Math.abs(spinIn) <= 0.1 && hs > 1.5) {
     const velYaw = Math.atan2(-b.vel.x, -b.vel.z);
     const err = wrap(velYaw - (b.heading + dYaw));
-    dYaw += err * Math.min(1, dt * 2.2);
+    // only fixes SMALL mistakes — it won't finish a spin for you
+    if (Math.abs(err) < ASSIST_RANGE) dYaw += err * Math.min(1, dt * 2.4);
   }
   if (Math.abs(flipIn) <= 0.1) {
     // line the bike up with the ground we're about to land on
@@ -325,7 +327,7 @@ function airStep(b, input, dt, trail, released) {
     const traj = Math.atan2(b.vel.y, Math.max(hs, 0.1)) * 0.75;
     const target = lerp(landing, traj, clamp((height - 2) / 6, 0, 1));
     const err = wrap(target - (b.pitch + dPitch));
-    dPitch += err * Math.min(1, dt * 3);
+    if (Math.abs(err) < ASSIST_RANGE) dPitch += err * Math.min(1, dt * 3);
   }
   b.heading += dYaw;
   b.yawAccum += dYaw;

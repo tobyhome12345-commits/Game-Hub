@@ -32,12 +32,12 @@ export function createDust() {
   ctx.fillRect(0, 0, 32, 32);
 
   const material = new PointsMaterial({
-    size: 0.9,
+    size: 0.6,
     map: new CanvasTexture(c),
     vertexColors: true,
     transparent: true,
     depthWrite: false,
-    opacity: 0.75,
+    opacity: 0.6,
   });
   // tiny shader tweak: each puff fades out on its own
   material.onBeforeCompile = (shader) => {
