@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0c14" />
+    <meta name="description" content="Bike Rush — bomb down a brand-new mountain trail every run. Jumps, flips, spins and big crashes." />
+    <title>Bike Rush · Game Hub</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚵</text></svg>" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <!-- ===== HUD (shown while riding) ===== -->
+    <div id="hud" class="hud" hidden>
+      <div class="hud-top">
+        <div class="chip-box time"><span id="time">0:00.0</span></div>
+        <div class="progress" aria-hidden="true">
+          <div class="progress-fill" id="progress-fill"></div>
+          <div id="progress-ticks"></div>
+          <div class="progress-dot" id="progress-dot">🚵</div>
+        </div>
+        <div class="chip-box score"><small>SCORE</small><span id="score">0</span></div>
+      </div>
+
+      <div class="combo" id="combo" hidden>
+        <div class="combo-mult" id="combo-mult">×2</div>
+        <div class="combo-pts" id="combo-pts">0</div>
+        <div class="combo-bar"><div id="combo-bar-fill"></div></div>
+      </div>
+
+      <div class="popups" id="popups"></div>
+      <div class="message" id="message"></div>
+
+      <div class="speed"><span id="speed">0</span><small>km/h</small></div>
+      <button class="pause-btn" id="pause-btn" type="button" aria-label="Pause">❚❚</button>
+    </div>
+
+    <!-- ===== Touch controls ===== -->
+    <div id="touch" class="touch" hidden>
+      <div class="stick" id="stick">
+        <div class="stick-label up">PEDAL · FLIP</div>
+        <div class="stick-label down">BRAKE · FLIP</div>
+        <div class="stick-knob" id="stick-knob"></div>
+      </div>
+      <button class="jump-btn" id="jump-btn" type="button">JUMP</button>
+    </div>
+
+    <!-- ===== Start menu ===== -->
+    <div class="screen" id="menu">
+      <div class="panel">
+        <a class="back" href="../../">← Hub</a>
+        <h1 class="title">BIKE<span>RUSH</span></h1>
+        <p class="trail-name" id="trail-name">Trail #00000</p>
+        <div class="bests">
+          <div><small>Best time (this trail)</small><strong id="best-time">—</strong></div>
+          <div><small>Best score</small><strong id="best-score">—</strong></div>
+        </div>
+        <div class="buttons">
+          <button class="btn primary" id="ride-btn" type="button">▶ Ride</button>
+          <button class="btn ghost" id="newtrail-btn" type="button">🎲 New trail</button>
+        </div>
+        <div class="controls keys">
+          <div><kbd>W</kbd><kbd>↑</kbd><span>Pedal · <em>air:</em> front flip</span></div>
+          <div><kbd>S</kbd><kbd>↓</kbd><span>Brake · <em>air:</em> backflip</span></div>
+          <div><kbd>A</kbd><kbd>D</kbd><span>Steer · <em>air:</em> spin</span></div>
+          <div><kbd class="wide">Space</kbd><span>Hold to crouch, let go to jump — time it at the lip!</span></div>
+          <div><kbd>R</kbd><span>Respawn</span><kbd>Esc</kbd><span>Pause</span><kbd>M</kbd><span>Sound</span></div>
+        </div>
+        <div class="controls touches">
+          <div><span class="dot">🕹️</span><span>Left stick: up = pedal, down = brake, sideways = steer. In the air it flips &amp; spins.</span></div>
+          <div><span class="dot">⤴️</span><span>Hold <b>JUMP</b> to crouch, let go to pop — time it at the lip!</span></div>
+        </div>
+        <p class="tip">Land with your wheels matching the slope. Spins must come all the way round!</p>
+      </div>
+    </div>
+
+    <!-- ===== Pause ===== -->
+    <div class="screen" id="pause" hidden>
+      <div class="panel small">
+        <h2>Paused</h2>
+        <div class="buttons column">
+          <button class="btn primary" id="resume-btn" type="button">▶ Resume</button>
+          <button class="btn ghost" id="restart-btn" type="button">↺ Restart run</button>
+          <button class="btn ghost" id="pause-newtrail-btn" type="button">🎲 New trail</button>
+          <button class="btn ghost" id="sound-btn" type="button">🔊 Sound: on</button>
+          <a class="btn ghost" href="../../">← Back to Hub</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Results ===== -->
+    <div class="screen" id="results" hidden>
+      <div class="panel">
+        <h2 class="finish-title">🏁 FINISHED!</h2>
+        <p class="trail-name" id="results-trail">Trail #00000</p>
+        <div class="stats">
+          <div><small>Time</small><strong id="r-time">0:00.0</strong><em class="new" id="r-time-new" hidden>NEW BEST!</em></div>
+          <div><small>Score</small><strong id="r-score">0</strong><em class="new" id="r-score-new" hidden>NEW BEST!</em></div>
+          <div><small>Crashes</small><strong id="r-crashes">0</strong></div>
+          <div><small>Best trick</small><strong id="r-trick">—</strong></div>
+        </div>
+        <div class="buttons">
+          <button class="btn primary" id="again-btn" type="button">↺ Ride again</button>
+          <button class="btn ghost" id="results-newtrail-btn" type="button">🎲 New trail</button>
+          <a class="btn ghost" href="../../">← Hub</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="countdown" id="countdown"></div>
+    <div class="fade" id="fade"></div>
+    <div class="rotate-hint" id="rotate-hint">📱↻ Turn your phone sideways for the best view</div>
+    <div class="loading" id="loading">Building your trail…</div>
+
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>
