@@ -248,6 +248,10 @@ $('again-btn').addEventListener('click', () => {
 });
 $('results-newtrail-btn').addEventListener('click', () => newTrail(randomSeed(), startRun));
 
+// After clicking a button, let go of keyboard focus — otherwise pressing
+// Space (jump!) would "click" that button again.
+document.addEventListener('click', (e) => e.target.closest?.('button')?.blur());
+
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && !game.paused && ['riding', 'countdown', 'crashed'].includes(game.state)) togglePause();
 });
@@ -613,4 +617,5 @@ window.__br = {
     cam.snap(camState());
   },
   features: () => trail.features.map((f) => ({ type: f.type, s0: f.s0, s1: f.s1 })),
+  drawStats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }),
 };

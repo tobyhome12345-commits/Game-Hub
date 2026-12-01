@@ -86,7 +86,15 @@ export function buildWorld(trail) {
       }
     }
   }
-  scene.add(...makeTrees(trees));
+  // trees are grouped in 250 m chunks so the ones behind you aren't drawn
+  const treeChunks = new Map();
+  for (const t of trees) {
+    const k = Math.floor(-t.z / 250);
+    if (!treeChunks.has(k)) treeChunks.set(k, []);
+    treeChunks.get(k).push(t);
+  }
+  const treeGeo = makeTreeGeometry();
+  for (const list of treeChunks.values()) scene.add(...makeTrees(list, treeGeo));
 
   const rocks = [];
   for (let s = trail.sMin + 5; s < trail.sMax - 5; s += 4) {
@@ -148,46 +156,57 @@ function makeSkyDome() {
 }
 
 function makeMountains(seed) {
+  // 2 layers x 16 peaks, drawn as 2 instanced meshes (2 draw calls)
   const rand = mulberry32(seed ^ 0x51ed);
   const group = new Group();
   const geo = new ConeGeometry(1, 1, 6, 1);
   geo.translate(0, 0.5, 0);
+  const o = new Object3D();
   for (let layer = 0; layer < 2; layer++) {
-    const mat = new MeshBasicMaterial({
-      color: layer === 0 ? '#9fb6cf' : '#b7c9dc',
-      fog: false,
-      depthWrite: false,
-    });
     const count = 16;
+    const mesh = new InstancedMesh(
+      geo,
+      new MeshBasicMaterial({ color: layer === 0 ? '#9fb6cf' : '#b7c9dc', fog: false, depthWrite: false }),
+      count,
+    );
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + rand() * 0.3 + layer * 0.2;
       const dist = layer === 0 ? 240 : 285;
-      const m = new Mesh(geo, mat);
       // tall cones with their base far below, so they never look like they float
       const h = 160 + lerp(35, 85, rand()) * (layer === 0 ? 1 : 1.3);
-      m.scale.set(lerp(105, 160, rand()), h, lerp(105, 160, rand()));
-      m.position.set(Math.cos(a) * dist, -185, Math.sin(a) * dist);
-      m.rotation.y = rand() * 6.3;
-      m.renderOrder = -1 - layer;
-      group.add(m);
+      o.scale.set(lerp(105, 160, rand()), h, lerp(105, 160, rand()));
+      o.position.set(Math.cos(a) * dist, -185, Math.sin(a) * dist);
+      o.rotation.set(0, rand() * 6.3, 0);
+      o.updateMatrix();
+      mesh.setMatrixAt(i, o.matrix);
     }
+    mesh.frustumCulled = false;
+    mesh.renderOrder = -1 - layer;
+    group.add(mesh);
   }
   return group;
 }
 
-function makeTrees(list) {
-  const trunkGeo = new CylinderGeometry(0.16, 0.24, 2.2, 6);
-  trunkGeo.translate(0, 1.1, 0);
+function makeTreeGeometry() {
+  const trunk = new CylinderGeometry(0.16, 0.24, 2.2, 6);
+  trunk.translate(0, 1.1, 0);
   const a = new ConeGeometry(1.7, 3.6, 7);
   a.translate(0, 3.4, 0);
   const b = new ConeGeometry(1.25, 2.8, 7);
   b.translate(0, 5.0, 0);
   const c = new ConeGeometry(0.75, 1.9, 7);
   c.translate(0, 6.3, 0);
-  const leafGeo = mergeGeometries([a, b, c]);
+  return {
+    trunk,
+    leaves: mergeGeometries([a, b, c]),
+    trunkMat: new MeshLambertMaterial({ color: '#6b4a2e', flatShading: true }),
+    leafMat: new MeshLambertMaterial({ color: '#ffffff', flatShading: true }),
+  };
+}
 
-  const trunks = new InstancedMesh(trunkGeo, new MeshLambertMaterial({ color: '#6b4a2e', flatShading: true }), list.length);
-  const leaves = new InstancedMesh(leafGeo, new MeshLambertMaterial({ color: '#ffffff', flatShading: true }), list.length);
+function makeTrees(list, g) {
+  const trunks = new InstancedMesh(g.trunk, g.trunkMat, list.length);
+  const leaves = new InstancedMesh(g.leaves, g.leafMat, list.length);
   const o = new Object3D();
   const col = new Color();
   const dark = new Color('#2f6b35');
