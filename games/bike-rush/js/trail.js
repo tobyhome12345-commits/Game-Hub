@@ -115,7 +115,7 @@ export function createTrail(seed) {
     f.s1 = s + f.len;
     for (const m of f.lips) markers.push({ s: s + m, type: f.type });
     features.push(f);
-    s += f.len + range(38, 85) * lerp(1.1, 0.75, p);
+    s += f.len + range(48, 95) * lerp(1.1, 0.85, p);
   }
 
   function makeRollers(size) {
@@ -130,19 +130,15 @@ export function createTrail(seed) {
     };
   }
 
+  // A curved ramp (like a slice of a circle) ending at the lip
   function kicker(height, lipSlope) {
-    let lk = range(5.5, 8);
-    let pw = (lipSlope * lk) / height;
-    if (pw < 1.6) {
-      lk = (1.6 * height) / lipSlope;
-      pw = 1.6;
-    }
-    return { lk, pw };
+    const pw = 2;
+    return { lk: (pw * height) / lipSlope, pw };
   }
 
   function makeTable(size) {
     const H = range(1.0, 1.6) * size;
-    const lipSlope = range(0.55, 0.72);
+    const lipSlope = range(0.5, 0.68);
     const { lk, pw } = kicker(H, lipSlope);
     const deck = range(3, 6.5) * size;
     const land = H * range(2.3, 2.8);
@@ -179,7 +175,7 @@ export function createTrail(seed) {
 
   function makeGap(size) {
     const H = range(1.2, 1.55) * size;
-    const lipSlope = range(0.62, 0.78);
+    const lipSlope = range(0.58, 0.72);
     const { lk, pw } = kicker(H, lipSlope);
     const face = 0.9;
     const pit = -0.3;
@@ -249,7 +245,6 @@ export function createTrail(seed) {
       const nearBumps = 1 - smoothstep(18, 24, ad);
       if (nearBumps > 0) y += rough * nearBumps * 0.22 * noise2(x / 3.5, z / 3.5, nSeed + 50);
     }
-    y += 0.03 * noise2(x / 1.7, z / 1.7, nSeed + 90); // tiny dirt texture
     return y;
   }
 

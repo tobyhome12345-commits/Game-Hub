@@ -62,10 +62,10 @@ export function buildWorld(trail) {
   // ---------- trees + rocks ----------
   const rand = mulberry32(trail.seed ^ 0x9e3779b9);
   const buckets = new Map();
-  const addCollider = (x, z, r) => {
+  const addCollider = (x, z, r, type) => {
     const b = Math.floor(-z / BUCKET);
     if (!buckets.has(b)) buckets.set(b, []);
-    buckets.get(b).push({ x, z, r });
+    buckets.get(b).push({ x, z, r, type });
   };
 
   const trees = [];
@@ -82,7 +82,7 @@ export function buildWorld(trail) {
         if (rand() > chance) continue;
         const scale = lerp(0.75, 1.45, rand());
         trees.push({ x, z, y: trail.heightAt(x, z) - 0.15, scale, tint: rand(), rot: rand() * 6.3 });
-        addCollider(x, z, 0.32 * scale);
+        addCollider(x, z, 0.32 * scale, 'tree');
       }
     }
   }
@@ -98,13 +98,13 @@ export function buildWorld(trail) {
       const z = -s;
       const size = lerp(0.35, 1.3, Math.pow(rand(), 1.7));
       rocks.push({ x, z, y: trail.heightAt(x, z) - size * 0.25, size, rot: rand() * 6.3, squash: lerp(0.55, 0.9, rand()) });
-      if (size > 0.5) addCollider(x, z, size * 0.85);
+      if (size > 0.5) addCollider(x, z, size * 0.85, 'rock');
     }
   }
   scene.add(makeRocks(rocks));
 
   // ---------- gates ----------
-  scene.add(makeGate(trail, 3, 'BIKE RUSH', '#ff5e3a', '#ffb02e'));
+  scene.add(makeGate(trail, 10, 'BIKE RUSH', '#ff5e3a', '#ffb02e'));
   trail.checkpoints.forEach((s, i) =>
     scene.add(makeGate(trail, s, `CHECKPOINT ${i + 1}`, '#1f8fff', '#00c2ff')),
   );

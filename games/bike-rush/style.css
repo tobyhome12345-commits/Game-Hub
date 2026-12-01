@@ -593,6 +593,15 @@ body.touch-mode .controls.keys {
   color: var(--muted);
 }
 
+/* on wide screens the menu sits on the left so you can see your rider */
+@media (min-width: 1000px) {
+  #menu {
+    justify-items: start;
+    padding-left: 6vw;
+    background: linear-gradient(90deg, rgba(10, 12, 24, 0.6), rgba(10, 12, 24, 0.05) 70%);
+  }
+}
+
 /* ---------- overlays ---------- */
 .countdown {
   position: fixed;
