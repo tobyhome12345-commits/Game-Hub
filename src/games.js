@@ -4,16 +4,14 @@
 //
 //  Every object below becomes a card on the home page.
 //
-//  Right now every game is a placeholder (status: 'coming-soon'),
-//  so clicking a card only shows a "coming soon" message.
+//  Cards with status 'coming-soon' only show a "coming soon" message.
+//  Cards with status 'playable' open their game page.
 //
-//  HOW TO TURN A PLACEHOLDER INTO A REAL GAME LATER:
-//    1. Build the game in its own folder, e.g. src/games/bike-rush/
-//    2. Change its status to 'playable'
-//    3. Add a `play` function that loads it, for example:
-//         play: () => import('./games/bike-rush/index.js'),
-//       (Using import() means the game's code is only downloaded
-//        when someone actually clicks Play — keeps the hub fast!)
+//  HOW TO TURN A PLACEHOLDER INTO A REAL GAME:
+//    1. Build the game as its own page: games/<id>/index.html
+//       (see games/bike-rush/ for an example)
+//    2. Add that page to the `input` list in vite.config.js
+//    3. Here, set status: 'playable' and url: 'games/<id>/'
 //
 //  Fields:
 //    id       – short unique name, no spaces
@@ -23,6 +21,8 @@
 //    icon     – an emoji shown on the card art
 //    colors   – two colors for the card's gradient art
 //    status   – 'coming-soon' or 'playable'
+//    url      – where the game lives (playable games only)
+//    featured – show it in the big banner at the top
 // =============================================================
 
 export const games = [
@@ -34,16 +34,17 @@ export const games = [
     icon: '🎯',
     colors: ['#ff3d71', '#7b2ff7'],
     status: 'coming-soon',
-    featured: true,
   },
   {
     id: 'bike-rush',
     title: 'Bike Rush',
     genre: 'Racing',
-    tagline: 'Hit the dirt trails and pull off sick jumps.',
+    tagline: 'Bomb down a brand-new mountain trail every run. Flip it, spin it, send it!',
     icon: '🚵',
     colors: ['#ffb02e', '#ff5e3a'],
-    status: 'coming-soon',
+    status: 'playable',
+    url: 'games/bike-rush/',
+    featured: true,
   },
   {
     id: 'turbo-drift',

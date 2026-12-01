@@ -188,8 +188,8 @@ function startRun() {
   showScreen(null);
   hud.show(true);
   document.body.classList.add('riding');
-  setTouchMode(input.isTouch);
   game.state = 'countdown';
+  setTouchMode(input.isTouch); // after the state change, so the controls show
   game.timer = 3;
   game.paused = false;
   showCountdown('3');

@@ -34,9 +34,12 @@ function toast(message) {
 
 // ---------- what happens when you click a game ----------
 function openGame(game) {
-  // Every game is a placeholder for now, so nothing opens —
-  // we just let the player know it's on the way.
-  // (When a game becomes 'playable', this is where it will launch.)
+  if (isPlayable(game) && game.url) {
+    // each game is its own page, e.g. /Game-Hub/games/bike-rush/
+    window.location.href = import.meta.env.BASE_URL + game.url;
+    return;
+  }
+  // placeholders: nothing opens yet, just a heads-up
   toast(`🚧 ${game.title} is coming soon!`);
 }
 
@@ -99,7 +102,7 @@ function makeCard(game, index) {
     el(
       'div',
       { class: 'card-art', style: { '--c1': game.colors[0], '--c2': game.colors[1] } },
-      el('span', { class: 'badge' }, isPlayable(game) ? '▶ Play' : '🔒 Coming soon'),
+      el('span', { class: isPlayable(game) ? 'badge play' : 'badge' }, isPlayable(game) ? '▶ Play now' : '🔒 Coming soon'),
       el('span', { class: 'card-icon', 'aria-hidden': 'true' }, game.icon),
     ),
     el(

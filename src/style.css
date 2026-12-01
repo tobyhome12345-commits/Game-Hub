@@ -446,6 +446,11 @@ button {
   -webkit-backdrop-filter: blur(6px);
 }
 
+.badge.play {
+  background: linear-gradient(90deg, #22c55e, #16a34a);
+  box-shadow: 0 4px 14px rgba(34, 197, 94, 0.45);
+}
+
 .card-body {
   display: flex;
   flex-direction: column;

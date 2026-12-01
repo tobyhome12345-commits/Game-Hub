@@ -492,7 +492,10 @@ h2 {
 }
 
 .btn {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 12px 22px;
   border: 1px solid transparent;
   border-radius: 999px;
@@ -572,7 +575,14 @@ kbd.wide {
 }
 
 .controls .dot {
+  flex: none;
   font-size: 1.2rem;
+}
+
+.controls.touches > div {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 10px;
 }
 
 .controls.touches {
@@ -709,6 +719,9 @@ body.touch-mode .controls.keys {
   }
   .panel {
     padding: 22px 18px;
+  }
+  .title {
+    margin-top: 30px;
   }
   .countdown {
     font-size: 5rem;
