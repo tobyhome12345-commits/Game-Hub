@@ -23,6 +23,9 @@
 //    status   – 'coming-soon' or 'playable'
 //    url      – where the game lives (playable games only)
 //    featured – show it in the big banner at the top
+//    touch    – true  = works on phones/tablets (has on-screen controls)
+//               false = needs a keyboard & mouse
+//               leave it out = not decided yet (coming-soon games)
 // =============================================================
 
 export const games = [
@@ -36,6 +39,7 @@ export const games = [
     status: 'playable',
     url: 'games/neon-strike/',
     featured: true,
+    touch: false, // mouse-look + keyboard, no on-screen controls
   },
   {
     id: 'bike-rush',
@@ -46,6 +50,7 @@ export const games = [
     colors: ['#ffb02e', '#ff5e3a'],
     status: 'playable',
     url: 'games/bike-rush/',
+    touch: true, // on-screen joystick + jump button
   },
   {
     id: 'turbo-drift',

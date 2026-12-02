@@ -18,6 +18,38 @@ function el(tag, props = {}, ...children) {
 
 const isPlayable = (game) => game.status === 'playable';
 
+// ---------- touch-friendly icon ----------
+// A little phone with a coloured dot: ✓ works on touch, ✕ needs keyboard & mouse, ? not decided.
+const TOUCH = {
+  yes: { label: 'Touch friendly', long: 'Works on phones & tablets', mark: '<path d="m5.2 8.2 1.9 1.9 3.7-3.9"/>' },
+  no: { label: 'Keyboard & mouse', long: 'Needs a keyboard & mouse', mark: '<path d="m5.6 5.6 4.8 4.8m0-4.8-4.8 4.8"/>' },
+  tbd: { label: 'Touch: TBD', long: 'Touch support not decided yet', mark: '<path d="M6.3 6.4a1.8 1.8 0 1 1 2.4 1.7c-.5.2-.7.5-.7 1"/><circle cx="8" cy="11" r=".4"/>' },
+};
+const touchState = (game) => (game.touch === true ? 'yes' : game.touch === false ? 'no' : 'tbd');
+
+function phoneSvg(state) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML =
+    // the phone
+    '<rect class="ph" x="4.5" y="1.5" width="12" height="20" rx="3"/><path class="ph" d="M9 4.5h3"/>' +
+    // the status dot (bottom-right), with a tick / cross / question mark inside
+    `<g transform="translate(9 9)"><circle class="dot" cx="8" cy="8" r="6.5"/><g class="mark">${TOUCH[state].mark}</g></g>`;
+  return svg;
+}
+
+// small round icon for the corner of a card
+function touchIcon(game) {
+  const state = touchState(game);
+  return el('span', { class: `touch-icon ${state}`, title: TOUCH[state].long }, phoneSvg(state));
+}
+
+// icon + words, for the featured banner and the legend
+function touchPill(state, text = TOUCH[state].label) {
+  return el('span', { class: `touch-pill ${state}` }, el('span', { class: `touch-icon ${state}` }, phoneSvg(state)), text);
+}
+
 // ---------- pop-up messages ----------
 const toastBox = document.getElementById('toasts');
 
@@ -32,11 +64,67 @@ function toast(message) {
   }, 2400);
 }
 
+// ---------- "needs a keyboard" pop-up (touch screens only) ----------
+// Phones & tablets have a "coarse" pointer (a finger). Touchscreen laptops
+// count as "fine" (they have a mouse/trackpad + keyboard), so they're not nagged.
+const onTouchScreen = () => matchMedia('(pointer: coarse)').matches;
+
+// each game is its own page, e.g. /Game-Hub/games/bike-rush/
+const goTo = (game) => (window.location.href = import.meta.env.BASE_URL + game.url);
+
+function warnNoTouch(game) {
+  // suggest a game that DOES work on touch, if there is one
+  const alt = games.find((g) => g.touch === true && isPlayable(g) && g.url);
+  const close = () => dialog.close();
+
+  const dialog = el(
+    'dialog',
+    { class: 'modal', 'aria-labelledby': 'modal-title' },
+    el(
+      'div',
+      { class: 'modal-box' },
+      el('button', { class: 'modal-close', type: 'button', 'aria-label': 'Close', onclick: close }, '✕'),
+      el('div', { class: 'modal-emoji', 'aria-hidden': 'true' }, '⌨️🖱️'),
+      el('h2', { id: 'modal-title' }, 'Heads up!'),
+      el(
+        'p',
+        {},
+        el('strong', {}, game.title),
+        " needs a keyboard & mouse, so it won't really work on a touch screen.",
+      ),
+      el(
+        'div',
+        { class: 'modal-actions' },
+        el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => goTo(game) }, 'Play anyway'),
+        alt
+          ? el(
+              'button',
+              {
+                class: 'btn btn-primary',
+                type: 'button',
+                autofocus: '',
+                style: { '--c1': alt.colors[0], '--c2': alt.colors[1] },
+                onclick: () => goTo(alt),
+              },
+              `${alt.icon} Try ${alt.title}`,
+            )
+          : el('button', { class: 'btn btn-primary', type: 'button', autofocus: '', onclick: close }, 'Got it'),
+      ),
+    ),
+  );
+
+  // tap the dark area outside the box to close it
+  dialog.addEventListener('click', (e) => e.target === dialog && close());
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 // ---------- what happens when you click a game ----------
 function openGame(game) {
   if (isPlayable(game) && game.url) {
-    // each game is its own page, e.g. /Game-Hub/games/bike-rush/
-    window.location.href = import.meta.env.BASE_URL + game.url;
+    if (game.touch === false && onTouchScreen()) warnNoTouch(game);
+    else goTo(game);
     return;
   }
   // placeholders: nothing opens yet, just a heads-up
@@ -57,6 +145,7 @@ function renderHero() {
       el('span', { class: 'eyebrow' }, '★ Featured'),
       el('h1', {}, game.title),
       el('p', { class: 'hero-tagline' }, game.tagline),
+      touchPill(touchState(game), TOUCH[touchState(game)].long),
       el(
         'div',
         { class: 'hero-actions' },
@@ -95,7 +184,7 @@ function makeCard(game, index) {
       class: 'card',
       type: 'button',
       'data-genre': game.genre,
-      'aria-label': `${game.title} — ${isPlayable(game) ? 'play' : 'coming soon'}`,
+      'aria-label': `${game.title} — ${isPlayable(game) ? 'play' : 'coming soon'} — ${TOUCH[touchState(game)].long}`,
       style: { '--i': index },
       onclick: () => openGame(game),
     },
@@ -103,6 +192,7 @@ function makeCard(game, index) {
       'div',
       { class: 'card-art', style: { '--c1': game.colors[0], '--c2': game.colors[1] } },
       el('span', { class: isPlayable(game) ? 'badge play' : 'badge' }, isPlayable(game) ? '▶ Play now' : '🔒 Coming soon'),
+      touchIcon(game),
       el('span', { class: 'card-icon', 'aria-hidden': 'true' }, game.icon),
     ),
     el(
@@ -122,45 +212,23 @@ function makeCard(game, index) {
 const cards = games.map((game, i) => ({ game, node: makeCard(game, i) }));
 grid.append(...cards.map((c) => c.node));
 
-// ---------- filter + search ----------
-const filtersBox = document.getElementById('filters');
+// legend so the icons make sense on phones too (no hover tooltips there)
+document
+  .getElementById('touch-key')
+  .append(touchPill('yes', 'Touch friendly'), touchPill('no', 'Keyboard & mouse'), touchPill('tbd', 'Not decided yet'));
+
+// ---------- search ----------
 const searchInput = document.getElementById('search');
 const countLabel = document.getElementById('game-count');
 const emptyMsg = document.getElementById('empty');
-let activeGenre = 'All';
-
-const genres = ['All', ...new Set(games.map((g) => g.genre))];
-for (const genre of genres) {
-  filtersBox.append(
-    el(
-      'button',
-      {
-        class: 'chip' + (genre === activeGenre ? ' active' : ''),
-        type: 'button',
-        'aria-pressed': String(genre === activeGenre),
-        'data-genre': genre,
-        onclick: () => {
-          activeGenre = genre;
-          for (const chip of filtersBox.children) {
-            const on = chip.dataset.genre === genre;
-            chip.classList.toggle('active', on);
-            chip.setAttribute('aria-pressed', String(on));
-          }
-          applyFilters();
-        },
-      },
-      genre,
-    ),
-  );
-}
 
 function applyFilters() {
   const q = searchInput.value.trim().toLowerCase();
   let shown = 0;
   for (const { game, node } of cards) {
-    const genreOk = activeGenre === 'All' || game.genre === activeGenre;
-    const text = `${game.title} ${game.genre} ${game.tagline}`.toLowerCase();
-    const visible = genreOk && (!q || text.includes(q));
+    // typing "touch" or "mobile" finds the touch-friendly games
+    const text = `${game.title} ${game.genre} ${game.tagline} ${game.touch ? 'touch mobile' : ''}`.toLowerCase();
+    const visible = !q || text.includes(q);
     node.hidden = !visible;
     if (visible) shown++;
   }
