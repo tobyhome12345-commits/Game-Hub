@@ -30,10 +30,12 @@ export const games = [
     id: 'neon-strike',
     title: 'Neon Strike',
     genre: 'Shooter',
-    tagline: 'Fast arena FPS in a glowing city.',
+    tagline: 'Neon arena shooter vs smart bots. 1v1, 2v2 and Chaos!',
     icon: '🎯',
     colors: ['#ff3d71', '#7b2ff7'],
-    status: 'coming-soon',
+    status: 'playable',
+    url: 'games/neon-strike/',
+    featured: true,
   },
   {
     id: 'bike-rush',
@@ -44,7 +46,6 @@ export const games = [
     colors: ['#ffb02e', '#ff5e3a'],
     status: 'playable',
     url: 'games/bike-rush/',
-    featured: true,
   },
   {
     id: 'turbo-drift',

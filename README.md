@@ -8,8 +8,30 @@ A home for fast, lightweight 3D browser games — built with **[Three.js](https:
 
 | Game | Status |
 |---|---|
+| 🎯 **[Neon Strike](https://tobyhome12345-commits.github.io/Game-Hub/games/neon-strike/)** | ✅ Playable: neon arena shooter vs smart bots (1v1, 2v2, Chaos) |
 | 🚵 **[Bike Rush](https://tobyhome12345-commits.github.io/Game-Hub/games/bike-rush/)** | ✅ Playable: downhill mountain biking on a brand-new trail every run |
-| 🎯 Neon Strike, 🏎️ Turbo Drift, ✈️ Sky Raiders, 🧟 Zombie Outpost, 🧗 Parkour Peak, 💥 Tank Arena, 🚀 Galaxy Run | 🔒 Coming soon |
+| 🏎️ Turbo Drift, ✈️ Sky Raiders, 🧟 Zombie Outpost, 🧗 Parkour Peak, 💥 Tank Arena, 🚀 Galaxy Run | 🔒 Coming soon |
+
+### 🎯 Neon Strike
+First-person arena shooter in the Neon District. Fight smart bots that see, hear, take cover, flank,
+throw grenades, grab power weapons and trash-talk.
+
+- **Modes:** 1v1 (first to 10), 2v2 with a bot buddy (first team to 20), Chaos free-for-all (4–9 bots, first to 20)
+- **Difficulty:** Easy / Normal / Hard — changes bot reaction time, aim and tactics (never their health)
+- **Movement:** ⚡ Arena (slide, double-jump, dash, jump pads) or 🎯 Tactical (walk/sprint/crouch) — bots use the same style
+- **Loadout:** Pulse Rifle, Viper SMG, Scatter Gun or Longshot + Volt Pistol; grab the **Rail Lance** and **Nova Launcher** on the map
+
+| Key | Action |
+|---|---|
+| WASD · Mouse | Move · aim |
+| Left / right click | Shoot / aim down sights (scope) |
+| R · 1 2 3 · Q · wheel | Reload · weapons · last weapon |
+| G · V | Grenade · melee |
+| Space · Shift · C | Jump (double in Arena) · sprint · crouch / slide |
+| E | Dash (Arena) |
+| Tab · Esc | Scoreboard · pause |
+
+Settings include mouse sensitivity, FOV, volume and Low / Medium / High graphics.
 
 ### 🚵 Bike Rush
 Bomb down a procedurally generated mountain trail: tabletops, drops, gap jumps, rollers and berms.
@@ -61,4 +83,5 @@ Every push to the `main` branch runs [`.github/workflows/deploy.yml`](.github/wo
 | `src/main.js` | Builds the cards, filters, search and pop-up messages |
 | `src/background.js` | The floating 3D shapes behind the page |
 | `src/style.css` | All the colors, layout and animations |
+| `games/neon-strike/` | Neon Strike: `js/map.js` (map grid), `js/movement.js`, `js/weapons.js`, `js/sim.js` (match simulation), `js/ai.js` (bot brain), `js/render/*` (graphics) |
 | `games/bike-rush/` | Bike Rush: `js/trail.js` (trail generator), `js/bike.js` (physics + `TUNING`), `js/rider.js` (bike/rider model), `js/main.js` (game loop) |
