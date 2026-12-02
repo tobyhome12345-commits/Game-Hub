@@ -64,11 +64,67 @@ function toast(message) {
   }, 2400);
 }
 
+// ---------- "needs a keyboard" pop-up (touch screens only) ----------
+// Phones & tablets have a "coarse" pointer (a finger). Touchscreen laptops
+// count as "fine" (they have a mouse/trackpad + keyboard), so they're not nagged.
+const onTouchScreen = () => matchMedia('(pointer: coarse)').matches;
+
+// each game is its own page, e.g. /Game-Hub/games/bike-rush/
+const goTo = (game) => (window.location.href = import.meta.env.BASE_URL + game.url);
+
+function warnNoTouch(game) {
+  // suggest a game that DOES work on touch, if there is one
+  const alt = games.find((g) => g.touch === true && isPlayable(g) && g.url);
+  const close = () => dialog.close();
+
+  const dialog = el(
+    'dialog',
+    { class: 'modal', 'aria-labelledby': 'modal-title' },
+    el(
+      'div',
+      { class: 'modal-box' },
+      el('button', { class: 'modal-close', type: 'button', 'aria-label': 'Close', onclick: close }, '✕'),
+      el('div', { class: 'modal-emoji', 'aria-hidden': 'true' }, '⌨️🖱️'),
+      el('h2', { id: 'modal-title' }, 'Heads up!'),
+      el(
+        'p',
+        {},
+        el('strong', {}, game.title),
+        " needs a keyboard & mouse, so it won't really work on a touch screen.",
+      ),
+      el(
+        'div',
+        { class: 'modal-actions' },
+        el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => goTo(game) }, 'Play anyway'),
+        alt
+          ? el(
+              'button',
+              {
+                class: 'btn btn-primary',
+                type: 'button',
+                autofocus: '',
+                style: { '--c1': alt.colors[0], '--c2': alt.colors[1] },
+                onclick: () => goTo(alt),
+              },
+              `${alt.icon} Try ${alt.title}`,
+            )
+          : el('button', { class: 'btn btn-primary', type: 'button', autofocus: '', onclick: close }, 'Got it'),
+      ),
+    ),
+  );
+
+  // tap the dark area outside the box to close it
+  dialog.addEventListener('click', (e) => e.target === dialog && close());
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 // ---------- what happens when you click a game ----------
 function openGame(game) {
   if (isPlayable(game) && game.url) {
-    // each game is its own page, e.g. /Game-Hub/games/bike-rush/
-    window.location.href = import.meta.env.BASE_URL + game.url;
+    if (game.touch === false && onTouchScreen()) warnNoTouch(game);
+    else goTo(game);
     return;
   }
   // placeholders: nothing opens yet, just a heads-up
@@ -161,46 +217,18 @@ document
   .getElementById('touch-key')
   .append(touchPill('yes', 'Touch friendly'), touchPill('no', 'Keyboard & mouse'), touchPill('tbd', 'Not decided yet'));
 
-// ---------- filter + search ----------
-const filtersBox = document.getElementById('filters');
+// ---------- search ----------
 const searchInput = document.getElementById('search');
 const countLabel = document.getElementById('game-count');
 const emptyMsg = document.getElementById('empty');
-let activeGenre = 'All';
-
-const genres = ['All', ...new Set(games.map((g) => g.genre))];
-for (const genre of genres) {
-  filtersBox.append(
-    el(
-      'button',
-      {
-        class: 'chip' + (genre === activeGenre ? ' active' : ''),
-        type: 'button',
-        'aria-pressed': String(genre === activeGenre),
-        'data-genre': genre,
-        onclick: () => {
-          activeGenre = genre;
-          for (const chip of filtersBox.children) {
-            const on = chip.dataset.genre === genre;
-            chip.classList.toggle('active', on);
-            chip.setAttribute('aria-pressed', String(on));
-          }
-          applyFilters();
-        },
-      },
-      genre,
-    ),
-  );
-}
 
 function applyFilters() {
   const q = searchInput.value.trim().toLowerCase();
   let shown = 0;
   for (const { game, node } of cards) {
-    const genreOk = activeGenre === 'All' || game.genre === activeGenre;
     // typing "touch" or "mobile" finds the touch-friendly games
     const text = `${game.title} ${game.genre} ${game.tagline} ${game.touch ? 'touch mobile' : ''}`.toLowerCase();
-    const visible = genreOk && (!q || text.includes(q));
+    const visible = !q || text.includes(q);
     node.hidden = !visible;
     if (visible) shown++;
   }

@@ -87,7 +87,7 @@ Every push to the `main` branch runs [`.github/workflows/deploy.yml`](.github/wo
 |---|---|
 | `index.html` | The page structure |
 | `src/games.js` | The list of games (edit this to add/rename games) |
-| `src/main.js` | Builds the cards, filters, search and pop-up messages |
+| `src/main.js` | Builds the cards, search, touch icons and pop-up messages |
 | `src/background.js` | The floating 3D shapes behind the page |
 | `src/style.css` | All the colors, layout and animations |
 | `games/neon-strike/` | Neon Strike: `js/map.js` (map grid), `js/movement.js`, `js/weapons.js`, `js/sim.js` (match simulation), `js/ai.js` (bot brain), `js/render/*` (graphics: `materials.js` shiny neon material, `characters.js` robots, `gunmodels.js` guns + hands, `world.js` city, `decor.js` decorations + sky, `effects.js` explosions/sparks) |

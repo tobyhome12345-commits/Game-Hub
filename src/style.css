@@ -319,34 +319,6 @@ button {
   background: rgba(255, 255, 255, 0.07);
 }
 
-.filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.chip {
-  padding: 8px 16px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  font-size: 0.9rem;
-  font-weight: 500;
-  color: var(--muted);
-  background: rgba(255, 255, 255, 0.04);
-  transition: color 0.2s, background 0.2s, border-color 0.2s;
-}
-
-.chip:hover {
-  color: var(--text);
-  border-color: var(--border-strong);
-}
-
-.chip.active {
-  color: #fff;
-  border-color: transparent;
-  background: linear-gradient(90deg, var(--accent), var(--accent-2));
-}
-
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
@@ -382,7 +354,6 @@ button {
 }
 
 .card:focus-visible,
-.chip:focus-visible,
 .btn:focus-visible {
   outline: 2px solid var(--accent-2);
   outline-offset: 3px;
@@ -600,6 +571,94 @@ button {
   color: var(--muted);
 }
 
+/* ---------- "needs a keyboard" pop-up ---------- */
+.modal {
+  width: min(400px, 100% - 32px);
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 24px;
+  color: var(--text);
+  background: #151827;
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.8);
+  animation: pop-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.modal::backdrop {
+  background: rgba(5, 6, 12, 0.6);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.modal-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 30px 24px 24px;
+  text-align: center;
+}
+
+.modal-emoji {
+  font-size: 46px;
+  line-height: 1.1;
+  animation: float 4s ease-in-out infinite;
+}
+
+.modal h2 {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 800;
+}
+
+.modal p {
+  margin: 0;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.modal p strong {
+  color: var(--text);
+}
+
+.modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.modal-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  font-size: 0.95rem;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.modal-close:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.modal-close:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.94);
+  }
+}
+
 /* ---------- footer ---------- */
 .footer {
   margin-top: 72px;
@@ -704,23 +763,6 @@ button {
 
   .library {
     margin-top: 40px;
-  }
-
-  /* genre chips become one swipeable row instead of wrapping */
-  .filters {
-    flex-wrap: nowrap;
-    width: 100%;
-    overflow-x: auto;
-    padding-bottom: 4px;
-    scrollbar-width: none;
-  }
-
-  .filters::-webkit-scrollbar {
-    display: none;
-  }
-
-  .chip {
-    flex: none;
   }
 
   .grid {
