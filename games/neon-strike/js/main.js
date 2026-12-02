@@ -62,6 +62,8 @@ addEventListener('resize', resize);
 async function applyQuality() {
   resize();
   if (world) world.halos.visible = world.extras.visible = settings.quality !== 'low';
+  effects?.setQuality(settings.quality);
+  viewmodel.setFx(settings.quality !== 'low');
   if (settings.quality === 'high' && !composer) {
     const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
       import('three/addons/postprocessing/EffectComposer.js'),
@@ -100,6 +102,7 @@ function ensureWorld(style) {
   worldStyle = style;
   world.halos.visible = world.extras.visible = settings.quality !== 'low';
   effects = createEffects(world.scene, map);
+  effects.setQuality(settings.quality);
   characters = createCharacters(world.scene, map, effects);
   if (renderPass) renderPass.scene = world.scene;
 }
@@ -247,16 +250,18 @@ function processEvents() {
           characters.kick(e.actor.id);
           const c = characters.list.get(e.actor.id);
           from = c ? c.gun.localToWorld(muzzleV.set(0, 0.06, MUZZLE[e.weapon] ?? -0.8)) : tmpV.set(e.muzzle.x, e.muzzle.y, e.muzzle.z);
-          // muzzle flash briefly lights up the bot (only if it's near you)
-          if (from.distanceToSquared(camera.position) < 900) effects.flash(from, w.color, e.weapon === 'shotgun' || e.weapon === 'rail' ? 14 : 7, 0.07, 6);
+          // muzzle flash (and it briefly lights up the bot if it's near you)
+          const bigGun = e.weapon === 'shotgun' || e.weapon === 'rail' || e.weapon === 'marksman' || e.weapon === 'nova';
+          effects.muzzle(from, w.color, bigGun);
+          if (from.distanceToSquared(camera.position) < 900) effects.flash(from, w.color, bigGun ? 14 : 7, 0.07, 6);
         }
         audio.sfx.shot(e.weapon, e.muzzle, mine);
         for (const end of e.ends) {
-          if (e.weapon === 'rail') effects.tracer(from, end, '#7ff3ff', 0.07, 0.4);
+          if (e.weapon === 'rail') effects.rail(from, end);
           else if (e.weapon === 'shotgun') effects.tracer(from, end, '#ffd98a', 0.014, 0.09);
           else effects.tracer(from, end, mine ? '#9ff6ff' : '#ffb0c8', mine ? 0.016 : 0.024, 0.11);
-          if (end.wall) effects.spark(end, { x: end.nx, y: end.ny, z: end.nz }, w.color, e.weapon === 'shotgun' ? 2 : 5, 4, 0.3);
-          if (end.body) effects.spark(end, { x: 0, y: 1, z: 0 }, '#ffffff', 4, 3, 0.25);
+          if (end.wall) effects.impact(end, { x: end.nx, y: end.ny, z: end.nz }, w.color, e.weapon === 'rail' || e.weapon === 'marksman');
+          if (end.body) effects.bodyHit(end, w.color);
         }
         break;
       }
