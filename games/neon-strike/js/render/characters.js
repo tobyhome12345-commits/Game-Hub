@@ -19,9 +19,8 @@ import {
   Vector3, Matrix4, Euler, MeshBasicMaterial, CanvasTexture, AdditiveBlending,
   SubtractiveBlending, DoubleSide,
 } from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { part, fin, buildGun, GRIPS } from './gunmodels.js';
+import { part, fin, rbox, buildGun, GRIPS } from './gunmodels.js';
 import { neonMaterial } from './materials.js';
 import { eyeHeight } from '../movement.js';
 import { WEAPONS } from '../weapons.js';
@@ -35,7 +34,6 @@ const SHOULDER_X = 0.27;
 // ---------------------------------------------------------------
 //  The android model (built once per colour)
 // ---------------------------------------------------------------
-export const rbox = (w, h, d, r = 0.03, s = 1) => new RoundedBoxGeometry(w, h, d, s, Math.min(r, w / 2 - 1e-3, h / 2 - 1e-3, d / 2 - 1e-3));
 const box = (w, h, d) => new BoxGeometry(w, h, d);
 const cyl = (rt, rb, h, s = 10) => new CylinderGeometry(rt, rb, h, s);
 const R = Math.PI / 2;

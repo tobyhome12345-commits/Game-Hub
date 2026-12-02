@@ -766,4 +766,5 @@ window.__ns = {
   get fx() { return effects; },
   get scene() { return world.scene; },
   get chars() { return characters; },
+  vm: viewmodel,
 };
