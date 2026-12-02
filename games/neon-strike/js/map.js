@@ -153,7 +153,7 @@ export function createMap() {
 
   // jump pads: launch you to (tx, tz). Arena mode only.
   const padsN = [
-    { x: 52, z: 16.5, tx: 52, tz: 49.5 }, // base → centre platform
+    { x: 52, z: 10.5, tx: 52, tz: 49.5 }, // base → centre platform
     { x: 22.5, z: 44.5, tx: 9, tz: 36 }, // street → rooftop
   ];
   // pickups
@@ -174,7 +174,7 @@ export function createMap() {
   // free-for-all spawns all around
   const ffaN = [
     { x: 6.5, z: 6.5, yaw: Math.PI * 0.75 }, { x: 30.5, z: 13.5, yaw: Math.PI },
-    { x: 52.5, z: 9.5, yaw: Math.PI }, { x: 91.5, z: 18.5, yaw: Math.PI * 1.25 },
+    { x: 45.5, z: 11.5, yaw: Math.PI }, { x: 91.5, z: 18.5, yaw: Math.PI * 1.25 },
     { x: 9.5, z: 44.5, yaw: Math.PI * 1.5 }, { x: 87.5, z: 34.5, yaw: Math.PI * 0.5 },
     { x: 33.5, z: 46.5, yaw: Math.PI * 1.5 }, { x: 69.5, z: 36.5, yaw: Math.PI * 0.75 },
   ];
