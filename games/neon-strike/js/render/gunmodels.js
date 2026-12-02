@@ -22,8 +22,13 @@ export const SIGHT_Y = 0.165;
 // a colour with a finish, e.g. fin('#556', 'metal') or fin('#556', [metalness, roughness])
 export const fin = (c, f) => ({ c, f: FIN[f] || f });
 
+// LOD.low = build the far-away version: plain boxes, fewer round segments
+export const LOD = { low: false };
+export const seg = (s) => (LOD.low ? Math.min(s, 6) : s);
+
 // rounded box (radius is clamped so small parts stay valid)
-export const rbox = (w, h, d, r = 0.03, s = 1) => new RoundedBoxGeometry(w, h, d, s, Math.min(r, w / 2 - 1e-3, h / 2 - 1e-3, d / 2 - 1e-3));
+export const rbox = (w, h, d, r = 0.03, s = 1) =>
+  LOD.low ? new BoxGeometry(w, h, d) : new RoundedBoxGeometry(w, h, d, s, Math.min(r, w / 2 - 1e-3, h / 2 - 1e-3, d / 2 - 1e-3));
 
 const _m = new Matrix4();
 const _q = new Quaternion();
@@ -63,8 +68,8 @@ export function partMatrix(geo, color, glow, matrix) {
 }
 
 const box = (w, h, d) => new BoxGeometry(w, h, d);
-const cyl = (r, l, s = 10, r2 = r) => new CylinderGeometry(r, r2, l, s);
-const ring = (r, t, s = 14) => new TorusGeometry(r, t, 4, s);
+const cyl = (r, l, s = 10, r2 = r) => new CylinderGeometry(r, r2, l, seg(s));
+const ring = (r, t, s = 14) => new TorusGeometry(r, t, LOD.low ? 3 : 4, seg(s));
 const Z = Math.PI / 2; // lay a cylinder along z: rotate x by Z
 
 // shared finishes
@@ -74,7 +79,17 @@ const METAL = fin('#7a83a6', 'metal');
 const GRIPC = fin('#171a29', 'rubber');
 const GLASS = fin('#0c1626', 'glass');
 
-export function buildGun(id) {
+export function buildGun(id, low = false) {
+  const was = LOD.low;
+  LOD.low = low;
+  try {
+    return gunGeometry(id);
+  } finally {
+    LOD.low = was;
+  }
+}
+
+function gunGeometry(id) {
   const neon = WEAPONS[id]?.color ?? '#ffffff';
   const accent = fin(new Color(neon).lerp(new Color('#2e3454'), 0.55), [0.4, 0.35]); // muted weapon colour paint
   const P = [];

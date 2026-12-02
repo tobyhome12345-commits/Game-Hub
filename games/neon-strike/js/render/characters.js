@@ -20,7 +20,7 @@ import {
   SubtractiveBlending, DoubleSide,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { part, fin, rbox, buildGun, GRIPS } from './gunmodels.js';
+import { part, fin, rbox, buildGun, GRIPS, LOD, seg } from './gunmodels.js';
 import { neonMaterial } from './materials.js';
 import { eyeHeight } from '../movement.js';
 import { WEAPONS } from '../weapons.js';
@@ -35,10 +35,22 @@ const SHOULDER_X = 0.27;
 //  The android model (built once per colour)
 // ---------------------------------------------------------------
 const box = (w, h, d) => new BoxGeometry(w, h, d);
-const cyl = (rt, rb, h, s = 10) => new CylinderGeometry(rt, rb, h, s);
+const cyl = (rt, rb, h, s = 10) => new CylinderGeometry(rt, rb, h, seg(s));
+const sphere = (r, w, h) => new SphereGeometry(r, seg(w), LOD.low ? 3 : h);
+const capsule = (r, l) => new CapsuleGeometry(r, l, LOD.low ? 1 : 2, seg(8));
 const R = Math.PI / 2;
 
-function bodyGeometry(accent) {
+function bodyGeometry(accent, low = false) {
+  const was = LOD.low;
+  LOD.low = low;
+  try {
+    return bodyParts(accent);
+  } finally {
+    LOD.low = was;
+  }
+}
+
+function bodyParts(accent) {
   const plateC = new Color('#9aa2c4').lerp(accent, 0.1);
   const PLATE = fin(plateC, [0.55, 0.3]); // painted metal armour
   const FRAME = fin('#2a2f48', 'steel'); // inner frame
@@ -94,7 +106,7 @@ function bodyGeometry(accent) {
   add(B.spine, rbox(0.26, 0.04, 0.05, 0.015), PLATE, 0, 0, 1.46, 0.255);
   add(B.spine, rbox(0.26, 0.04, 0.05, 0.015), PLATE, 0, 0, 1.18, 0.255);
   add(B.spine, cyl(0.007, 0.01, 0.3, 4), FRAME, 0, 0.1, 1.6, 0.21);
-  add(B.spine, new SphereGeometry(0.02, 6, 4), accent, 1, 0.1, 1.76, 0.21);
+  add(B.spine, sphere(0.02, 6, 4), accent, 1, 0.1, 1.76, 0.21);
 
   // ---- head ----
   add(B.head, rbox(0.25, 0.26, 0.27, 0.08, 2), PLATE, 0, 0, 1.71, 0.01); // helmet
@@ -113,8 +125,8 @@ function bodyGeometry(accent) {
   // ---- arms (rest pose: hanging down) ----
   for (const [s, u, l] of [[1, B.armUR, B.armLR], [-1, B.armUL, B.armLL]]) {
     const x = SHOULDER_X * s;
-    add(u, new SphereGeometry(0.065, 10, 6), FRAME, 0, x, 1.42, 0);
-    add(u, new CapsuleGeometry(0.048, 0.16, 2, 8), DARK, 0, x, 1.28, 0);
+    add(u, sphere(0.065, 10, 6), FRAME, 0, x, 1.42, 0);
+    add(u, capsule(0.048, 0.16), DARK, 0, x, 1.28, 0);
     add(u, rbox(0.1, 0.17, 0.11, 0.035), PLATE, 0, x + 0.008 * s, 1.29, 0);
     add(l, rbox(0.085, 0.07, 0.1, 0.03), PAINT, 0, x, 1.13, 0.01); // elbow pad
     add(l, rbox(0.105, 0.2, 0.105, 0.035), PLATE, 0, x, 0.99, 0); // forearm
@@ -126,7 +138,7 @@ function bodyGeometry(accent) {
   // ---- legs ----
   for (const [s, t, sh] of [[1, B.thighR, B.shinR], [-1, B.thighL, B.shinL]]) {
     const x = 0.13 * s;
-    add(t, new CapsuleGeometry(0.062, 0.26, 2, 8), DARK, 0, x, 0.7, 0);
+    add(t, capsule(0.062, 0.26), DARK, 0, x, 0.7, 0);
     add(t, rbox(0.15, 0.27, 0.16, 0.045), PLATE, 0, x, 0.73, -0.008);
     add(t, box(0.012, 0.14, 0.01), accent, 1, x + 0.076 * s, 0.73, -0.01);
     add(sh, rbox(0.12, 0.11, 0.07, 0.03), PAINT, 0, x, 0.48, -0.075); // knee pad
@@ -238,7 +250,7 @@ function beamTexture() {
 export function createCharacters(scene, map, fx = null) {
   const gunGeos = {};
   const gunMat = neonMaterial({ rim: 0.3 });
-  const getGun = (id) => (gunGeos[id] ??= buildGun(id));
+  const getGun = (id, low = false) => (gunGeos[id + (low ? '-low' : '')] ??= buildGun(id, low));
   const bodyGeos = new Map(); // one geometry per colour, shared
   const list = new Map();
   const tmpO = new Object3D();
@@ -323,7 +335,8 @@ export function createCharacters(scene, map, fx = null) {
   // ---------- knockout debris (armour pieces) ----------
   const MAXD = 200;
   const debrisMat = neonMaterial({ rim: 0.25 });
-  const debris = new InstancedMesh(part(rbox(1, 1, 1, 0.18), fin('#ffffff', [0.6, 0.35]), 0), debrisMat, MAXD);
+  const debris = new InstancedMesh(part(new BoxGeometry(1, 1, 1), fin('#ffffff', [0.6, 0.35]), 0), debrisMat, MAXD);
+  debris.visible = false;
   debris.count = MAXD;
   debris.frustumCulled = false;
   const dState = Array.from({ length: MAXD }, () => ({ life: 0, p: new Vector3(), v: new Vector3(), r: new Vector3(), w: new Vector3(), s: new Vector3() }));
@@ -337,10 +350,11 @@ export function createCharacters(scene, map, fx = null) {
   function create(actor) {
     const accent = new Color(actor.color);
     const key = accent.getHexString();
-    if (!bodyGeos.has(key)) bodyGeos.set(key, bodyGeometry(accent));
+    if (!bodyGeos.has(key)) bodyGeos.set(key, { high: bodyGeometry(accent), low: bodyGeometry(accent, true) });
     const mat = neonMaterial({ rimA: accent, rimB: '#7f8cff', rim: 0.38 });
     const bones = makeSkeleton();
-    const body = new SkinnedMesh(bodyGeos.get(key), mat);
+    const geos = bodyGeos.get(key);
+    const body = new SkinnedMesh(geos.high, mat);
     body.add(bones.root);
     body.bind(new Skeleton(BONES.map((n) => bones[n])));
     body.frustumCulled = false;
@@ -349,7 +363,7 @@ export function createCharacters(scene, map, fx = null) {
     body.add(gun); // the gun is posed in body space; the hands follow it
     scene.add(body);
     const c = {
-      body, bones, gun, mat, accent,
+      body, bones, gun, mat, accent, geos, low: false,
       plate: new Color('#9aa2c4').lerp(accent, 0.1),
       gunId: actor.loadout,
       phase: Math.random() * 6,
@@ -422,6 +436,7 @@ export function createCharacters(scene, map, fx = null) {
       debris.setMatrixAt(k, tmpO.matrix);
     }
     if (any) debris.instanceMatrix.needsUpdate = true;
+    debris.visible = any;
 
     // spawn beams
     for (let i = 0; i < MAXB; i++) {
@@ -578,7 +593,8 @@ export function createCharacters(scene, map, fx = null) {
   }
 
   // vis: interpolated {x, y, z, yaw, pitch}. hide = it's you (first person)
-  function update(actor, vis, dt, hide = false) {
+  // low = far away (or Low graphics): use the cheaper model
+  function update(actor, vis, dt, hide = false, low = false) {
     const c = list.get(actor.id) || create(actor);
     if (!actor.alive) {
       c.body.visible = false;
@@ -592,10 +608,12 @@ export function createCharacters(scene, map, fx = null) {
       c.spawnFx = hide ? 0 : 1;
     }
     c.alive = true;
-    const gid = actor.arsenal.slots[actor.arsenal.current];
-    if (gid && gid !== c.gunId) {
+    const gid = actor.arsenal.slots[actor.arsenal.current] || c.gunId;
+    if (gid !== c.gunId || low !== c.low) {
       c.gunId = gid;
-      c.gun.geometry = getGun(gid);
+      c.low = low;
+      c.gun.geometry = getGun(gid, low);
+      c.body.geometry = low ? c.geos.low : c.geos.high;
     }
     shadowAt(vis.x, vis.z, vis.y, 0.95);
     c.body.visible = !hide;
@@ -619,7 +637,10 @@ export function createCharacters(scene, map, fx = null) {
       scene.remove(c.body);
       c.mat.dispose();
     }
-    for (const g of bodyGeos.values()) g.dispose();
+    for (const g of bodyGeos.values()) {
+      g.high.dispose();
+      g.low.dispose();
+    }
     bodyGeos.clear();
     list.clear();
     scene.remove(debris, shadows, beams);

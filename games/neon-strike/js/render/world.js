@@ -5,32 +5,19 @@
 //  neon light hits every corner of every surface and store it as a
 //  colour. While playing, the GPU just paints those colours — no
 //  real-time lights needed, which keeps laptops cool.
+//  Surfaces get their own drawn-by-code textures (floor tiles, wall
+//  panels, crates, metal grating) and bright top edges so blocks
+//  don't look like plain boxes. Decorations live in decor.js.
 // =============================================================
 
 import {
-  Scene,
-  FogExp2,
-  Color,
-  Group,
-  Mesh,
-  Points,
-  BufferGeometry,
-  BufferAttribute,
-  Float32BufferAttribute,
-  MeshBasicMaterial,
-  PointsMaterial,
-  CanvasTexture,
-  SphereGeometry,
-  CircleGeometry,
-  HemisphereLight,
-  DirectionalLight,
-  RepeatWrapping,
-  SRGBColorSpace,
-  AdditiveBlending,
-  BackSide,
-  DoubleSide,
+  Scene, FogExp2, Color, Group, Mesh, Points, BufferGeometry, Float32BufferAttribute, MeshBasicMaterial,
+  PointsMaterial, CanvasTexture, SphereGeometry, CircleGeometry, CylinderGeometry, RingGeometry, InstancedMesh,
+  Object3D, HemisphereLight, DirectionalLight, RepeatWrapping, SRGBColorSpace, AdditiveBlending, BackSide,
+  DoubleSide, BufferAttribute,
 } from 'three';
 import { K } from '../map.js';
+import { buildDecor } from './decor.js';
 
 export const NEON = {
   cyan: '#22e5ff',
@@ -60,6 +47,16 @@ const ALBEDO = {
   [K.WALL]: '#272a48',
   [K.DOCK]: '#3a3452',
 };
+
+// which surface texture each kind of block uses
+const SURF = { floor: 0, wall: 1, crate: 2, metal: 3 };
+const GROUND = new Set([K.STREET, K.PLAZA, K.BASE, K.DOCK]);
+function surfaceOf(k, top) {
+  if (k === K.CRATE || k === K.STALL || k === K.KIOSK) return SURF.crate;
+  if (k === K.RAMP || k === K.PLATFORM) return SURF.metal;
+  if (top && GROUND.has(k)) return SURF.floor;
+  return SURF.wall;
+}
 
 // ---------------------------------------------------------------
 //  Light baking helpers
@@ -133,63 +130,207 @@ function bake(out, near, x, y, z, nx, ny, nz, ao) {
 }
 
 // ---------------------------------------------------------------
-//  Textures (drawn with code, no image files)
+//  Textures (drawn with code, no image files). They are light grey
+//  so the baked neon colour shows through; they add the detail.
 // ---------------------------------------------------------------
-function tileTexture() {
+let seed = 99;
+const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+function canvasTex(size, draw, repeat = true) {
   const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const x = c.getContext('2d');
-  x.fillStyle = '#c9c9d6';
-  x.fillRect(0, 0, 128, 128);
-  x.fillStyle = '#e9e9f2';
-  x.fillRect(3, 3, 122, 122);
-  // subtle panel lines
-  x.fillStyle = '#b4b4c4';
-  x.fillRect(0, 63, 128, 2);
-  x.fillRect(63, 0, 2, 128);
-  for (let k = 0; k < 140; k++) {
-    x.fillStyle = `rgba(120,120,150,${Math.random() * 0.12})`;
-    x.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
-  }
+  c.width = c.height = size;
+  draw(c.getContext('2d'), size);
   const t = new CanvasTexture(c);
-  t.wrapS = t.wrapT = RepeatWrapping;
+  if (repeat) t.wrapS = t.wrapT = RepeatWrapping;
   t.colorSpace = SRGBColorSpace;
-  t.anisotropy = 4;
+  t.anisotropy = 8;
   return t;
 }
+const grime = (x, s, n, a = 0.1) => {
+  for (let k = 0; k < n; k++) {
+    const r = 4 + rnd() * s * 0.08;
+    const cx = rnd() * s;
+    const cy = rnd() * s;
+    const g = x.createRadialGradient(cx, cy, 0, cx, cy, r);
+    g.addColorStop(0, `rgba(30,25,50,${a * rnd()})`);
+    g.addColorStop(1, 'rgba(30,25,50,0)');
+    x.fillStyle = g;
+    x.fillRect(cx - r, cy - r, r * 2, r * 2);
+  }
+};
 
-function windowTexture() {
-  // 8 x 16 windows per texture; mapped so each window is ~3 m wide, 3 m tall
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 512;
-  const x = c.getContext('2d');
-  x.fillStyle = '#0b0c1a';
-  x.fillRect(0, 0, 256, 512);
-  const tints = ['#7ff3ff', '#ff7ac8', '#ffe08a', '#c9b5ff', '#e8f0ff'];
-  for (let row = 0; row < 16; row++) {
-    // some floors have a glowing band
-    if (Math.random() < 0.12) {
-      x.fillStyle = Math.random() < 0.5 ? '#2a1a4a' : '#13324a';
-      x.fillRect(0, row * 32 + 28, 256, 4);
-    }
-    for (let col = 0; col < 8; col++) {
-      const lit = Math.random();
-      if (lit < 0.62) {
-        x.fillStyle = '#121429';
-        x.globalAlpha = 1;
-      } else {
-        x.globalAlpha = 0.25 + Math.random() * 0.5;
-        x.fillStyle = tints[(Math.random() * tints.length) | 0];
+// 2 x 2 floor tiles per texture (texture = 2 m, so tiles are 1 m)
+function floorTexture() {
+  return canvasTex(256, (x, s) => {
+    x.fillStyle = '#9d9db0';
+    x.fillRect(0, 0, s, s);
+    for (let ty = 0; ty < 2; ty++)
+      for (let tx = 0; tx < 2; tx++) {
+        const v = 222 + Math.floor(rnd() * 26);
+        x.fillStyle = `rgb(${v},${v},${v + 8})`;
+        x.fillRect(tx * 128 + 3, ty * 128 + 3, 122, 122);
+        // bevel: light top-left edge, dark bottom-right edge
+        x.fillStyle = 'rgba(255,255,255,0.55)';
+        x.fillRect(tx * 128 + 3, ty * 128 + 3, 122, 2);
+        x.fillRect(tx * 128 + 3, ty * 128 + 3, 2, 122);
+        x.fillStyle = 'rgba(70,70,100,0.35)';
+        x.fillRect(tx * 128 + 3, ty * 128 + 123, 122, 2);
+        x.fillRect(tx * 128 + 123, ty * 128 + 3, 2, 122);
+        // inner panel line
+        x.strokeStyle = 'rgba(120,120,150,0.25)';
+        x.strokeRect(tx * 128 + 18, ty * 128 + 18, 92, 92);
       }
-      x.fillRect(col * 32 + 5, row * 32 + 6, 22, 18);
+    grime(x, s, 40, 0.16);
+    // speckles
+    for (let k = 0; k < 400; k++) {
+      x.fillStyle = `rgba(${rnd() < 0.5 ? '255,255,255' : '60,60,90'},${rnd() * 0.12})`;
+      x.fillRect(rnd() * s, rnd() * s, 2, 2);
+    }
+    // a little crack
+    x.strokeStyle = 'rgba(60,60,90,0.35)';
+    x.beginPath();
+    let cx = 150;
+    let cy = 30;
+    x.moveTo(cx, cy);
+    for (let k = 0; k < 6; k++) x.lineTo((cx += 6 + rnd() * 8), (cy += rnd() * 14 - 4));
+    x.stroke();
+  });
+}
+
+// concrete / metal wall panels (texture = 2 m)
+function wallTexture() {
+  return canvasTex(256, (x, s) => {
+    x.fillStyle = '#d6d6e2';
+    x.fillRect(0, 0, s, s);
+    for (let py = 0; py < 2; py++)
+      for (let px = 0; px < 2; px++) {
+        const v = 205 + Math.floor(rnd() * 40);
+        x.fillStyle = `rgb(${v},${v},${v + 10})`;
+        x.fillRect(px * 128 + 2, py * 128 + 2, 124, 124);
+        x.fillStyle = 'rgba(255,255,255,0.4)';
+        x.fillRect(px * 128 + 2, py * 128 + 2, 124, 2);
+        x.fillStyle = 'rgba(60,60,90,0.4)';
+        x.fillRect(px * 128 + 2, py * 128 + 124, 124, 2);
+        // rivets
+        x.fillStyle = 'rgba(90,90,120,0.5)';
+        for (const [rx, ry] of [[8, 8], [118, 8], [8, 118], [118, 118]]) x.fillRect(px * 128 + rx, py * 128 + ry, 3, 3);
+      }
+    // grime streaks running down
+    for (let k = 0; k < 26; k++) {
+      const gx = rnd() * s;
+      const gy = rnd() * s;
+      const g = x.createLinearGradient(0, gy, 0, gy + 40 + rnd() * 60);
+      g.addColorStop(0, 'rgba(40,35,60,0.18)');
+      g.addColorStop(1, 'rgba(40,35,60,0)');
+      x.fillStyle = g;
+      x.fillRect(gx, gy, 2 + rnd() * 5, 100);
+    }
+    grime(x, s, 20, 0.12);
+  });
+}
+
+// crate faces (texture = 1 m): frame, cross brace, stencil
+function crateTexture() {
+  return canvasTex(256, (x, s) => {
+    x.fillStyle = '#cfcfdc';
+    x.fillRect(0, 0, s, s);
+    x.fillStyle = '#e6e6ef';
+    x.fillRect(22, 22, s - 44, s - 44);
+    x.strokeStyle = 'rgba(80,80,110,0.55)';
+    x.lineWidth = 3;
+    x.strokeRect(22, 22, s - 44, s - 44);
+    x.strokeRect(4, 4, s - 8, s - 8);
+    x.lineWidth = 14;
+    x.strokeStyle = 'rgba(150,150,175,0.6)';
+    x.beginPath();
+    x.moveTo(30, 30);
+    x.lineTo(s - 30, s - 30);
+    x.stroke();
+    // stencil
+    x.font = '900 34px system-ui, sans-serif';
+    x.fillStyle = 'rgba(70,70,110,0.45)';
+    x.textAlign = 'center';
+    x.fillText('NX-07', s / 2, s - 46);
+    // corner hazard stripes
+    x.save();
+    x.beginPath();
+    x.rect(s - 60, 0, 60, 26);
+    x.clip();
+    for (let k = -2; k < 8; k++) {
+      x.fillStyle = k % 2 ? 'rgba(255,210,63,0.55)' : 'rgba(40,40,60,0.55)';
+      x.beginPath();
+      x.moveTo(s - 60 + k * 12, 26);
+      x.lineTo(s - 60 + k * 12 + 12, 26);
+      x.lineTo(s - 60 + k * 12 + 38, 0);
+      x.lineTo(s - 60 + k * 12 + 26, 0);
+      x.fill();
+    }
+    x.restore();
+    grime(x, s, 14, 0.14);
+  });
+}
+
+// metal grating (texture = 1 m)
+function metalTexture() {
+  return canvasTex(128, (x, s) => {
+    x.fillStyle = '#cdd0de';
+    x.fillRect(0, 0, s, s);
+    x.fillStyle = 'rgba(60,60,90,0.45)';
+    for (let r = 0; r < 8; r++)
+      for (let c = 0; c < 4; c++) x.fillRect(c * 32 + 4 + (r % 2) * 16 - 8, r * 16 + 5, 20, 5);
+    x.strokeStyle = 'rgba(255,255,255,0.35)';
+    x.strokeRect(1, 1, s - 2, s - 2);
+    grime(x, s, 8, 0.12);
+  });
+}
+
+// tower windows: 1.5 m windows with frames, some lit, some with blinds
+function windowTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 1024;
+  const x = c.getContext('2d');
+  x.fillStyle = '#0a0b18';
+  x.fillRect(0, 0, 512, 1024);
+  const tints = ['#7ff3ff', '#ff7ac8', '#ffe08a', '#c9b5ff', '#e8f0ff', '#ffb27a'];
+  for (let row = 0; row < 32; row++) {
+    // floor slab
+    x.fillStyle = '#15172b';
+    x.fillRect(0, row * 32 + 28, 512, 4);
+    if (rnd() < 0.08) {
+      x.fillStyle = rnd() < 0.5 ? '#3a1a5a' : '#12405a';
+      x.fillRect(0, row * 32 + 29, 512, 2);
+    }
+    const litFloor = rnd() < 0.35; // whole office floors tend to be lit together
+    for (let col = 0; col < 16; col++) {
+      const lit = rnd() < (litFloor ? 0.7 : 0.18);
+      const wx = col * 32 + 3;
+      const wy = row * 32 + 4;
+      if (!lit) {
+        x.fillStyle = rnd() < 0.5 ? '#111327' : '#0e1022';
+        x.fillRect(wx, wy, 26, 22);
+        continue;
+      }
+      const tint = tints[(rnd() * tints.length) | 0];
+      const g = x.createLinearGradient(0, wy, 0, wy + 22);
+      g.addColorStop(0, tint);
+      g.addColorStop(1, '#1a1830');
+      x.globalAlpha = 0.35 + rnd() * 0.5;
+      x.fillStyle = g;
+      x.fillRect(wx, wy, 26, 22);
+      // blinds
+      if (rnd() < 0.3) {
+        x.fillStyle = 'rgba(10,10,25,0.5)';
+        for (let b = 0; b < 4; b++) x.fillRect(wx, wy + 2 + b * 5, 26, 2);
+      }
       x.globalAlpha = 1;
+      x.fillStyle = '#0a0b18';
+      x.fillRect(wx + 12, wy, 2, 22); // mullion
     }
   }
   const t = new CanvasTexture(c);
   t.wrapS = t.wrapT = RepeatWrapping;
   t.colorSpace = SRGBColorSpace;
-  t.anisotropy = 4;
+  t.anisotropy = 8;
   return t;
 }
 
@@ -206,10 +347,23 @@ function glowTexture() {
   return new CanvasTexture(c);
 }
 
+function beamTexture() {
+  const c = document.createElement('canvas');
+  c.width = 8;
+  c.height = 64;
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 64, 0, 0);
+  g.addColorStop(0, 'rgba(255,255,255,0.9)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g;
+  x.fillRect(0, 0, 8, 64);
+  return new CanvasTexture(c);
+}
+
 // ---------------------------------------------------------------
 //  Mesh builder helper (non-indexed triangles with colour + uv)
 // ---------------------------------------------------------------
-function builder() {
+export function builder() {
   const pos = [];
   const col = [];
   const uv = [];
@@ -238,6 +392,7 @@ function builder() {
 
 // =============================================================
 export function buildWorld(map, { arena = true } = {}) {
+  seed = 99; // same textures every time
   const scene = new Scene();
   scene.background = new Color('#0b0a1d');
   scene.fog = new FogExp2('#140f2e', 0.0105);
@@ -249,12 +404,13 @@ export function buildWorld(map, { arena = true } = {}) {
   scene.add(moon);
 
   const near = makeLightBins(map);
-  const tiles = tileTexture();
   const windows = windowTexture();
   const glow = glowTexture();
+  const textures = [floorTexture(), wallTexture(), crateTexture(), metalTexture()];
+  const uvScale = [0.5, 0.5, 1, 1];
 
-  // ---------- the map surfaces ----------
-  const floor = builder();
+  // ---------- the map surfaces: one mesh per surface type ----------
+  const surf = textures.map(() => builder());
   const facade = builder();
   const tmp = [0, 0, 0];
   const base = new Color();
@@ -273,9 +429,15 @@ export function buildWorld(map, { arena = true } = {}) {
     out[2] = base.b * tmp[2];
     return out;
   }
+  // for decorations: baked light at a point (albedo applied by the caller)
+  function lightAt(x, y, z, nx, ny, nz, out = [0, 0, 0]) {
+    bake(out, near(x, z), x, y, z, nx, ny, nz, 1);
+    return out;
+  }
 
   // team-coloured base floors
   const baseTint = (z) => (z < 52 ? new Color(NEON.A) : new Color(NEON.B));
+  const edges = []; // top edges of raised blocks: [x0, y0, z0, x1, y1, z1, nx, nz, kind]
 
   for (let j = 0; j < D; j++)
     for (let i = 0; i < W; i++) {
@@ -294,9 +456,9 @@ export function buildWorld(map, { arena = true } = {}) {
           let ao = 1;
           for (const [di, dj] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) {
             const hh = H(Math.floor(x) + di, Math.floor(z) + dj, x, z);
-            if (hh > y + 0.6) ao -= 0.14;
+            if (hh > y + 0.6) ao -= 0.16;
           }
-          const out = colorAt(k, x, y, z, -map.rx[c] * nInv, nInv, -map.rz[c] * nInv, Math.max(0.5, ao), [0, 0, 0]);
+          const out = colorAt(k, x, y, z, -map.rx[c] * nInv, nInv, -map.rz[c] * nInv, Math.max(0.45, ao), [0, 0, 0]);
           if (k === K.BASE) {
             const t = baseTint(z);
             out[0] = out[0] * 0.7 + t.r * 0.08;
@@ -305,9 +467,10 @@ export function buildWorld(map, { arena = true } = {}) {
           }
           return out;
         });
-        const s = ramp ? 1 : 0.5;
+        const sf = surfaceOf(k, true);
+        const s = uvScale[sf] * (ramp && sf === SURF.wall ? 2 : 1);
         const uvs = corners.map(([x, , z]) => [x * s, z * s]);
-        floor.quad(corners[0], corners[1], corners[2], corners[3], cols[0], cols[1], cols[2], cols[3], uvs[0], uvs[1], uvs[2], uvs[3]);
+        surf[sf].quad(corners[0], corners[1], corners[2], corners[3], cols[0], cols[1], cols[2], cols[3], uvs[0], uvs[1], uvs[2], uvs[3]);
       }
       // ---- side faces toward lower neighbours ----
       for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -326,7 +489,8 @@ export function buildWorld(map, { arena = true } = {}) {
         const botA = H(ni, nj, a[0], a[1]);
         const botB = H(ni, nj, b[0], b[1]);
         if (topA <= botA + 0.01 && topB <= botB + 0.01) continue;
-        const along = (x, z) => (di !== 0 ? z : x);
+        // u runs left -> right as seen from outside, so stencils aren't mirrored
+        const along = (x, z) => (di === 1 ? -z : di === -1 ? z : dj === 1 ? x : -x);
         if (tower) {
           const col = (y) => {
             const f = Math.min(1, 0.55 + y / 60);
@@ -340,6 +504,8 @@ export function buildWorld(map, { arena = true } = {}) {
             [ua, botA / 48], [ub, botB / 48], [ub, topB / 48], [ua, topA / 48],
           );
         } else {
+          const sf = surfaceOf(k, false);
+          const us = uvScale[sf];
           // split tall walls so light pools look right
           const steps = Math.max(1, Math.ceil(Math.max(topA - botA, topB - botB) / 2.5));
           for (let s = 0; s < steps; s++) {
@@ -350,34 +516,70 @@ export function buildWorld(map, { arena = true } = {}) {
             const yB0 = botB + (topB - botB) * t0;
             const yB1 = botB + (topB - botB) * t1;
             const nrm = [di, 0, dj];
-            const cA0 = colorAt(k, a[0], yA0, a[1], ...nrm, 0.85, [0, 0, 0]);
-            const cB0 = colorAt(k, b[0], yB0, b[1], ...nrm, 0.85, [0, 0, 0]);
+            // darker at the foot of the wall (contact shadow)
+            const ao0 = s === 0 ? 0.62 : 0.9;
+            const cA0 = colorAt(k, a[0], yA0, a[1], ...nrm, ao0, [0, 0, 0]);
+            const cB0 = colorAt(k, b[0], yB0, b[1], ...nrm, ao0, [0, 0, 0]);
             const cB1 = colorAt(k, b[0], yB1, b[1], ...nrm, 1, [0, 0, 0]);
             const cA1 = colorAt(k, a[0], yA1, a[1], ...nrm, 1, [0, 0, 0]);
-            const ua = along(a[0], a[1]) * 0.5;
-            const ub = along(b[0], b[1]) * 0.5;
-            floor.quad(
+            const ua = along(a[0], a[1]) * us;
+            const ub = along(b[0], b[1]) * us;
+            surf[sf].quad(
               [a[0], yA0, a[1]], [b[0], yB0, b[1]], [b[0], yB1, b[1]], [a[0], yA1, a[1]],
               cA0, cB0, cB1, cA1,
-              [ua, yA0 * 0.5], [ub, yB0 * 0.5], [ub, yB1 * 0.5], [ua, yA1 * 0.5],
+              [ua, yA0 * us], [ub, yB0 * us], [ub, yB1 * us], [ua, yA1 * us],
             );
           }
+          edges.push([a[0], topA, a[1], b[0], topB, b[1], di, dj, k]);
         }
       }
     }
 
-  const groundMat = new MeshBasicMaterial({ vertexColors: true, map: tiles });
-  scene.add(new Mesh(floor.build(), groundMat));
+  const matFor = (t) => new MeshBasicMaterial({ vertexColors: true, map: t });
+  surf.forEach((b, n) => {
+    if (b.pos.length) scene.add(new Mesh(b.build(), matFor(textures[n])));
+  });
   scene.add(new Mesh(facade.build(), new MeshBasicMaterial({ vertexColors: true, map: windows })));
+
+  // ---------- bright top edges ("bevels" that catch the light) ----------
+  const edgeB = builder();
+  const e0 = [0, 0, 0];
+  const e1 = [0, 0, 0];
+  const hz = new Color(NEON.yellow);
+  for (const [ax, ay, az, bx, by, bz, di, dj, k] of edges) {
+    const W1 = 0.05; // strip height on the wall
+    const T1 = 0.05; // strip depth on the top
+    colorAt(k, ax, ay, az, di, 0.7, dj, 1.9, e0);
+    colorAt(k, bx, by, bz, di, 0.7, dj, 1.9, e1);
+    for (const e of [e0, e1]) for (let q = 0; q < 3; q++) e[q] += 0.05;
+    if (k === K.PLATFORM || k === K.RAMP) {
+      // safety-yellow lip on platforms and ramps
+      for (const e of [e0, e1]) {
+        e[0] = hz.r * 0.5;
+        e[1] = hz.g * 0.5;
+        e[2] = hz.b * 0.5;
+      }
+    }
+    const o = 0.004; // tiny push out to avoid flicker
+    edgeB.quad(
+      [ax + di * o, ay - W1, az + dj * o], [bx + di * o, by - W1, bz + dj * o], [bx + di * o, by + o, bz + dj * o], [ax + di * o, ay + o, az + dj * o],
+      e0, e1, e1, e0, [0, 0], [1, 0], [1, 1], [0, 1],
+    );
+    edgeB.quad(
+      [ax, ay + o, az], [bx, by + o, bz], [bx - di * T1, by + o, bz - dj * T1], [ax - di * T1, ay + o, az - dj * T1],
+      e0, e1, e1, e0, [0, 0], [1, 0], [1, 1], [0, 1],
+    );
+  }
+  scene.add(new Mesh(edgeB.build(), new MeshBasicMaterial({ vertexColors: true })));
 
   // ---------- neon strips + glow halos ----------
   const strip = builder();
   const halo = { pos: [], col: [] };
   const sc = new Color();
   const T = 0.07; // strip thickness
-  const addBar = (x0, y0, z0, x1, y1, z1, color) => {
+  const addBar = (x0, y0, z0, x1, y1, z1, color, k = 1.6) => {
     // a thin box along a line (only 4 long sides are needed)
-    const c = [color.r * 1.6, color.g * 1.6, color.b * 1.6];
+    const c = [color.r * k, color.g * k, color.b * k];
     const dx = x1 - x0;
     const dz = z1 - z0;
     const horiz = Math.abs(dx) + Math.abs(dz) > 0.01;
@@ -410,20 +612,31 @@ export function buildWorld(map, { arena = true } = {}) {
       addHalo(s.x0 + (s.x1 - s.x0) * t, s.y + (y1 - s.y) * t + 0.05, s.z0 + (s.z1 - s.z0) * t, sc, 0.5);
     }
   }
-  // jump pads: glowing rings
+
+  // ---------- jump pads: holo pads with spinning rings and a beam ----------
   const padColor = new Color(arena ? NEON.green : '#3a4a5a');
+  const padBase = builder();
   for (const p of map.pads) {
-    const y = map.heightAt(p.x, p.z) + 0.04;
-    const segs = 20;
-    for (const r of [0.75, 0.5]) {
-      for (let k = 0; k < segs; k++) {
-        const a0 = (k / segs) * Math.PI * 2;
-        const a1 = ((k + 1) / segs) * Math.PI * 2;
-        addBar(p.x + Math.cos(a0) * r, y, p.z + Math.sin(a0) * r, p.x + Math.cos(a1) * r, y, p.z + Math.sin(a1) * r, padColor);
-      }
+    const y = map.heightAt(p.x, p.z) + 0.02;
+    const segs = 24;
+    // static outer ring + hexagon plate
+    for (let k = 0; k < segs; k++) {
+      const a0 = (k / segs) * Math.PI * 2;
+      const a1 = ((k + 1) / segs) * Math.PI * 2;
+      addBar(p.x + Math.cos(a0) * 0.85, y, p.z + Math.sin(a0) * 0.85, p.x + Math.cos(a1) * 0.85, y, p.z + Math.sin(a1) * 0.85, padColor, arena ? 1.6 : 0.8);
+    }
+    const plate = [0.09, 0.1, 0.16];
+    for (let k = 0; k < 6; k++) {
+      const a0 = (k / 6) * Math.PI * 2;
+      const a1 = ((k + 1) / 6) * Math.PI * 2;
+      padBase.quad(
+        [p.x, y, p.z], [p.x + Math.cos(a1) * 0.8, y, p.z + Math.sin(a1) * 0.8], [p.x + Math.cos(a0) * 0.8, y, p.z + Math.sin(a0) * 0.8], [p.x, y, p.z],
+        plate, plate, plate, plate, [0, 0], [0, 0], [0, 0], [0, 0],
+      );
     }
     if (arena) addHalo(p.x, y + 0.4, p.z, padColor, 1.2);
   }
+  scene.add(new Mesh(padBase.build(), new MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })));
   const stripMat = new MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false, side: DoubleSide });
   scene.add(new Mesh(strip.build(), stripMat));
   const hg = new BufferGeometry();
@@ -435,6 +648,34 @@ export function buildWorld(map, { arena = true } = {}) {
   );
   scene.add(halos);
 
+  // spinning pad rings + upward beams (arena only)
+  const extras = new Group(); // nice-to-have things that Low graphics hides
+  scene.add(extras);
+  const dummy = new Object3D();
+  let padRings = null;
+  let padBeams = null;
+  if (arena && map.pads.length) {
+    padRings = new InstancedMesh(
+      new RingGeometry(0.5, 0.6, 6, 1).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({ color: padColor, transparent: true, blending: AdditiveBlending, depthWrite: false, toneMapped: false, side: DoubleSide }),
+      map.pads.length * 2,
+    );
+    padBeams = new InstancedMesh(
+      new CylinderGeometry(0.6, 0.75, 3.2, 16, 1, true).translate(0, 1.6, 0),
+      new MeshBasicMaterial({ color: padColor.clone().multiplyScalar(0.22), map: beamTexture(), transparent: true, blending: AdditiveBlending, depthWrite: false, toneMapped: false, side: DoubleSide }),
+      map.pads.length,
+    );
+    map.pads.forEach((p, n) => {
+      dummy.position.set(p.x, map.heightAt(p.x, p.z), p.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      padBeams.setMatrixAt(n, dummy.matrix);
+    });
+    padRings.frustumCulled = padBeams.frustumCulled = false;
+    extras.add(padRings, padBeams);
+  }
+
   // ---------- signs (all drawn into one texture) ----------
   scene.add(makeSigns(map.signs));
 
@@ -443,7 +684,31 @@ export function buildWorld(map, { arena = true } = {}) {
   const sky = makeSky();
   scene.add(sky);
 
-  return { scene, sky, halos };
+  // ---------- decorations, wet reflections, sky extras ----------
+  const decor = buildDecor(map, { scene, extras, sky, lightAt, NEON, towerTop, isTower, windows });
+
+  let time = 0;
+  function update(dt, camera) {
+    time += dt;
+    if (padRings) {
+      map.pads.forEach((p, n) => {
+        const y = map.heightAt(p.x, p.z);
+        for (let r = 0; r < 2; r++) {
+          const t = (time * 0.9 + r * 0.5) % 1; // rings rise and fade
+          dummy.position.set(p.x, y + 0.05 + t * 1.6, p.z);
+          dummy.rotation.set(0, time * (r ? -1.2 : 1.5), 0);
+          dummy.scale.setScalar(1.35 - t * 0.55);
+          dummy.updateMatrix();
+          padRings.setMatrixAt(n * 2 + r, dummy.matrix);
+        }
+      });
+      padRings.instanceMatrix.needsUpdate = true;
+      padRings.material.opacity = 1;
+    }
+    decor.update(dt, time, camera);
+  }
+
+  return { scene, sky, halos, extras, update, decor };
 }
 
 // ---------------------------------------------------------------
@@ -504,16 +769,16 @@ function makeSigns(signs) {
 function makeSkyline(windows) {
   // far-away towers all around the map (one merged mesh = 1 draw call)
   const b = builder();
-  let seed = 1337;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  let s = 1337;
+  const rnd2 = () => ((s = (s * 16807) % 2147483647) / 2147483647);
   for (let k = 0; k < 90; k++) {
-    const a = (k / 90) * Math.PI * 2 + rnd() * 0.05;
-    const dist = 95 + rnd() * 130;
+    const a = (k / 90) * Math.PI * 2 + rnd2() * 0.05;
+    const dist = 95 + rnd2() * 130;
     const cx = 52 + Math.cos(a) * dist;
     const cz = 52 + Math.sin(a) * dist;
-    const w = 10 + rnd() * 18;
-    const d = 10 + rnd() * 18;
-    const h = 40 + rnd() * 110;
+    const w = 10 + rnd2() * 18;
+    const d = 10 + rnd2() * 18;
+    const h = 40 + rnd2() * 110;
     const x0 = cx - w / 2;
     const x1 = cx + w / 2;
     const z0 = cz - d / 2;

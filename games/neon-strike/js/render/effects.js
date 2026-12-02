@@ -12,10 +12,23 @@ import {
   BufferGeometry, BufferAttribute, Mesh, Points, PointsMaterial, MeshBasicMaterial,
   InstancedMesh, IcosahedronGeometry, SphereGeometry, Object3D, Color, Vector3, CanvasTexture,
   AdditiveBlending, DynamicDrawUsage, CylinderGeometry, BoxGeometry, TorusGeometry, Group, DoubleSide,
-  PlaneGeometry, RingGeometry, PointLight,
+  PlaneGeometry, RingGeometry, PointLight, CircleGeometry,
 } from 'three';
+
+function beamTexture() {
+  const c = document.createElement('canvas');
+  c.width = 8;
+  c.height = 64;
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 64, 0, 0);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g;
+  x.fillRect(0, 0, 8, 64);
+  return new CanvasTexture(c);
+}
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { part, buildGun } from './gunmodels.js';
+import { part, fin, rbox, buildGun } from './gunmodels.js';
 import { neonMaterial } from './materials.js';
 import { NEON } from './world.js';
 
@@ -191,40 +204,66 @@ export function createEffects(scene, map) {
   for (let i = 0; i < MAXP; i++) projMesh.setColorAt(i, new Color('#ffffff'));
   scene.add(projMesh);
 
-  // ---------------- pickups ----------------
-  const pickupGroup = new Group();
-  scene.add(pickupGroup);
-  const pMat = neonMaterial({ rim: 0.5 });
+  // ---------------- pickups (instanced: a few draw calls for all 15) ----------------
+  const pMat = neonMaterial({ rim: 0.5, glow: 0.8 });
+  const PCOL = { health: '#3dff9a', armor: '#4f8dff', ammo: '#ffd23f', rail: NEON.cyan, nova: NEON.orange };
   const pickupGeo = {
     health: mergeGeometries([
-      part(new BoxGeometry(0.5, 0.16, 0.16), '#3dff9a', 1),
-      part(new BoxGeometry(0.16, 0.5, 0.16), '#3dff9a', 1),
+      part(rbox(0.46, 0.15, 0.15, 0.05), fin('#3dff9a', [0.2, 0.3]), 0.85),
+      part(rbox(0.15, 0.46, 0.15, 0.05), fin('#3dff9a', [0.2, 0.3]), 0.85),
+      part(rbox(0.3, 0.08, 0.17, 0.03), '#e8fff2', 1),
+      part(rbox(0.08, 0.3, 0.17, 0.03), '#e8fff2', 1),
     ]),
     armor: mergeGeometries([
-      part(new CylinderGeometry(0.28, 0.2, 0.42, 6), '#3b82ff', 0.6),
-      part(new BoxGeometry(0.4, 0.06, 0.08), '#9fd0ff', 1, 0, 0.08, -0.2),
+      part(rbox(0.42, 0.46, 0.14, 0.07, 2), fin('#3a5fc8', [0.7, 0.25]), 0),
+      part(rbox(0.3, 0.2, 0.06, 0.03), fin('#6f9bff', [0.6, 0.25]), 0, 0, 0.06, 0.06),
+      part(new BoxGeometry(0.44, 0.03, 0.15), '#9fd0ff', 1, 0, -0.08, 0),
+      part(new BoxGeometry(0.03, 0.3, 0.15), '#9fd0ff', 1, 0, 0.02, 0),
     ]),
     ammo: mergeGeometries([
-      part(new BoxGeometry(0.4, 0.26, 0.28), '#3d3a20', 0),
-      part(new BoxGeometry(0.42, 0.05, 0.3), '#ffd23f', 1, 0, 0.05),
+      part(rbox(0.42, 0.26, 0.28, 0.04), fin('#3d3a20', [0.6, 0.35]), 0),
+      part(new BoxGeometry(0.43, 0.05, 0.29), '#ffd23f', 1, 0, 0.04),
+      part(rbox(0.12, 0.04, 0.2, 0.01), fin('#7a7340', 'metal'), 0, 0, 0.14),
+      ...[-0.12, 0, 0.12].map((x) => part(new CylinderGeometry(0.025, 0.025, 0.12, 8), '#ffe08a', 1, x, 0.2, 0)),
     ]),
   };
-  const ringGeo = new TorusGeometry(0.62, 0.03, 6, 28);
-  const pickups = map.pickups.map((p) => {
-    const g = new Group();
+  // the pedestal: dark disc + glowing ring (tinted per pickup by instance colour)
+  const baseGeo = mergeGeometries([
+    part(new CylinderGeometry(0.62, 0.68, 0.05, 16, 1, true), fin('#262a40', [0.7, 0.35]), 0, 0, 0.025, 0),
+    part(new CircleGeometry(0.62, 16).rotateX(-Math.PI / 2), fin('#262a40', [0.7, 0.35]), 0, 0, 0.05, 0),
+    part(new TorusGeometry(0.6, 0.025, 3, 24), '#ffffff', 1, 0, 0.055, 0, Math.PI / 2),
+    part(new TorusGeometry(0.32, 0.012, 3, 16), '#ffffff', 1, 0, 0.055, 0, Math.PI / 2),
+  ]);
+  const NP = map.pickups.length;
+  const pBases = new InstancedMesh(baseGeo, pMat, NP);
+  const pBeams = new InstancedMesh(
+    new CylinderGeometry(0.36, 0.48, 1.8, 16, 1, true).translate(0, 0.9, 0),
+    new MeshBasicMaterial({ map: beamTexture(), transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, toneMapped: false }),
+    NP,
+  );
+  const byType = {};
+  for (const p of map.pickups) (byType[p.type] ??= []).push(p);
+  const pItems = {};
+  for (const [type, list] of Object.entries(byType)) {
+    pItems[type] = new InstancedMesh(type === 'rail' || type === 'nova' ? gunGeoFor(type) : pickupGeo[type], pMat, list.length);
+  }
+  const pickups = map.pickups.map((p, n) => {
     const y = map.heightAt(p.x, p.z);
-    g.position.set(p.x, y, p.z);
-    const color = { health: '#3dff9a', armor: '#3b82ff', ammo: '#ffd23f', rail: NEON.cyan, nova: NEON.orange }[p.type];
-    const ring = new Mesh(ringGeo, new MeshBasicMaterial({ color, fog: false }));
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.04;
-    g.add(ring);
-    const item = new Mesh(p.type === 'rail' || p.type === 'nova' ? gunGeoFor(p.type) : pickupGeo[p.type], pMat);
-    item.position.y = 0.9;
-    g.add(item);
-    pickupGroup.add(g);
-    return { g, item, ring, type: p.type, id: p.id };
+    const color = new Color(PCOL[p.type]);
+    o.position.set(p.x, y, p.z);
+    o.rotation.set(0, 0, 0);
+    o.scale.setScalar(1);
+    o.updateMatrix();
+    pBases.setMatrixAt(n, o.matrix);
+    pBases.setColorAt(n, color);
+    pBeams.setMatrixAt(n, o.matrix);
+    pBeams.setColorAt(n, cTmp.copy(color).multiplyScalar(0.13));
+    return { x: p.x, y, z: p.z, type: p.type, id: p.id, n, slot: byType[p.type].indexOf(p), color, seen: true };
   });
+  for (const m of [pBases, pBeams, ...Object.values(pItems)]) {
+    m.frustumCulled = false;
+    scene.add(m);
+  }
 
   // ---------------- update every frame ----------------
   const cam = new Vector3();
@@ -349,14 +388,24 @@ export function createEffects(scene, map) {
     projMesh.instanceMatrix.needsUpdate = true;
     projMesh.instanceColor.needsUpdate = true;
 
-    // pickups bob + spin; hidden while respawning
+    // pickups bob + spin; hidden (and the beam fades) while respawning
     for (const pk of pickups) {
       const st = sim.pickups[pk.id];
-      pk.item.visible = st.active;
-      pk.item.rotation.y = time * 1.6;
-      pk.item.position.y = 0.85 + Math.sin(time * 2 + pk.id) * 0.1;
-      pk.ring.scale.setScalar(st.active ? 1 : 0.6 + 0.4 * (1 - Math.min(1, st.respawnIn / 10)));
+      const items = pItems[pk.type];
+      o.position.set(pk.x, pk.y + 0.85 + Math.sin(time * 2 + pk.id) * 0.1, pk.z);
+      o.rotation.set(0, time * 1.6 + pk.id, 0);
+      o.scale.setScalar(st.active ? 1 : 0);
+      o.updateMatrix();
+      items.setMatrixAt(pk.slot, o.matrix);
+      const k = st.active ? 0.13 + 0.04 * Math.sin(time * 3 + pk.id) : 0.03;
+      pBeams.setColorAt(pk.n, cTmp.copy(pk.color).multiplyScalar(k));
+      pBases.setColorAt(pk.n, cTmp.copy(pk.color).multiplyScalar(st.active ? 1 : 0.35));
+      if (pk.seen !== st.active && !st.active) spark({ x: pk.x, y: pk.y + 0.9, z: pk.z }, { x: 0, y: 1, z: 0 }, pk.color, 18, 3.5, 0.5);
+      pk.seen = st.active;
     }
+    for (const m of Object.values(pItems)) m.instanceMatrix.needsUpdate = true;
+    pBeams.instanceColor.needsUpdate = true;
+    pBases.instanceColor.needsUpdate = true;
   }
 
   return { tracer, spark, explosion, flash, update };

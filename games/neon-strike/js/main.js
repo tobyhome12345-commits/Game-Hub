@@ -61,7 +61,7 @@ addEventListener('resize', resize);
 // High graphics: a glow pass, loaded only if someone picks High
 async function applyQuality() {
   resize();
-  if (world) world.halos.visible = settings.quality !== 'low';
+  if (world) world.halos.visible = world.extras.visible = settings.quality !== 'low';
   if (settings.quality === 'high' && !composer) {
     const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
       import('three/addons/postprocessing/EffectComposer.js'),
@@ -98,7 +98,7 @@ function ensureWorld(style) {
   world = buildWorld(map, { arena: style === 'arena' });
   world.scene.environment = envMap;
   worldStyle = style;
-  world.halos.visible = settings.quality !== 'low';
+  world.halos.visible = world.extras.visible = settings.quality !== 'low';
   effects = createEffects(world.scene, map);
   characters = createCharacters(world.scene, map, effects);
   if (renderPass) renderPass.scene = world.scene;
@@ -511,7 +511,9 @@ function render(dt, playing) {
       v.z = smooth ? p.z + (a.m.pos.z - p.z) * alpha : a.m.pos.z;
       v.yaw = a.m.yaw;
       v.pitch = a.m.pitch;
-      characters.update(a, v, dt, a === player && a.alive);
+      // far-away bots (or Low graphics) use the cheaper model
+      const far = settings.quality === 'low' || (v.x - camera.position.x) ** 2 + (v.z - camera.position.z) ** 2 > 18 * 18;
+      characters.update(a, v, dt, a === player && a.alive, far);
     }
     characters.updateDebris(dt);
 
@@ -600,6 +602,7 @@ function render(dt, playing) {
     effects.update(paused ? 0 : dt, camera, sim);
   }
   world.sky.position.copy(camera.position);
+  world.update(paused ? 0 : dt, camera);
 
   renderer.info.reset();
   renderer.autoClear = true;
@@ -765,6 +768,7 @@ window.__ns = {
   setPaused: (v) => (paused = v),
   get fx() { return effects; },
   get scene() { return world.scene; },
+  get world() { return world; },
   get chars() { return characters; },
   vm: viewmodel,
 };
