@@ -9,14 +9,14 @@
 
 export const WEAPONS = {
   rifle: {
-    name: 'Pulse Rifle', kind: 'primary', auto: true, interval: 0.1, damage: 17, head: 2,
-    mag: 30, reserve: 150, reload: 1.9, hip: 0.024, ads: 0.0045, bloom: 0.003, bloomMax: 0.028,
+    name: 'Pulse Rifle', kind: 'primary', auto: true, interval: 0.11, damage: 7.5, head: 1.8,
+    mag: 36, reserve: 216, reload: 1.9, hip: 0.024, ads: 0.0045, bloom: 0.003, bloomMax: 0.028,
     recoil: 0.011, falloff: [35, 80, 0.7], zoom: 1.35, moveMult: 1, color: '#22e5ff',
     desc: 'Full-auto all-rounder. Great at any range.',
   },
   smg: {
-    name: 'Viper SMG', kind: 'primary', auto: true, interval: 0.066, damage: 12, head: 1.6,
-    mag: 40, reserve: 200, reload: 1.6, hip: 0.03, ads: 0.013, bloom: 0.003, bloomMax: 0.04,
+    name: 'Viper SMG', kind: 'primary', auto: true, interval: 0.066, damage: 4.5, head: 1.6,
+    mag: 50, reserve: 300, reload: 1.6, hip: 0.03, ads: 0.013, bloom: 0.003, bloomMax: 0.04,
     recoil: 0.007, falloff: [14, 40, 0.55], zoom: 1.15, moveMult: 1.08, color: '#3dff9a',
     desc: 'Super fast fire and faster running. Up close and personal.',
   },
@@ -28,13 +28,13 @@ export const WEAPONS = {
     desc: 'Eight pellets of pure close-range power.',
   },
   marksman: {
-    name: 'Longshot', kind: 'primary', auto: false, interval: 0.48, damage: 56, head: 2.2,
+    name: 'Longshot', kind: 'primary', auto: false, interval: 0.95, damage: 50, head: 2.1,
     mag: 8, reserve: 40, reload: 2.2, hip: 0.045, ads: 0.0007, bloom: 0, bloomMax: 0,
     recoil: 0.035, falloff: [80, 140, 0.85], zoom: 3.2, scope: true, moveMult: 0.94, color: '#a35bff',
-    desc: 'Scoped marksman rifle. One headshot = one knockout.',
+    desc: 'Scoped bolt-action. Two body shots or ONE headshot = knockout.',
   },
   pistol: {
-    name: 'Volt Pistol', kind: 'sidearm', auto: false, interval: 0.2, damage: 21, head: 2,
+    name: 'Volt Pistol', kind: 'sidearm', auto: false, interval: 0.2, damage: 11.5, head: 2,
     mag: 12, reserve: Infinity, reload: 1.25, hip: 0.016, ads: 0.006, bloom: 0.006, bloomMax: 0.03,
     recoil: 0.018, falloff: [25, 55, 0.6], zoom: 1.15, moveMult: 1.04, color: '#ff8a2b',
     desc: 'Trusty sidearm with endless ammo.',

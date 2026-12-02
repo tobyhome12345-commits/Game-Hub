@@ -428,16 +428,21 @@ export function createSim({ map, style = 'arena', mode = '2v2', seed = 1 }) {
     sim.eye(a, eye);
     sim.aimDir(a, dir);
 
-    // spread: ADS is tight, hip is loose; moving and jumping make it worse
+    // spread: ADS is tight, hip is loose; moving and jumping make it worse.
+    // Once the sights/scope are up (85% aimed in) you get full aimed accuracy.
     const m = a.m;
     const moving = Math.hypot(m.vel.x, m.vel.z) > 2.2;
-    let spread = w.hip + (w.ads - w.hip) * a.ads + ars.bloom;
-    if (moving) spread += (1 - a.ads) * 0.012 + 0.002;
+    const aimIn = Math.min(1, a.ads / 0.85);
+    let spread = w.hip + (w.ads - w.hip) * aimIn + ars.bloom;
+    if (moving) spread += (1 - aimIn) * 0.012 + 0.002;
     if (!m.onGround) spread += 0.02;
     if (m.crouching && m.onGround && !moving) spread *= 0.7;
     ars.bloom = Math.min(w.bloomMax, ars.bloom + w.bloom);
 
-    // recoil kicks the view up (the shooter has to pull it back down)
+    // this shot goes where the crosshair is RIGHT NOW...
+    const baseYaw = a.m.yaw + a.recoil.y;
+    const basePitch = a.m.pitch + a.recoil.p;
+    // ...then recoil kicks the view up for the NEXT shot (the shooter pulls it back down)
     const kick = w.recoil * (1 - a.ads * 0.35);
     a.recoil.p += kick * (0.85 + random() * 0.3);
     a.recoil.y += (random() - 0.5) * kick * 0.6;
@@ -466,8 +471,8 @@ export function createSim({ map, style = 'arena', mode = '2v2', seed = 1 }) {
       const ox = Math.cos(ang) * r;
       const oy = Math.sin(ang) * r;
       // build a direction slightly off the aim
-      const yaw = a.m.yaw + a.recoil.y + ox / Math.max(0.2, Math.cos(a.m.pitch));
-      const pitch = a.m.pitch + a.recoil.p + oy;
+      const yaw = baseYaw + ox / Math.max(0.2, Math.cos(basePitch));
+      const pitch = basePitch + oy;
       const cp = Math.cos(pitch);
       const dx = -Math.sin(yaw) * cp;
       const dy = Math.sin(pitch);
