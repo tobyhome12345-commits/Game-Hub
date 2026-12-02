@@ -15,6 +15,7 @@ export default defineConfig({
       input: {
         main: page('./index.html'),
         bikeRush: page('./games/bike-rush/index.html'),
+        neonStrike: page('./games/neon-strike/index.html'),
       },
     },
   },
