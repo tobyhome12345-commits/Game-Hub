@@ -290,6 +290,9 @@ function adsMaterial(map) {
 // =============================================================
 export function buildDecor(map, { scene, extras, sky, lightAt, NEON, towerTop, isTower }) {
   seed = 4242;
+  // sky extras follow the camera like the sky; hidden on Low with the other extras
+  const skyExtras = new Group();
+  sky.add(skyExtras);
   const { W, D } = map;
   const kindAt = (i, j) => (map.inside(i, j) ? map.kind[map.idx(i, j)] : K.TOWER);
   const hAt = (i, j) => map.cellHeight(i, j, i + 0.5, j + 0.5);
@@ -512,7 +515,7 @@ export function buildDecor(map, { scene, extras, sky, lightAt, NEON, towerTop, i
     g.setAttribute('position', new Float32BufferAttribute(pos, 3));
     g.setAttribute('color', new Float32BufferAttribute(col, 3));
     const crowns = new Mesh(g, new MeshBasicMaterial({ vertexColors: true, side: DoubleSide, toneMapped: false, fog: false }));
-    scene.add(crowns);
+    extras.add(crowns);
   }
 
   // ---------------------------------------------------------------
@@ -773,7 +776,7 @@ export function buildDecor(map, { scene, extras, sky, lightAt, NEON, towerTop, i
     g.setAttribute('color', new Float32BufferAttribute(col, 3));
     const far = new Mesh(g, new MeshBasicMaterial({ vertexColors: true, fog: false, side: DoubleSide }));
     far.renderOrder = -1;
-    scene.add(far);
+    extras.add(far);
   }
   // glowing smog bands around the horizon (follow the camera, like the sky)
   const smogTex = smogTexture();
@@ -791,7 +794,7 @@ export function buildDecor(map, { scene, extras, sky, lightAt, NEON, towerTop, i
     new MeshBasicMaterial({ map: smogTex, vertexColors: true, transparent: true, depthWrite: false, blending: AdditiveBlending, side: BackSide, fog: false }),
   );
   smogMesh.renderOrder = -1;
-  sky.add(smogMesh);
+  skyExtras.add(smogMesh);
   // searchlights sweeping the clouds
   const beams = [0, 1, 2].map((n) => ({ a: n * 2.1 + 0.6, speed: 0.15 + n * 0.05 }));
   const beamMesh = new InstancedMesh(
@@ -800,7 +803,7 @@ export function buildDecor(map, { scene, extras, sky, lightAt, NEON, towerTop, i
     beams.length,
   );
   beamMesh.frustumCulled = false;
-  sky.add(beamMesh);
+  skyExtras.add(beamMesh);
   // drones circling high above the arena
   for (let n = 0; n < 6; n++) {
     const cx = 30 + rnd() * 44;
@@ -849,5 +852,5 @@ export function buildDecor(map, { scene, extras, sky, lightAt, NEON, towerTop, i
       steam.instanceColor.needsUpdate = true;
     }
   }
-  return { update, vents };
+  return { update, vents, skyExtras };
 }

@@ -6,7 +6,7 @@
 //  picture is drawn every frame, blending between steps.
 // =============================================================
 
-import { WebGLRenderer, PerspectiveCamera, Vector3, Vector2, ACESFilmicToneMapping } from 'three';
+import { WebGLRenderer, PerspectiveCamera, Vector3, Vector2, ACESFilmicToneMapping, PlaneGeometry, AdditiveBlending } from 'three';
 import { createMap } from './map.js';
 import { createSim, DT, MODES } from './sim.js';
 import { createAI, PERSONAS } from './ai.js';
@@ -42,6 +42,36 @@ camera.rotation.order = 'YXZ';
 const viewmodel = createViewmodel('#22e5ff', envMap);
 let composer = null;
 let renderPass = null;
+let reflector = null; // High graphics: real reflections on the wet ground
+
+// adds only the bright (neon) parts of the mirror image, with a ripple, fading into the fog
+const WET_SHADER = {
+  name: 'WetReflector',
+  uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, time: { value: 0 }, strength: { value: 0.3 } },
+  vertexShader: `
+    uniform mat4 textureMatrix;
+    varying vec4 vUv; varying vec3 vWorld; varying float vDist;
+    void main() {
+      vUv = textureMatrix * vec4(position, 1.0);
+      vec4 w = modelMatrix * vec4(position, 1.0);
+      vWorld = w.xyz;
+      vec4 mv = viewMatrix * w;
+      vDist = length(mv.xyz);
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float time; uniform float strength;
+    varying vec4 vUv; varying vec3 vWorld; varying float vDist;
+    void main() {
+      vec4 uv = vUv;
+      float r = sin(vWorld.x * 3.1 + time * 1.3) * sin(vWorld.z * 2.7 - time * 1.1);
+      uv.xy += r * 0.012 * uv.w;
+      vec3 c = max(texture2DProj(tDiffuse, uv).rgb - 0.05, 0.0);
+      float fd = 0.0105 * vDist;
+      gl_FragColor = vec4(c * strength * exp(-fd * fd), 1.0);
+      #include <colorspace_fragment>
+    }`,
+};
 
 function pixelRatio() {
   if (settings.quality === 'low') return Math.min(devicePixelRatio, 1) * 0.75;
@@ -55,15 +85,33 @@ function resize() {
   camera.updateProjectionMatrix();
   viewmodel.resize(innerWidth / innerHeight);
   composer?.setSize(innerWidth, innerHeight);
+  reflector?.getRenderTarget().setSize(Math.round((innerWidth * pixelRatio()) / 2), Math.round((innerHeight * pixelRatio()) / 2));
 }
 addEventListener('resize', resize);
 
 // High graphics: a glow pass, loaded only if someone picks High
 async function applyQuality() {
   resize();
-  if (world) world.halos.visible = world.extras.visible = settings.quality !== 'low';
+  world?.setDetail(settings.quality !== 'low');
   effects?.setQuality(settings.quality);
   viewmodel.setFx(settings.quality !== 'low');
+  if (settings.quality === 'high' && !reflector) {
+    const { Reflector } = await import('three/addons/objects/Reflector.js');
+    if (settings.quality === 'high' && !reflector) {
+      reflector = new Reflector(new PlaneGeometry(map.W, map.D), {
+        shader: WET_SHADER, clipBias: 0.003, multisample: 0,
+        textureWidth: Math.round((innerWidth * pixelRatio()) / 2), textureHeight: Math.round((innerHeight * pixelRatio()) / 2),
+      });
+      reflector.rotation.x = -Math.PI / 2;
+      reflector.position.set(map.W / 2, 0.012, map.D / 2);
+      Object.assign(reflector.material, { transparent: true, depthWrite: false, blending: AdditiveBlending });
+      world.scene.add(reflector);
+    }
+  } else if (settings.quality !== 'high' && reflector) {
+    reflector.removeFromParent();
+    reflector.dispose();
+    reflector = null;
+  }
   if (settings.quality === 'high' && !composer) {
     const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
       import('three/addons/postprocessing/EffectComposer.js'),
@@ -100,11 +148,12 @@ function ensureWorld(style) {
   world = buildWorld(map, { arena: style === 'arena' });
   world.scene.environment = envMap;
   worldStyle = style;
-  world.halos.visible = world.extras.visible = settings.quality !== 'low';
+  world.setDetail(settings.quality !== 'low');
   effects = createEffects(world.scene, map);
   effects.setQuality(settings.quality);
   characters = createCharacters(world.scene, map, effects);
   if (renderPass) renderPass.scene = world.scene;
+  if (reflector) world.scene.add(reflector);
 }
 
 // ---------------- game objects ----------------
@@ -608,6 +657,7 @@ function render(dt, playing) {
   }
   world.sky.position.copy(camera.position);
   world.update(paused ? 0 : dt, camera);
+  if (reflector) reflector.material.uniforms.time.value += paused ? 0 : dt;
 
   renderer.info.reset();
   renderer.autoClear = true;
@@ -762,6 +812,7 @@ window.__ns = {
   settings,
   start: (opts = {}) => {
     Object.assign(settings, opts);
+    if (opts.quality) applyQuality();
     startMatch();
   },
   look: (yaw, pitch) => {

@@ -708,7 +708,13 @@ export function buildWorld(map, { arena = true } = {}) {
     decor.update(dt, time, camera);
   }
 
-  return { scene, sky, halos, extras, update, decor };
+  // Low graphics hides the extras (decorations, wet streaks, smog, searchlights...)
+  return {
+    scene, sky, halos, extras, update, decor,
+    setDetail(on) {
+      halos.visible = extras.visible = decor.skyExtras.visible = on;
+    },
+  };
 }
 
 // ---------------------------------------------------------------

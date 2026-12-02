@@ -31,7 +31,14 @@ throw grenades, grab power weapons and trash-talk.
 | E | Dash (Arena) |
 | Tab · Esc | Scoreboard · pause |
 
-Settings include mouse sensitivity, FOV, volume and Low / Medium / High graphics.
+Settings include mouse sensitivity, FOV, volume and Low / Medium / High graphics:
+
+- **Low:** the city, bots and guns, lower resolution, fewer sparks. Easiest on old laptops.
+- **Medium (default):** everything below except the High extras:
+  - shiny metal robots and guns that reflect the neon
+  - wet-street reflections and decorations (billboards, AC units, steam)
+  - smoke, bullet marks and ejected casings
+- **High:** Medium, plus a glow (bloom) effect, real mirror reflections on the wet ground and extra sparks.
 
 ### 🚵 Bike Rush
 Bomb down a procedurally generated mountain trail: tabletops, drops, gap jumps, rollers and berms.
@@ -83,5 +90,5 @@ Every push to the `main` branch runs [`.github/workflows/deploy.yml`](.github/wo
 | `src/main.js` | Builds the cards, filters, search and pop-up messages |
 | `src/background.js` | The floating 3D shapes behind the page |
 | `src/style.css` | All the colors, layout and animations |
-| `games/neon-strike/` | Neon Strike: `js/map.js` (map grid), `js/movement.js`, `js/weapons.js`, `js/sim.js` (match simulation), `js/ai.js` (bot brain), `js/render/*` (graphics) |
+| `games/neon-strike/` | Neon Strike: `js/map.js` (map grid), `js/movement.js`, `js/weapons.js`, `js/sim.js` (match simulation), `js/ai.js` (bot brain), `js/render/*` (graphics: `materials.js` shiny neon material, `characters.js` robots, `gunmodels.js` guns + hands, `world.js` city, `decor.js` decorations + sky, `effects.js` explosions/sparks) |
 | `games/bike-rush/` | Bike Rush: `js/trail.js` (trail generator), `js/bike.js` (physics + `TUNING`), `js/rider.js` (bike/rider model), `js/main.js` (game loop) |

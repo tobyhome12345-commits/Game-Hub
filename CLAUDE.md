@@ -9,6 +9,21 @@
 - Keep games original (own names/art/levels) even when inspired by an existing game's mechanics.
 - Neon Strike: the map is a 2.5D height grid (`map.js`); simulation (`movement.js`, `weapons.js`, `sim.js`, `ai.js`, `nav.js`) is DOM-free and must stay that way so bot-only matches and movement fuzz tests can run in Node. Bots use the SAME movement controller as the player. Difficulty only changes AI skill numbers (`SKILL` in `ai.js`). `?test=1` + `window.__ns` hooks exist for Playwright.
 - Load heavy 3D code with dynamic `import()` so the hub paints fast.
+- Neon Strike graphics (`js/render/`):
+  - **Materials:** `neonMaterial()` in `materials.js` is a MeshStandardMaterial plus:
+    - per-vertex `glow` and `pbr` (metalness, roughness) attributes, so build parts with `part()`/`fin()` from `gunmodels.js`
+    - a coloured fresnel rim
+    - a procedural PMREM neon env map
+  - **World lighting:** the world stays baked (MeshBasic vertex colours). Only 2 pooled PointLights, kept in the scene at intensity 0, so shaders never recompile.
+  - **Guns:**
+    - Sights sit on `SIGHT_Y`, so ADS lines up.
+    - `GRIPS` gives each gun's hand points (the bots' arm IK and the first-person hands both use them).
+    - `MUZZLE` and `EJECT` give the muzzle and ejection-port positions.
+  - **LOD:** `LOD`/`buildGun(id, low)`/`bodyGeometry(accent, low)` make far-away bots cheap.
+  - **Low graphics:** `world.setDetail(false)` hides `extras` (decor, wet streaks, billboards, sky extras).
+  - **Budget:** Medium Chaos (10 bots) must stay ≤ 80 draw calls and ≤ 150k triangles. Check with `__ns.draw()`.
+  - **Gotcha:** `Float32BufferAttribute` COPIES its array. For buffers you update every frame use `BufferAttribute` (no copy).
+  - **Test hooks (`?test=1`):** `__ns.vm` (viewmodel), `__ns.world`, `__ns.chars`, `__ns.scene`, `__ns.hideVM`, `__ns.start({ quality })`.
 
 ## Workflow rule (owner request)
 After EVERY update: commit, push to the working `claude/*` branch, AND push to `main`
