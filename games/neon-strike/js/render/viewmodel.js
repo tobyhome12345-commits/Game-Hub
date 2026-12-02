@@ -9,11 +9,11 @@
 
 import {
   Scene, PerspectiveCamera, Group, Mesh, BoxGeometry, PlaneGeometry, MeshBasicMaterial,
-  HemisphereLight, DirectionalLight, CanvasTexture, AdditiveBlending, DoubleSide,
+  HemisphereLight, DirectionalLight, CanvasTexture, AdditiveBlending, DoubleSide, PointLight,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildGun, part, MUZZLE } from './gunmodels.js';
-import { glowMaterial } from './characters.js';
+import { neonMaterial } from './materials.js';
 
 const HIP = { x: 0.26, y: -0.24, z: -0.5 };
 // some guns are bigger: shrink/shift them so they don't fill the screen
@@ -43,8 +43,9 @@ function flashTexture() {
   return new CanvasTexture(c);
 }
 
-export function createViewmodel(accent = '#22d3ee') {
+export function createViewmodel(accent = '#22d3ee', env = null) {
   const scene = new Scene();
+  scene.environment = env;
   scene.add(new HemisphereLight('#c3ceff', '#3a2a5a', 2.4));
   const key = new DirectionalLight('#ffffff', 1.8);
   key.position.set(0.4, 1, 0.6);
@@ -56,7 +57,7 @@ export function createViewmodel(accent = '#22d3ee') {
   scene.add(rig);
   const kickGroup = new Group(); // recoil
   rig.add(kickGroup);
-  const mat = glowMaterial();
+  const mat = neonMaterial({ rimA: '#22e5ff', rimB: '#ff3d9a', rim: 0.12 });
   const gun = new Mesh(buildGun('rifle'), mat);
   kickGroup.add(gun);
 
@@ -78,6 +79,9 @@ export function createViewmodel(accent = '#22d3ee') {
   );
   flash.visible = false;
   kickGroup.add(flash);
+  // the flash lights up your gun and gloves for a split second
+  const flashLight = new PointLight('#ffd9a0', 0, 1.6, 2);
+  kickGroup.add(flashLight);
 
   const st = {
     id: 'rifle', bob: 0, swayX: 0, swayY: 0, kick: 0, kickRot: 0, flash: 0,
@@ -92,11 +96,13 @@ export function createViewmodel(accent = '#22d3ee') {
     kickGroup.scale.setScalar(t.s);
     st.tweak = t;
     flash.position.set(0, 0.06, MUZZLE[id] ?? -0.8);
+    flashLight.position.set(0, 0.12, (MUZZLE[id] ?? -0.8) + 0.12);
     hands.visible = id !== 'nova';
   }
   const cache = {};
   const buildGunCached = (id) => (cache[id] ??= buildGun(id));
   flash.position.set(0, 0.06, MUZZLE.rifle);
+  flashLight.position.set(0, 0.12, MUZZLE.rifle + 0.12);
 
   function fired(weapon) {
     const big = weapon === 'shotgun' || weapon === 'rail' || weapon === 'nova' || weapon === 'marksman';
@@ -160,6 +166,7 @@ export function createViewmodel(accent = '#22d3ee') {
     kickGroup.rotation.x = st.kick * 0.06;
 
     flash.visible = st.flash > 0;
+    flashLight.intensity = st.flash > 0 ? 1.2 : 0;
     st.flash -= dt;
     rig.visible = !s.scoped;
   }

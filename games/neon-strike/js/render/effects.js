@@ -12,11 +12,11 @@ import {
   BufferGeometry, Float32BufferAttribute, Mesh, Points, PointsMaterial, MeshBasicMaterial,
   InstancedMesh, IcosahedronGeometry, SphereGeometry, Object3D, Color, Vector3, CanvasTexture,
   AdditiveBlending, DynamicDrawUsage, CylinderGeometry, BoxGeometry, TorusGeometry, Group, DoubleSide,
-  PlaneGeometry, RingGeometry,
+  PlaneGeometry, RingGeometry, PointLight,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { part, buildGun } from './gunmodels.js';
-import { glowMaterial } from './characters.js';
+import { neonMaterial } from './materials.js';
 import { NEON } from './world.js';
 
 function fireTexture() {
@@ -58,6 +58,26 @@ function dotTexture() {
 
 export function createEffects(scene, map) {
   const dot = dotTexture();
+
+  // ---------------- 2 real lights for flashes ----------------
+  // Always exactly 2 lights in the scene (just dimmed to 0 when idle),
+  // so the GPU never has to rebuild its shaders mid-fight.
+  const lights = [0, 1].map(() => {
+    const l = new PointLight('#ffffff', 0, 8, 2);
+    l.position.set(0, -50, 0);
+    scene.add(l);
+    return { l, life: 0, max: 1, peak: 0 };
+  });
+  function flash(p, color, intensity = 10, life = 0.1, range = 8) {
+    let best = lights[0];
+    for (const L of lights) if (L.l.intensity < best.l.intensity) best = L;
+    if (best.l.intensity > intensity) return; // both busy with something brighter
+    best.l.position.set(p.x, p.y, p.z);
+    best.l.color.set(color);
+    best.l.distance = range;
+    best.l.intensity = best.peak = intensity;
+    best.life = best.max = life;
+  }
 
   // ---------------- tracers (camera-facing ribbons) ----------------
   const MAXT = 96;
@@ -160,6 +180,7 @@ export function createEffects(scene, map) {
     e.r = radius;
     e.kind = kind;
     spark(p, { x: 0, y: 0.6, z: 0 }, kind === 'rocket' ? '#ffb15a' : '#9dffcf', 40, 10, 0.7);
+    flash({ x: p.x, y: p.y + 1, z: p.z }, kind === 'rocket' ? '#ff9a4a' : '#5dffb0', 90, 0.45, 16);
     spark(p, { x: 0, y: 0.3, z: 0 }, '#ffffff', 14, 6, 0.3);
   }
 
@@ -173,7 +194,7 @@ export function createEffects(scene, map) {
   // ---------------- pickups ----------------
   const pickupGroup = new Group();
   scene.add(pickupGroup);
-  const pMat = glowMaterial();
+  const pMat = neonMaterial({ rim: 0.5 });
   const pickupGeo = {
     health: mergeGeometries([
       part(new BoxGeometry(0.5, 0.16, 0.16), '#3dff9a', 1),
@@ -212,6 +233,11 @@ export function createEffects(scene, map) {
   let time = 0;
   function update(dt, camera, sim) {
     time += dt;
+    for (const L of lights) {
+      if (L.life <= 0) continue;
+      L.life -= dt;
+      L.l.intensity = L.life > 0 ? L.peak * (L.life / L.max) ** 2 : 0;
+    }
     camera.getWorldPosition(cam);
     // tracers -> ribbons facing the camera
     for (let k = 0; k < MAXT; k++) {
@@ -333,7 +359,7 @@ export function createEffects(scene, map) {
     }
   }
 
-  return { tracer, spark, explosion, update };
+  return { tracer, spark, explosion, flash, update };
 }
 
 // gun models for the power-weapon pickups (scaled up so you can see them)

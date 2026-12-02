@@ -10,13 +10,19 @@
 import { BoxGeometry, CylinderGeometry, BufferAttribute, Color, Matrix4, Euler, Quaternion, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { WEAPONS } from '../weapons.js';
+import { FIN } from './materials.js';
 
 const DARK = '#2c3150';
 const MID = '#4a5176';
 const LIGHT = '#8a91b8';
 
-// make a part: geometry + colour + glow, moved into place
+// a colour with a finish, e.g. fin('#556', 'metal')
+export const fin = (c, f) => ({ c, f: FIN[f] || f });
+
+// make a part: geometry + colour (or fin(colour, finish)) + glow, moved into place
 export function part(geo, color, glow, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+  const finish = color && color.c ? color.f : glow > 0.5 ? FIN.glow : FIN.paint;
+  if (color && color.c) color = color.c;
   const m = new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromEuler(new Euler(rx, ry, rz)), new Vector3(1, 1, 1));
   const g = geo.toNonIndexed();
   g.applyMatrix4(m);
@@ -24,14 +30,18 @@ export function part(geo, color, glow, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz =
   const c = new Color(color);
   const col = new Float32Array(n * 3);
   const gl = new Float32Array(n);
+  const pbr = new Float32Array(n * 2);
   for (let i = 0; i < n; i++) {
     col[i * 3] = c.r;
     col[i * 3 + 1] = c.g;
     col[i * 3 + 2] = c.b;
     gl[i] = glow;
+    pbr[i * 2] = finish[0];
+    pbr[i * 2 + 1] = finish[1];
   }
   g.setAttribute('color', new BufferAttribute(col, 3));
   g.setAttribute('glow', new BufferAttribute(gl, 1));
+  g.setAttribute('pbr', new BufferAttribute(pbr, 2));
   g.deleteAttribute('uv');
   return g;
 }

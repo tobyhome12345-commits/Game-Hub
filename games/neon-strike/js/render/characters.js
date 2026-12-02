@@ -14,21 +14,8 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { part, buildGun } from './gunmodels.js';
+import { neonMaterial } from './materials.js';
 import { eyeHeight } from '../movement.js';
-
-// Lambert material + per-vertex "glow" that ignores lighting
-export function glowMaterial(extra = {}) {
-  const m = new MeshLambertMaterial({ vertexColors: true, ...extra });
-  m.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace('void main() {', 'attribute float glow;\nvarying float vGlow;\nvoid main() {\n  vGlow = glow;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'varying float vGlow;\nvoid main() {')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vGlow * 1.6;');
-  };
-  m.customProgramCacheKey = () => 'glow-lambert';
-  return m;
-}
 
 const BONES = ['root', 'hips', 'spine', 'head', 'armUL', 'armLL', 'armUR', 'armLR', 'thighL', 'shinL', 'thighR', 'shinR'];
 const B = Object.fromEntries(BONES.map((n, i) => [n, i]));
@@ -118,7 +105,7 @@ function makeSkeleton() {
 // =============================================================
 export function createCharacters(scene, map) {
   const gunGeos = {};
-  const gunMat = glowMaterial();
+  const gunMat = neonMaterial({ rim: 0.3 });
   const getGun = (id) => (gunGeos[id] ??= buildGun(id));
   const list = new Map();
 
@@ -143,7 +130,7 @@ export function createCharacters(scene, map) {
   function create(actor) {
     const accent = new Color(actor.color);
     const geo = bodyGeometry(accent);
-    const mat = glowMaterial();
+    const mat = neonMaterial({ rimA: accent, rimB: '#8f6bff', rim: 0.45 });
     const bones = makeSkeleton();
     const body = new SkinnedMesh(geo, mat);
     body.add(bones.root);

@@ -6,7 +6,7 @@
 //  picture is drawn every frame, blending between steps.
 // =============================================================
 
-import { WebGLRenderer, PerspectiveCamera, Vector3, Vector2 } from 'three';
+import { WebGLRenderer, PerspectiveCamera, Vector3, Vector2, ACESFilmicToneMapping } from 'three';
 import { createMap } from './map.js';
 import { createSim, DT, MODES } from './sim.js';
 import { createAI, PERSONAS } from './ai.js';
@@ -16,6 +16,7 @@ import { buildWorld } from './render/world.js';
 import { createCharacters } from './render/characters.js';
 import { createViewmodel } from './render/viewmodel.js';
 import { createEffects } from './render/effects.js';
+import { createNeonEnv } from './render/materials.js';
 import { MUZZLE } from './render/gunmodels.js';
 import { createInput } from './input.js';
 import { createHud, fmtClock } from './hud.js';
@@ -33,9 +34,12 @@ const map = createMap();
 const canvas = $('game');
 const renderer = new WebGLRenderer({ canvas, antialias: devicePixelRatio <= 1, powerPreference: 'high-performance' });
 renderer.info.autoReset = false; // we count draw calls for the whole frame (world + gun)
+renderer.toneMapping = ACESFilmicToneMapping; // film-like colours: bright neon rolls off smoothly
+renderer.toneMappingExposure = 1.2;
+const envMap = createNeonEnv(renderer); // what shiny metal reflects
 const camera = new PerspectiveCamera(settings.fov, 1, 0.05, 400);
 camera.rotation.order = 'YXZ';
-const viewmodel = createViewmodel('#22e5ff');
+const viewmodel = createViewmodel('#22e5ff', envMap);
 let composer = null;
 let renderPass = null;
 
@@ -92,6 +96,7 @@ function ensureWorld(style) {
     });
   }
   world = buildWorld(map, { arena: style === 'arena' });
+  world.scene.environment = envMap;
   worldStyle = style;
   world.halos.visible = settings.quality !== 'low';
   characters = createCharacters(world.scene, map);
@@ -242,6 +247,8 @@ function processEvents() {
           characters.kick(e.actor.id);
           const c = characters.list.get(e.actor.id);
           from = c ? c.gun.localToWorld(muzzleV.set(0, 0.06, MUZZLE[e.weapon] ?? -0.8)) : tmpV.set(e.muzzle.x, e.muzzle.y, e.muzzle.z);
+          // muzzle flash briefly lights up the bot (only if it's near you)
+          if (from.distanceToSquared(camera.position) < 900) effects.flash(from, w.color, e.weapon === 'shotgun' || e.weapon === 'rail' ? 14 : 7, 0.07, 6);
         }
         audio.sfx.shot(e.weapon, e.muzzle, mine);
         for (const end of e.ends) {
@@ -754,6 +761,7 @@ window.__ns = {
     player.m.pitch = pitch;
   },
   draw: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }),
+  renderer,
   setPaused: (v) => (paused = v),
   get fx() { return effects; },
 };
