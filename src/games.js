@@ -38,6 +38,7 @@ export const games = [
     colors: ['#3ddc97', '#1b3a8c'],
     status: 'coming-soon',
     featured: true,
+    touch: false, // planned: keyboard & mouse only, no touch controls
   },
   {
     id: 'neon-strike',
