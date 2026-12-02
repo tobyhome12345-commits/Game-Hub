@@ -21,6 +21,7 @@ import { buildDecor } from './decor.js';
 import { surfaceBuilder, surfaceMaterial, L, TILE } from './surfaces.js';
 import { buildBlocks } from './blocks.js';
 import { buildArchitecture } from './architecture.js';
+import { buildGroundDetail } from './ground.js';
 
 export const NEON = {
   cyan: '#22e5ff',
@@ -328,6 +329,7 @@ export function buildWorld(map, { arena = true } = {}) {
   scene.add(sky);
 
   // ---------- decorations, wet reflections, sky extras ----------
+  buildGroundDetail(map, { extras, lightAt, NEON });
   const decor = buildDecor(map, { scene, extras, sky, lightAt, NEON, towerTop, isTower });
 
   let time = 0;
