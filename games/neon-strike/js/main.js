@@ -6,7 +6,7 @@
 //  picture is drawn every frame, blending between steps.
 // =============================================================
 
-import { WebGLRenderer, PerspectiveCamera, Vector3, Vector2, ACESFilmicToneMapping, PlaneGeometry, AdditiveBlending } from 'three';
+import { WebGLRenderer, PerspectiveCamera, Vector3, Vector2, ACESFilmicToneMapping, PlaneGeometry, AdditiveBlending, WebGLRenderTarget, FloatType } from 'three';
 import { createMap } from './map.js';
 import { createSim, DT, MODES } from './sim.js';
 import { createAI, PERSONAS } from './ai.js';
@@ -43,6 +43,20 @@ const viewmodel = createViewmodel('#22e5ff', envMap);
 let composer = null;
 let renderPass = null;
 let reflector = null; // High graphics: real reflections on the wet ground
+let sanitizePass = null;
+const SANITIZE_SHADER = {
+  name: 'Sanitize',
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: 'varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0, 0.0, 0.0, 1.0);
+      gl_FragColor = clamp(c, 0.0, 64.0);
+    }`,
+};
 
 // adds only the bright (neon) parts of the mirror image, with a ripple, fading into the fog
 const WET_SHADER = {
@@ -66,7 +80,9 @@ const WET_SHADER = {
       vec4 uv = vUv;
       float r = sin(vWorld.x * 3.1 + time * 1.3) * sin(vWorld.z * 2.7 - time * 1.1);
       uv.xy += r * 0.012 * uv.w;
-      vec3 c = max(texture2DProj(tDiffuse, uv).rgb - 0.05, 0.0);
+      vec3 c = clamp(texture2DProj(tDiffuse, uv).rgb, 0.0, 4.0);
+      if (any(isnan(c))) c = vec3(0.0);
+      c = max(c - 0.05, 0.0);
       float fd = 0.0105 * vDist;
       gl_FragColor = vec4(c * strength * exp(-fd * fd), 1.0);
       #include <colorspace_fragment>
@@ -113,21 +129,26 @@ async function applyQuality() {
     reflector = null;
   }
   if (settings.quality === 'high' && !composer) {
-    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
+    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { ShaderPass }] = await Promise.all([
       import('three/addons/postprocessing/EffectComposer.js'),
       import('three/addons/postprocessing/RenderPass.js'),
       import('three/addons/postprocessing/UnrealBloomPass.js'),
       import('three/addons/postprocessing/OutputPass.js'),
+      import('three/addons/postprocessing/ShaderPass.js'),
     ]);
     composer = new EffectComposer(renderer);
     renderPass = new RenderPass(world.scene, camera);
     composer.addPass(renderPass);
+    // safety net: replace any broken (NaN / infinite) pixel before the glow pass can smear it into a black box
+    sanitizePass = new ShaderPass(SANITIZE_SHADER);
+    composer.addPass(sanitizePass);
     composer.addPass(new UnrealBloomPass(new Vector2(innerWidth / 2, innerHeight / 2), 0.55, 0.45, 0.78));
     composer.addPass(new OutputPass());
     composer.setSize(innerWidth, innerHeight);
   } else if (settings.quality !== 'high' && composer) {
     composer.dispose();
     composer = null;
+    sanitizePass = null;
   }
 }
 
@@ -580,10 +601,12 @@ function render(dt, playing) {
       const targetY = me.y + eyeHeight(player.m);
       // smooth stepping up stairs; falling stays instant
       camY = targetY > camY && player.m.onGround ? camY + (targetY - camY) * Math.min(1, dt * 18) : targetY;
-      camera.position.set(me.x, camY, me.z);
+      // screen shake jolts the camera's POSITION (and tilts it a little) but never turns
+      // it, so the crosshair always shows exactly where your shots go
       const sx = (Math.random() - 0.5) * shake;
       const sy = (Math.random() - 0.5) * shake;
-      camera.rotation.set(player.m.pitch + player.recoil.p + sy, player.m.yaw + player.recoil.y + sx, 0);
+      camera.position.set(me.x + sx * 0.5 * Math.cos(player.m.yaw), camY + sy * 0.5, me.z - sx * 0.5 * Math.sin(player.m.yaw));
+      camera.rotation.set(player.m.pitch + player.recoil.p, player.m.yaw + player.recoil.y, sx * 0.6);
       const sprintFov = player.m.sprinting ? 5 : 0;
       camera.fov = (baseFov + sprintFov) / zoomNow();
       hud.death(false);
@@ -693,12 +716,15 @@ function refreshMenu() {
   const stat = (label, v) => `<div class="stat">${label}<i><b style="width:${Math.round(v * 100)}%"></b></i></div>`;
   for (const id of LOADOUTS) {
     const w = WEAPONS[id];
-    const dps = (w.damage * (w.pellets || 1)) / w.interval;
+    // Power = how fast it can knock out a full-health robot (every shot on the body, up close)
+    const perShot = w.damage * (w.pellets || 1);
+    const knockout = (Math.ceil(100 / perShot - 1e-9) - 1) * w.interval;
+    const power = Math.min(1, 0.9 / (knockout + 0.1));
     const b = document.createElement('button');
     b.className = 'card';
     b.type = 'button';
     b.dataset.w = id;
-    b.innerHTML = `<b style="color:${w.color}">${w.name}</b><small>${w.desc}</small>${stat('Damage', Math.min(1, (w.damage * (w.pellets || 1)) / 100))}${stat('Fire rate', Math.min(1, 0.066 / w.interval))}${stat('Range', Math.min(1, w.falloff[1] / 140))}${stat('Power', Math.min(1, dps / 220))}`;
+    b.innerHTML = `<b style="color:${w.color}">${w.name}</b><small>${w.desc}</small>${stat('Damage', Math.min(1, perShot / 100))}${stat('Fire rate', Math.min(1, 0.066 / w.interval))}${stat('Range', Math.min(1, w.falloff[1] / 140))}${stat('Power', power)}`;
     $('loadouts').append(b);
   }
 }
@@ -825,6 +851,33 @@ window.__ns = {
   get fx() { return effects; },
   get scene() { return world.scene; },
   get world() { return world; },
+  sanitize: (on) => sanitizePass && (sanitizePass.enabled = on),
+
+  // test: render the 3D scene into a float image (like High's glow pass sees it) and look for broken pixels
+  probeHDR: () => {
+    const w = 320;
+    const h = 180;
+    const rt = new WebGLRenderTarget(w, h, { type: FloatType });
+    renderer.setRenderTarget(rt);
+    renderer.render(world.scene, camera);
+    const buf = new Float32Array(w * h * 4);
+    renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf);
+    renderer.setRenderTarget(null);
+    rt.dispose();
+    let nan = 0;
+    let inf = 0;
+    let over = 0;
+    let max = 0;
+    for (const v of buf) {
+      if (Number.isNaN(v)) nan++;
+      else if (!Number.isFinite(v)) inf++;
+      else {
+        if (v > 65000) over++;
+        if (v > max) max = v;
+      }
+    }
+    return { nan, inf, over, max: Math.round(max) };
+  },
   get chars() { return characters; },
   vm: viewmodel,
 };

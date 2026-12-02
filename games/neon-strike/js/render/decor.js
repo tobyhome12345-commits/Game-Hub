@@ -56,7 +56,7 @@ function lightsMaterial() {
       varying vec3 vColor;
       void main() {
         float d = length(gl_PointCoord - 0.5);
-        float a = smoothstep(0.5, 0.0, d);
+        float a = 1.0 - smoothstep(0.0, 0.5, d); // (edges low -> high: the other way round is undefined on some GPUs)
         gl_FragColor = vec4(vColor * a * a * 1.6, 1.0);
       }`,
     transparent: true, depthWrite: false, blending: AdditiveBlending,
@@ -122,8 +122,9 @@ function streakMaterial() {
       uniform float time; uniform float strength;
       varying vec3 vColor; varying vec2 vUv; varying float vFog; varying vec3 vWorld;
       void main() {
-        float across = 1.0 - vUv.x * vUv.x;
-        float along = pow(1.0 - vUv.y, 1.6) * smoothstep(0.0, 0.08, vUv.y + 0.03);
+        float across = max(0.0, 1.0 - vUv.x * vUv.x);
+        // clamp before pow(): a tiny negative number would give NaN (black boxes once bloom spreads it)
+        float along = pow(clamp(1.0 - vUv.y, 0.0, 1.0), 1.6) * smoothstep(0.0, 0.08, vUv.y + 0.03);
         float ripple = 0.72 + 0.28 * sin(vWorld.x * 6.0 + vWorld.z * 4.0 + time * 1.7) * sin(vWorld.z * 7.0 - time * 1.3);
         gl_FragColor = vec4(vColor * across * along * ripple * vFog * strength, 1.0);
       }`,
@@ -280,7 +281,7 @@ function adsMaterial(map) {
         vec3 col = texture2D(map, uv).rgb;
         float scan = 0.82 + 0.18 * sin(vUv.y * 160.0 - time * 6.0);
         float flick = 0.9 + 0.1 * step(0.97, fract(sin(floor(time * 12.0 + vPhase * 7.0)) * 43758.5));
-        float band = 1.0 + 0.5 * smoothstep(0.03, 0.0, abs(fract(vUv.y - time * 0.25) - 0.5));
+        float band = 1.0 + 0.5 * (1.0 - smoothstep(0.0, 0.03, abs(fract(vUv.y - time * 0.25) - 0.5)));
         gl_FragColor = vec4(col * scan * flick * band * 1.25 * vFog, 1.0);
       }`,
     side: DoubleSide,

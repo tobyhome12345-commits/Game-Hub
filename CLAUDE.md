@@ -33,7 +33,14 @@
     - **Rule:** visuals may sit a few cm INSIDE collision. Nothing may stick out > 0.3 m from a wall (bodies are 0.38 m wide from their centre), and nothing may sit on a top you can stand on. Recheck with a vertex "walk-through" scan after changes.
   - **Budget:** Medium Chaos (10 bots) must stay ≤ 80 draw calls and ≤ 150k triangles. Check with `__ns.draw()`.
   - **Gotcha:** `Float32BufferAttribute` COPIES its array. For buffers you update every frame use `BufferAttribute` (no copy).
-  - **Test hooks (`?test=1`):** `__ns.vm` (viewmodel), `__ns.world`, `__ns.chars`, `__ns.scene`, `__ns.hideVM`, `__ns.start({ quality })`.
+  - **Test hooks (`?test=1`):** `__ns.vm` (viewmodel), `__ns.world`, `__ns.chars`, `__ns.scene`, `__ns.hideVM`, `__ns.start({ quality })`, `__ns.probeHDR()` (counts NaN/Inf/over-bright pixels), `__ns.sanitize(on)`.
+  - **High-quality NaN guard:** bloom smears one NaN/Inf pixel into black boxes. `neonMaterial` clamps its output and roughness, a sanitize pass runs before bloom, and the wet reflector clamps its samples. In shaders, never `pow()` a value that can go negative or use `smoothstep` with edge0 > edge1.
+- Neon Strike weapon balance (`WEAPONS` in `weapons.js`, owner request):
+  - Pulse Rifle / Viper SMG / Volt Pistol: ~1.4–1.6 s body knockouts (no instant deaths).
+  - Scatter Gun and Longshot are the heavy hitters: 2 hits, and a Longshot headshot = knockout (slow 0.95 s bolt).
+  - After any change, re-run bot duels (same persona, different guns; each pair roughly 30–70%; the Longshot may win long-range duels) and the chaos kill share per loadout.
+  - The menu's Power bar = knockout speed, computed from the table.
+- Aim rule: a shot flies where the dot is when the trigger is pulled. Its own recoil kick only moves the NEXT shot. Camera shake moves the camera's position, never its rotation, and full scoped accuracy starts as soon as the scope shows (`ads` ≥ 0.85).
 
 ## Workflow rule (owner request)
 After EVERY update: commit, push to the working `claude/*` branch, AND push to `main`

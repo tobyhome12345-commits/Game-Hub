@@ -109,7 +109,7 @@ export function createAudio() {
     rifle: (d, v) => { hiss(d, { dur: 0.09, f: 1900, q: 0.7, vol: 0.5 * v }); tone(d, { f: 140, f2: 60, dur: 0.07, vol: 0.4 * v }); },
     smg: (d, v) => { hiss(d, { dur: 0.06, f: 2600, q: 0.9, vol: 0.38 * v }); tone(d, { f: 180, f2: 90, dur: 0.05, vol: 0.25 * v }); },
     shotgun: (d, v) => { hiss(d, { dur: 0.28, f: 900, type: 'lowpass', vol: 0.75 * v }); tone(d, { f: 90, f2: 40, dur: 0.18, vol: 0.6 * v }); },
-    marksman: (d, v) => { hiss(d, { dur: 0.07, f: 3200, type: 'highpass', vol: 0.5 * v }); hiss(d, { dur: 0.45, f: 500, type: 'lowpass', vol: 0.35 * v }); tone(d, { f: 120, f2: 45, dur: 0.12, vol: 0.45 * v }); },
+    marksman: (d, v) => { hiss(d, { dur: 0.07, f: 3200, type: 'highpass', vol: 0.5 * v }); hiss(d, { dur: 0.45, f: 500, type: 'lowpass', vol: 0.35 * v }); tone(d, { f: 120, f2: 45, dur: 0.12, vol: 0.45 * v }); tone(d, { f: 1500, dur: 0.025, type: 'square', vol: 0.06 * v, delay: 0.45 }); tone(d, { f: 950, dur: 0.035, type: 'square', vol: 0.06 * v, delay: 0.62 }); },
     pistol: (d, v) => { hiss(d, { dur: 0.07, f: 2200, q: 0.8, vol: 0.4 * v }); tone(d, { f: 170, f2: 70, dur: 0.06, vol: 0.3 * v }); },
     rail: (d, v) => { tone(d, { f: 2200, f2: 160, dur: 0.38, type: 'sawtooth', vol: 0.18 * v }); hiss(d, { dur: 0.25, f: 4000, type: 'highpass', vol: 0.3 * v }); },
     nova: (d, v) => { hiss(d, { dur: 0.35, f: 600, type: 'lowpass', vol: 0.5 * v }); tone(d, { f: 90, f2: 45, dur: 0.3, vol: 0.4 * v }); },

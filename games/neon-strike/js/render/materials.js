@@ -49,7 +49,7 @@ export function neonMaterial({ rimA = '#22e5ff', rimB = '#ff3d9a', rim = 0.5, gl
         'uniform vec3 rimA;\nuniform vec3 rimB;\nuniform float rimStrength;\nuniform float glowBoost;\nvarying float vGlow;\nvarying vec2 vPbr;\nvoid main() {',
       )
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * vPbr.x;')
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * vPbr.y;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = max(roughness * vPbr.y, 0.12);')
       .replace(
         '#include <emissivemap_fragment>',
         '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vGlow * glowBoost;',
@@ -60,11 +60,14 @@ export function neonMaterial({ rimA = '#22e5ff', rimB = '#ff3d9a', rim = 0.5, gl
           float fr = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
           fr = fr * fr * fr * (1.0 - vGlow);
           outgoingLight += mix(rimB, rimA, normal.x * 0.5 + 0.5) * fr * rimStrength;
+          // never output crazy-bright or broken (NaN) pixels: High's glow pass would smear them into boxes
+          outgoingLight = clamp(outgoingLight, 0.0, 40.0);
+          if (any(isnan(outgoingLight))) outgoingLight = vec3(0.0);
         }
         #include <opaque_fragment>`,
       );
   };
-  m.customProgramCacheKey = () => 'neon-std-v1';
+  m.customProgramCacheKey = () => 'neon-std-v2';
   return m;
 }
 
