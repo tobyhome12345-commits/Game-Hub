@@ -30,6 +30,16 @@
 
 export const games = [
   {
+    id: 'wildreach',
+    title: 'Wildreach',
+    genre: 'Open World',
+    tagline: 'A MASSIVE world to explore. Climb anything, glide anywhere, tame dragons and uncover ancient ruins.',
+    icon: '🐉',
+    colors: ['#3ddc97', '#1b3a8c'],
+    status: 'coming-soon',
+    featured: true,
+  },
+  {
     id: 'neon-strike',
     title: 'Neon Strike',
     genre: 'Shooter',
@@ -38,7 +48,6 @@ export const games = [
     colors: ['#ff3d71', '#7b2ff7'],
     status: 'playable',
     url: 'games/neon-strike/',
-    featured: true,
     touch: false, // mouse-look + keyboard, no on-screen controls
   },
   {
