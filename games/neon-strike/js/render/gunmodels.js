@@ -11,9 +11,9 @@ import { BoxGeometry, CylinderGeometry, BufferAttribute, Color, Matrix4, Euler, 
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { WEAPONS } from '../weapons.js';
 
-const DARK = '#23263a';
-const MID = '#3a3f5c';
-const LIGHT = '#6b7196';
+const DARK = '#2c3150';
+const MID = '#4a5176';
+const LIGHT = '#8a91b8';
 
 // make a part: geometry + colour + glow, moved into place
 export function part(geo, color, glow, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {

@@ -243,8 +243,8 @@ export function buildWorld(map, { arena = true } = {}) {
   scene.fog = new FogExp2('#140f2e', 0.0105);
 
   // characters/pickups use real (cheap) lights; the map is pre-baked
-  scene.add(new HemisphereLight('#8fa8ff', '#2a1c40', 1.4));
-  const moon = new DirectionalLight('#c9d4ff', 1.2);
+  scene.add(new HemisphereLight('#a9b8ff', '#3a2a55', 1.8));
+  const moon = new DirectionalLight('#d9e0ff', 1.4);
   moon.position.set(MOON.x, MOON.y, MOON.z);
   scene.add(moon);
 

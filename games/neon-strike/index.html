@@ -4,12 +4,167 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0a0c14" />
+    <meta name="description" content="Neon Strike — a fast neon arena shooter against smart bots. 1v1, 2v2 and Chaos." />
     <title>Neon Strike · Game Hub</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>" />
-    <style>html,body{margin:0;height:100%;overflow:hidden;background:#0b0a1d}#game{position:fixed;inset:0;width:100%;height:100%;display:block}</style>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
     <canvas id="game"></canvas>
-    <script type="module" src="./js/preview.js"></script>
+
+    <!-- ================= HUD ================= -->
+    <div id="hud" class="hud" hidden>
+      <div class="crosshair" id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="dot"></i></div>
+      <div class="hitmarker" id="hitmarker"><i></i><i></i><i></i><i></i></div>
+      <div class="dmg-arrows" id="dmg-arrows"></div>
+      <div class="scope" id="scope" hidden></div>
+      <div class="vignette" id="vignette"></div>
+      <div class="protect" id="protect" hidden>SPAWN SHIELD</div>
+
+      <div class="top">
+        <div class="score" id="score"></div>
+        <div class="clock" id="clock">5:00</div>
+      </div>
+      <div class="killfeed" id="killfeed"></div>
+      <div class="center-msg" id="center-msg"></div>
+      <div class="toasts" id="toasts"></div>
+
+      <div class="vitals">
+        <div class="bar hp"><div class="fill" id="hp-fill"></div><span id="hp-num">100</span><b>HP</b></div>
+        <div class="bar armor"><div class="fill" id="armor-fill"></div><span id="armor-num">0</span><b>ARMOR</b></div>
+        <div class="dash" id="dash" hidden><div class="fill" id="dash-fill"></div><b>DASH</b></div>
+      </div>
+      <div class="ammo">
+        <div class="weapon-name" id="weapon-name">Pulse Rifle</div>
+        <div class="ammo-count"><span id="mag">30</span><small id="reserve">/ 150</small></div>
+        <div class="slots" id="slots"></div>
+        <div class="nades" id="nades"></div>
+        <div class="reload-hint" id="reload-hint" hidden>R to reload</div>
+      </div>
+      <canvas class="radar" id="radar" width="176" height="176"></canvas>
+      <div class="tags" id="tags"></div>
+      <div class="fps" id="fps" hidden></div>
+    </div>
+
+    <!-- scoreboard (hold Tab) -->
+    <div id="scoreboard" class="scoreboard" hidden></div>
+
+    <!-- you got knocked out -->
+    <div id="death" class="death" hidden>
+      <div class="death-title">ELIMINATED</div>
+      <div class="death-by" id="death-by"></div>
+      <div class="death-timer" id="death-timer">Respawning in 3</div>
+    </div>
+
+    <!-- ================= MENU ================= -->
+    <div id="menu" class="screen menu">
+      <div class="menu-inner">
+        <a class="back" href="../../">← Hub</a>
+        <h1 class="title">NEON<span>STRIKE</span></h1>
+        <p class="subtitle">Arena shooter · Neon District</p>
+
+        <section>
+          <h3>Mode</h3>
+          <div class="cards modes" id="modes">
+            <button class="card" data-mode="1v1" type="button"><b>1v1</b><span>Duel</span><small>You vs one bot. First to 10.</small></button>
+            <button class="card" data-mode="2v2" type="button"><b>2v2</b><span>Team</span><small>You + a bot buddy vs two bots. First team to 20.</small></button>
+            <button class="card" data-mode="chaos" type="button"><b>CHAOS</b><span>Free-for-all</span><small>Everyone vs everyone. First to 20.</small></button>
+          </div>
+          <div class="botcount" id="botcount-row">
+            <label for="botcount">Bots in Chaos: <b id="botcount-val">7</b></label>
+            <input type="range" id="botcount" min="4" max="9" value="7" />
+          </div>
+        </section>
+
+        <div class="two-col">
+          <section>
+            <h3>Difficulty</h3>
+            <div class="pills" id="difficulty">
+              <button data-v="easy" type="button">Easy</button>
+              <button data-v="normal" type="button">Normal</button>
+              <button data-v="hard" type="button">Hard</button>
+            </div>
+          </section>
+          <section>
+            <h3>Movement</h3>
+            <div class="pills" id="style">
+              <button data-v="arena" type="button">⚡ Arena</button>
+              <button data-v="tactical" type="button">🎯 Tactical</button>
+            </div>
+            <p class="hint" id="style-hint"></p>
+          </section>
+        </div>
+
+        <section>
+          <h3>Loadout <small>(+ Volt Pistol, 1 grenade. Grab the Rail Lance &amp; Nova Launcher on the map!)</small></h3>
+          <div class="cards loadouts" id="loadouts"></div>
+        </section>
+
+        <div class="menu-actions">
+          <button class="btn primary big" id="play-btn" type="button">▶ PLAY</button>
+          <button class="btn ghost" id="settings-btn" type="button">⚙ Settings</button>
+        </div>
+        <div class="controls">
+          <span><kbd>WASD</kbd> move</span><span><kbd>Mouse</kbd> aim</span><span><kbd>Click</kbd> shoot</span>
+          <span><kbd>Right&nbsp;click</kbd> aim/scope</span><span><kbd>R</kbd> reload</span><span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>/<kbd>Q</kbd> weapons</span>
+          <span><kbd>G</kbd> grenade</span><span><kbd>V</kbd> melee</span><span><kbd>Space</kbd> jump</span><span><kbd>Shift</kbd> sprint</span>
+          <span><kbd>C</kbd> crouch / slide</span><span class="arena-only"><kbd>E</kbd> dash</span><span><kbd>Tab</kbd> scores</span><span><kbd>Esc</kbd> pause</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- settings -->
+    <div id="settings" class="screen" hidden>
+      <div class="panel">
+        <h2>Settings</h2>
+        <label class="row">Mouse sensitivity <b id="sens-val"></b><input type="range" id="sens" min="0.2" max="3" step="0.05" /></label>
+        <label class="row">Field of view <b id="fov-val"></b><input type="range" id="fov" min="70" max="105" step="1" /></label>
+        <label class="row">Volume <b id="vol-val"></b><input type="range" id="vol" min="0" max="1" step="0.05" /></label>
+        <div class="row">Graphics
+          <div class="pills small" id="quality">
+            <button data-v="low" type="button">Low</button>
+            <button data-v="medium" type="button">Medium</button>
+            <button data-v="high" type="button">High ✨</button>
+          </div>
+        </div>
+        <p class="hint">Low = fastest. High adds a glow effect (needs a stronger computer).</p>
+        <label class="row check"><input type="checkbox" id="invert" /> Invert mouse Y</label>
+        <label class="row check"><input type="checkbox" id="showfps" /> Show FPS counter</label>
+        <button class="btn primary" id="settings-done" type="button">Done</button>
+      </div>
+    </div>
+
+    <!-- pause -->
+    <div id="pause" class="screen" hidden>
+      <div class="panel small">
+        <h2>Paused</h2>
+        <button class="btn primary" id="resume-btn" type="button">▶ Resume</button>
+        <button class="btn ghost" id="pause-settings" type="button">⚙ Settings</button>
+        <button class="btn ghost" id="restart-btn" type="button">↺ Restart match</button>
+        <button class="btn ghost" id="quit-btn" type="button">Quit to menu</button>
+      </div>
+    </div>
+
+    <!-- results -->
+    <div id="results" class="screen" hidden>
+      <div class="panel wide">
+        <h2 class="result-title" id="result-title">VICTORY</h2>
+        <p class="result-sub" id="result-sub"></p>
+        <div class="result-table" id="result-table"></div>
+        <div class="menu-actions">
+          <button class="btn primary" id="again-btn" type="button">↺ Play again</button>
+          <button class="btn ghost" id="menu-btn" type="button">Main menu</button>
+          <a class="btn ghost" href="../../">← Hub</a>
+        </div>
+      </div>
+    </div>
+
+    <div id="click-to-play" class="click-to-play" hidden><b>Click to play</b><span>Your mouse will be locked to the game. Press Esc to pause.</span></div>
+    <div id="loading" class="loading">Loading Neon District…</div>
+
+    <script type="module" src="./js/main.js"></script>
   </body>
 </html>

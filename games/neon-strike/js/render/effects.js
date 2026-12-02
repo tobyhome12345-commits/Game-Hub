@@ -11,12 +11,37 @@
 import {
   BufferGeometry, Float32BufferAttribute, Mesh, Points, PointsMaterial, MeshBasicMaterial,
   InstancedMesh, IcosahedronGeometry, SphereGeometry, Object3D, Color, Vector3, CanvasTexture,
-  AdditiveBlending, DynamicDrawUsage, CylinderGeometry, BoxGeometry, TorusGeometry, Group,
+  AdditiveBlending, DynamicDrawUsage, CylinderGeometry, BoxGeometry, TorusGeometry, Group, DoubleSide,
+  PlaneGeometry, RingGeometry,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { part, buildGun } from './gunmodels.js';
 import { glowMaterial } from './characters.js';
 import { NEON } from './world.js';
+
+function fireTexture() {
+  // soft round glow with a hot centre and a few flame-like lumps
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const x = c.getContext('2d');
+  for (let k = 0; k < 7; k++) {
+    const a = (k / 7) * Math.PI * 2;
+    const cx = 64 + Math.cos(a) * 16;
+    const cy = 64 + Math.sin(a) * 16;
+    const g = x.createRadialGradient(cx, cy, 0, cx, cy, 46);
+    g.addColorStop(0, 'rgba(255,255,255,0.35)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g;
+    x.fillRect(0, 0, 128, 128);
+  }
+  const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g;
+  x.fillRect(0, 0, 128, 128);
+  return new CanvasTexture(c);
+}
 
 function dotTexture() {
   const c = document.createElement('canvas');
@@ -94,25 +119,43 @@ export function createEffects(scene, map) {
     }
   }
 
-  // ---------------- explosions (expanding glowing balls) ----------------
+  // ---------------- explosions: soft glowing fireball + shockwave ring ----------------
+  // each explosion = 3 camera-facing glow cards (hot core, fire, smoke-glow) + a flat ring
   const MAXE = 8;
-  const exMesh = new InstancedMesh(new IcosahedronGeometry(1, 2), new MeshBasicMaterial({ blending: AdditiveBlending, depthWrite: false, transparent: true, fog: false }), MAXE);
+  const LAYERS = 3;
+  const fireTex = fireTexture();
+  const exMesh = new InstancedMesh(
+    new PlaneGeometry(2, 2),
+    new MeshBasicMaterial({ map: fireTex, blending: AdditiveBlending, depthWrite: false, transparent: true, fog: false }),
+    MAXE * LAYERS,
+  );
   exMesh.frustumCulled = false;
-  const exState = Array.from({ length: MAXE }, () => ({ life: 0, p: new Vector3(), r: 1 }));
+  const ringMesh = new InstancedMesh(
+    new RingGeometry(0.85, 1, 40),
+    new MeshBasicMaterial({ blending: AdditiveBlending, depthWrite: false, transparent: true, fog: false, side: DoubleSide }),
+    MAXE,
+  );
+  ringMesh.frustumCulled = false;
+  const exState = Array.from({ length: MAXE }, () => ({ life: 0, p: new Vector3(), r: 1, kind: 'rocket' }));
   const o = new Object3D();
   const zero = new Object3D();
   zero.scale.setScalar(0);
   zero.updateMatrix();
-  for (let i = 0; i < MAXE; i++) {
+  for (let i = 0; i < MAXE * LAYERS; i++) {
     exMesh.setMatrixAt(i, zero.matrix);
     exMesh.setColorAt(i, new Color(0, 0, 0));
   }
-  scene.add(exMesh);
+  for (let i = 0; i < MAXE; i++) {
+    ringMesh.setMatrixAt(i, zero.matrix);
+    ringMesh.setColorAt(i, new Color(0, 0, 0));
+  }
+  scene.add(exMesh, ringMesh);
   let eNext = 0;
+  const EX_LIFE = 0.7;
   function explosion(p, radius, kind) {
     const e = exState[eNext];
     eNext = (eNext + 1) % MAXE;
-    e.life = 0.5;
+    e.life = EX_LIFE;
     e.p.copy(p);
     e.r = radius;
     e.kind = kind;
@@ -221,20 +264,46 @@ export function createEffects(scene, map) {
     // explosions
     for (let i = 0; i < MAXE; i++) {
       const e = exState[i];
-      if (e.life <= 0) continue;
-      e.life -= dt;
-      const t = 1 - Math.max(0, e.life) / 0.5;
-      o.position.copy(e.p);
-      o.scale.setScalar(e.r * (0.25 + 0.85 * Math.sqrt(t)));
-      o.updateMatrix();
-      exMesh.setMatrixAt(i, e.life > 0 ? o.matrix : zero.matrix);
-      const f = Math.max(0, 1 - t) ** 1.5;
-      if (e.kind === 'rocket') cTmp.setRGB(1.0 * f, 0.55 * f, 0.2 * f);
-      else cTmp.setRGB(0.35 * f, 1.0 * f, 0.65 * f);
-      exMesh.setColorAt(i, cTmp);
+      if (e.life > 0) e.life -= dt;
+      const alive = e.life > 0;
+      const t = 1 - Math.max(0, e.life) / EX_LIFE; // 0 -> 1
+      const rocket = e.kind === 'rocket';
+      // three glow cards facing the camera
+      const layers = [
+        { size: 0.45 + 0.45 * t, fade: Math.max(0, 1 - t * 2.4) * 0.7, c: [1, 0.9, 0.75] }, // hot core
+        { size: 0.7 + 0.6 * Math.sqrt(t), fade: (1 - t) ** 1.3 * 0.85, c: rocket ? [1, 0.42, 0.08] : [0.25, 1, 0.55] }, // fire
+        { size: 0.9 + 0.5 * t, fade: (1 - t) ** 2 * 0.6, c: rocket ? [0.6, 0.15, 0.4] : [0.15, 0.5, 0.5] }, // outer glow
+      ];
+      layers.forEach((L, k) => {
+        const idx = i * LAYERS + k;
+        if (!alive) {
+          exMesh.setMatrixAt(idx, zero.matrix);
+          return;
+        }
+        o.position.copy(e.p);
+        o.position.y += t * 0.6 * k;
+        o.quaternion.copy(camera.quaternion);
+        o.scale.setScalar(e.r * L.size);
+        o.updateMatrix();
+        exMesh.setMatrixAt(idx, o.matrix);
+        exMesh.setColorAt(idx, cTmp.setRGB(L.c[0] * L.fade, L.c[1] * L.fade, L.c[2] * L.fade));
+      });
+      // shockwave ring on the ground
+      if (alive) {
+        o.position.set(e.p.x, e.p.y + 0.1, e.p.z);
+        o.quaternion.identity();
+        o.rotation.set(-Math.PI / 2, 0, 0);
+        o.scale.setScalar(e.r * (0.3 + 1.1 * Math.sqrt(t)));
+        o.updateMatrix();
+        ringMesh.setMatrixAt(i, o.matrix);
+        const f = (1 - t) ** 2;
+        ringMesh.setColorAt(i, cTmp.setRGB((rocket ? 1 : 0.4) * f, (rocket ? 0.7 : 1) * f, (rocket ? 0.4 : 0.8) * f));
+      } else ringMesh.setMatrixAt(i, zero.matrix);
     }
     exMesh.instanceMatrix.needsUpdate = true;
     exMesh.instanceColor.needsUpdate = true;
+    ringMesh.instanceMatrix.needsUpdate = true;
+    ringMesh.instanceColor.needsUpdate = true;
 
     // projectiles (+ smoke/sparkle trails)
     let n = 0;

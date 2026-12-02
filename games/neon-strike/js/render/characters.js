@@ -34,8 +34,8 @@ const BONES = ['root', 'hips', 'spine', 'head', 'armUL', 'armLL', 'armUR', 'armL
 const B = Object.fromEntries(BONES.map((n, i) => [n, i]));
 
 function bodyGeometry(accent) {
-  const dark = '#262a3f';
-  const mid = '#3b4163';
+  const dark = '#3d4466';
+  const mid = '#66709e';
   const P = [];
   const add = (bone, geo, color, glow, x, y, z) => {
     const g = part(geo, color, glow, x, y, z);

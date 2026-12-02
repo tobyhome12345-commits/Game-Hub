@@ -15,8 +15,14 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildGun, part, MUZZLE } from './gunmodels.js';
 import { glowMaterial } from './characters.js';
 
-const HIP = { x: 0.2, y: -0.2, z: -0.42 };
-const ADS = { x: 0, y: -0.138, z: -0.34 };
+const HIP = { x: 0.26, y: -0.24, z: -0.5 };
+// some guns are bigger: shrink/shift them so they don't fill the screen
+const TWEAK = {
+  nova: { s: 0.7, x: 0.05, y: -0.01, z: -0.34 },
+  rail: { s: 0.7, x: 0.01, y: 0, z: -0.05 },
+  marksman: { s: 0.82, x: 0, y: 0, z: -0.03 },
+};
+const ADS = { x: 0, y: -0.122, z: -0.36 };
 
 function flashTexture() {
   const c = document.createElement('canvas');
@@ -39,13 +45,14 @@ function flashTexture() {
 
 export function createViewmodel(accent = '#22d3ee') {
   const scene = new Scene();
-  scene.add(new HemisphereLight('#a9b8ff', '#2a1c40', 1.6));
-  const key = new DirectionalLight('#ffffff', 1.3);
+  scene.add(new HemisphereLight('#c3ceff', '#3a2a5a', 2.4));
+  const key = new DirectionalLight('#ffffff', 1.8);
   key.position.set(0.4, 1, 0.6);
   scene.add(key);
   const camera = new PerspectiveCamera(58, 1, 0.01, 10);
 
   const rig = new Group(); // moves for bob/sway/ADS
+  rig.scale.setScalar(0.74);
   scene.add(rig);
   const kickGroup = new Group(); // recoil
   rig.add(kickGroup);
@@ -56,12 +63,10 @@ export function createViewmodel(accent = '#22d3ee') {
   // gloves + sleeves (one mesh)
   const hands = new Mesh(
     mergeGeometries([
-      part(new BoxGeometry(0.07, 0.09, 0.1), '#1d2030', 0, 0.0, -0.08, 0.02), // right glove on grip
-      part(new BoxGeometry(0.09, 0.09, 0.3), '#2b3048', 0, 0.02, -0.12, 0.22, -0.4), // right sleeve
-      part(new BoxGeometry(0.095, 0.02, 0.06), accent, 1, 0.02, -0.08, 0.12, -0.4),
-      part(new BoxGeometry(0.07, 0.08, 0.1), '#1d2030', 0, -0.02, -0.03, -0.34), // left glove under the barrel
-      part(new BoxGeometry(0.09, 0.09, 0.32), '#2b3048', 0, -0.12, -0.1, -0.16, -0.35, -0.5),
-      part(new BoxGeometry(0.095, 0.02, 0.06), accent, 1, -0.1, -0.09, -0.24, -0.35, -0.5),
+      part(new BoxGeometry(0.075, 0.09, 0.11), '#2d3350', 0, 0.0, -0.08, 0.02), // right glove on the grip
+      part(new BoxGeometry(0.08, 0.025, 0.04), accent, 1, 0.0, -0.035, 0.07), // glowing cuff
+      part(new BoxGeometry(0.075, 0.08, 0.11), '#2d3350', 0, -0.015, -0.02, -0.36), // left glove under the barrel
+      part(new BoxGeometry(0.08, 0.022, 0.04), accent, 1, -0.015, 0.02, -0.31),
     ]),
     mat,
   );
@@ -83,6 +88,9 @@ export function createViewmodel(accent = '#22d3ee') {
     if (id === st.id) return;
     st.id = id;
     gun.geometry = buildGunCached(id);
+    const t = TWEAK[id] || { s: 1, x: 0, y: 0, z: 0 };
+    kickGroup.scale.setScalar(t.s);
+    st.tweak = t;
     flash.position.set(0, 0.06, MUZZLE[id] ?? -0.8);
     hands.visible = id !== 'nova';
   }
@@ -145,7 +153,8 @@ export function createViewmodel(accent = '#22d3ee') {
       x -= m * 0.12;
       ry += m * 0.8;
     }
-    rig.position.set(x, y, z);
+    const tw = st.tweak || { x: 0, y: 0, z: 0 };
+    rig.position.set(x + tw.x * (1 - a), y + tw.y, z + tw.z);
     rig.rotation.set(rx + st.swayY * 2, ry + st.swayX * 3, Math.sin(st.bob) * 0.02 * bobAmt);
     kickGroup.position.z = st.kick * 0.05;
     kickGroup.rotation.x = st.kick * 0.06;
