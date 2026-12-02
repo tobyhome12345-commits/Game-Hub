@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#14233b" />
+    <meta name="description" content="Wildreach — a huge island to explore. Climb anything, glide anywhere." />
+    <title>Wildreach · Game Hub</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐉</text></svg>" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <!-- ===== Loading ===== -->
+    <div class="screen loading" id="loading">
+      <div class="logo">WILD<span>REACH</span></div>
+      <div class="load-bar"><div id="load-fill"></div></div>
+      <p id="load-text">Shaping the land…</p>
+    </div>
+
+    <!-- ===== Title ===== -->
+    <div class="screen title" id="title" hidden>
+      <a class="back" href="../../">← Hub</a>
+      <div class="title-box">
+        <div class="logo big">WILD<span>REACH</span></div>
+        <p class="chapter">Chapter 1 · <b>Hearthmeadow</b></p>
+        <p class="blurb">A huge island, and you've only just arrived. Climb anything. Glide anywhere. Find the five <b>Sky Shards</b> hidden around the meadow.</p>
+        <div class="buttons">
+          <button class="btn primary" id="play-btn" type="button">▶ Begin journey</button>
+          <button class="btn" id="title-settings" type="button">⚙ Settings</button>
+          <button class="btn" id="title-controls" type="button">⌨ Controls</button>
+        </div>
+        <button class="link" id="reset-btn" type="button" hidden>Start over (forget my progress)</button>
+        <p class="early">Early build: more of the island comes alive in future updates.</p>
+      </div>
+    </div>
+
+    <!-- ===== HUD ===== -->
+    <div class="hud" id="hud" hidden>
+      <div class="compass" id="compass"><div class="compass-strip" id="compass-strip"></div><div class="compass-tick"></div></div>
+      <div class="health" id="health"><div class="health-fill" id="health-fill"></div><span>❤</span></div>
+      <div class="shards" id="shards"><span class="shard-icon"></span><b id="shard-count">0</b><small>/5 Sky Shards</small></div>
+      <div class="stamina" id="stamina"><div class="stamina-fill" id="stamina-fill"></div></div>
+      <div class="prompts" id="prompts"></div>
+      <div class="banner" id="banner"><small id="banner-small"></small><b id="banner-big"></b></div>
+      <div class="toasts" id="toasts"></div>
+      <div class="fade" id="fade"></div>
+    </div>
+
+    <!-- ===== Click to play (mouse lock) ===== -->
+    <div class="screen click" id="click" hidden>
+      <div class="click-box">🖱️ Click to look around</div>
+    </div>
+
+    <!-- ===== Pause ===== -->
+    <div class="screen pause" id="pause" hidden>
+      <div class="panel">
+        <h2>Paused</h2>
+        <div class="buttons">
+          <button class="btn primary" id="resume-btn" type="button">▶ Resume</button>
+          <button class="btn" id="pause-settings" type="button">⚙ Settings</button>
+          <button class="btn" id="pause-controls" type="button">⌨ Controls</button>
+          <button class="btn" id="respawn-btn" type="button">↺ Back to the Waystone</button>
+          <a class="btn ghost" href="../../">← Back to the hub</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Settings ===== -->
+    <div class="screen sub" id="settings" hidden>
+      <div class="panel">
+        <h2>Settings</h2>
+        <div class="row"><label>Graphics</label>
+          <div class="seg" id="quality">
+            <button type="button" data-q="low">Low</button><button type="button" data-q="medium">Medium</button><button type="button" data-q="high">High</button>
+          </div>
+        </div>
+        <div class="row"><label for="sens">Mouse speed</label><input id="sens" type="range" min="0.3" max="2.5" step="0.05" /></div>
+        <div class="row"><label for="vol">Sound</label><input id="vol" type="range" min="0" max="1" step="0.05" /></div>
+        <div class="row"><label for="invert">Invert look up/down</label><input id="invert" type="checkbox" /></div>
+        <button class="btn primary" type="button" data-close>Done</button>
+      </div>
+    </div>
+
+    <!-- ===== Controls ===== -->
+    <div class="screen sub" id="controls" hidden>
+      <div class="panel">
+        <h2>Controls</h2>
+        <div class="keys">
+          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Move (and climb)</span></div>
+          <div><kbd>Mouse</kbd><span>Look around · wheel to zoom</span></div>
+          <div><kbd class="wide">Shift</kbd><span>Sprint · faster swimming · uses stamina</span></div>
+          <div><kbd class="wide">Space</kbd><span>Jump · on a wall: leap up · in the air: open/close the glider</span></div>
+          <div><kbd>X</kbd><span>Let go of a wall</span></div>
+          <div><kbd>Esc</kbd><span>Pause</span><kbd>M</kbd><span>Sound on/off</span></div>
+        </div>
+        <p class="tip">Walk into any steep rock or wall to grab on and climb. Climbing and gliding use stamina, so rest on ledges! Big falls hurt: open your glider before you land.</p>
+        <button class="btn primary" type="button" data-close>Got it</button>
+      </div>
+    </div>
+
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,470 @@
+// =============================================================
+//  WILDREACH — main: sets up the world and runs the game loop
+// =============================================================
+//  Physics runs at a fixed 60 steps per second (same as the Node
+//  tests and bots); drawing happens as fast as the screen allows and
+//  smooths between physics steps.
+// =============================================================
+
+import { WebGLRenderer, Scene, PerspectiveCamera, ACESFilmicToneMapping, SRGBColorSpace, Vector3, PCFShadowMap } from 'three';
+import { createTerrain } from './render/terrainMesh.js';
+import { createSky, createWater, createLights, createFog, SKY } from './render/sky.js';
+import { createHero } from './render/hero.js';
+import { buildRuins, buildWaystoneGlow, buildShards } from './render/props.js';
+import { createFlora } from './render/flora.js';
+import { heightAt, groundHeight, START, spot } from './core/terrain.js';
+import { createWorld } from './core/world.js';
+import { createPlayer, stepPlayer, placePlayer, TUNING } from './core/player.js';
+import { attachTrunks } from './core/plants.js';
+import { createInput } from './input.js';
+import { createCameraRig } from './camera.js';
+import { createHud } from './hud.js';
+import { createAudio } from './audio.js';
+
+const $ = (id) => document.getElementById(id);
+const TEST = new URLSearchParams(location.search).has('test');
+const DT = 1 / 60;
+
+// ---------- saved settings + progress ----------
+const SETTINGS_KEY = 'wildreach-settings-v1';
+const SAVE_KEY = 'wildreach-save-v1';
+const load = (k, d) => {
+  try {
+    return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') };
+  } catch {
+    return { ...d };
+  }
+};
+const store = (k, v) => {
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+  } catch {
+    /* private mode: fine */
+  }
+};
+const settings = load(SETTINGS_KEY, { quality: 'medium', sens: 1, volume: 0.7, invert: false });
+let save = load(SAVE_KEY, { shards: [], staminaMax: TUNING.stamina.max, attuned: false, started: false });
+
+const QUALITY = {
+  low: { view: 1100, ratio: 1, shadow: 0, split: 0.95, grass: 0, trees: 380 },
+  medium: { view: 1800, ratio: 1.25, shadow: 1024, split: 1.15, grass: 1, trees: 650 },
+  high: { view: 2600, ratio: 1.75, shadow: 2048, split: 1.4, grass: 2, trees: 950 },
+};
+
+// ---------- renderer + scene ----------
+const canvas = $('game');
+const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.toneMapping = ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.9;
+renderer.outputColorSpace = SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = PCFShadowMap;
+
+const scene = new Scene();
+scene.fog = createFog();
+const camera = new PerspectiveCamera(60, 1, 0.1, 6000);
+
+const worker = new Worker(new URL('./render/terrainWorker.js', import.meta.url), { type: 'module' });
+const terrain = createTerrain({ worker });
+scene.add(terrain.group);
+const sky = createSky();
+scene.add(sky.mesh);
+const detailMap = terrain.material.userData.u.detailMap.value;
+const water = createWater(detailMap);
+scene.add(water.mesh);
+const lights = createLights();
+scene.add(lights.sun, lights.sun.target, lights.hemi, lights.fill);
+const sun = lights.sun;
+sun.shadow.camera.left = sun.shadow.camera.bottom = -26;
+sun.shadow.camera.right = sun.shadow.camera.top = 26;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 320;
+sun.shadow.bias = -0.0006;
+sun.shadow.normalBias = 0.04;
+sun.shadow.camera.layers.enable(1); // layer 1 = shadow-only tree copies (see flora.js)
+
+// ---------- the world ----------
+const world = createWorld();
+attachTrunks(world);
+const ruins = buildRuins(world, terrain.material);
+scene.add(ruins);
+const waystoneGlow = buildWaystoneGlow(world);
+scene.add(waystoneGlow);
+const shards = buildShards(world);
+scene.add(shards.group);
+shards.hideTaken(save.shards);
+const flora = createFlora({ worker, detailMap });
+scene.add(flora.group);
+
+const hero = createHero();
+scene.add(hero.root);
+const player = createPlayer(world, world.spawn.x, world.spawn.z);
+player.yaw = world.spawn.yaw;
+player.staminaMax = save.staminaMax;
+player.stamina = player.staminaMax;
+
+const input = createInput(canvas);
+const rig = createCameraRig(camera, world);
+rig.yaw = world.spawn.yaw;
+const hud = createHud({ world, camera, rig, player, taken: (id) => save.shards.includes(id), shardCount: () => save.shards.length });
+const audio = createAudio();
+
+// ---------- quality ----------
+let viewDist = 1800;
+let quality = QUALITY.medium;
+function applyQuality(name) {
+  quality = QUALITY[name] || QUALITY.medium;
+  settings.quality = name;
+  viewDist = quality.view;
+  terrain.setViewDistance(viewDist);
+  terrain.setDetail(quality.split);
+  scene.fog.density = 1.9 / viewDist;
+  camera.far = viewDist * 1.3 + 400;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(devicePixelRatio, quality.ratio));
+  sun.castShadow = quality.shadow > 0;
+  if (quality.shadow && sun.shadow.mapSize.x !== quality.shadow) {
+    sun.shadow.mapSize.set(quality.shadow, quality.shadow);
+    sun.shadow.map?.dispose();
+    sun.shadow.map = null;
+  }
+  flora.setQuality(quality);
+  resize();
+}
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+
+// ---------- game flow ----------
+let mode = 'loading'; // loading | title | play | paused
+let time = 0;
+let acc = 0;
+const prev = { x: 0, y: 0, z: 0 };
+const draw = { x: 0, y: 0, z: 0 };
+let koTimer = 0;
+let camOverride = null; // test hook
+
+function show(id, on) {
+  $(id).hidden = !on;
+}
+
+function startGame() {
+  if (!save.started) {
+    save.started = true;
+    store(SAVE_KEY, save);
+  }
+  mode = 'play';
+  show('title', false);
+  show('hud', true);
+  rig.yaw = player.yaw;
+  rig.snap(player.pos);
+  Object.assign(prev, player.pos);
+  audio.start(settings.volume);
+  if (!TEST) input.lock();
+  if (save.shards.length === 0 && !save.attuned) hud.banner('Hearthmeadow', 'Find the five Sky Shards', 4);
+}
+
+function pause() {
+  if (mode !== 'play') return;
+  mode = 'paused';
+  show('pause', true);
+  show('click', false);
+  audio.duck(true);
+}
+function resume() {
+  show('pause', false);
+  mode = 'play';
+  audio.duck(false);
+  if (!TEST) input.lock();
+}
+input.on('unlock', () => {
+  if (mode === 'play' && !TEST) pause();
+});
+input.on('lock', () => show('click', false));
+input.on('key', (code) => {
+  if (code === 'KeyM') audio.toggleMute();
+  if (code === 'Escape' && mode === 'paused' && $('settings').hidden && $('controls').hidden) resume();
+});
+canvas.addEventListener('click', () => {
+  if (mode === 'play' && !input.st.locked && !TEST) input.lock();
+});
+
+$('play-btn').addEventListener('click', startGame);
+$('resume-btn').addEventListener('click', resume);
+$('respawn-btn').addEventListener('click', () => {
+  respawn();
+  resume();
+});
+for (const [btn, panel] of [['title-settings', 'settings'], ['pause-settings', 'settings'], ['title-controls', 'controls'], ['pause-controls', 'controls']]) {
+  $(btn).addEventListener('click', () => show(panel, true));
+}
+for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => (b.closest('.screen').hidden = true));
+$('reset-btn').addEventListener('click', () => {
+  if (!confirm('Forget all your Sky Shards and start Wildreach from the beginning?')) return;
+  save = { shards: [], staminaMax: TUNING.stamina.max, attuned: false, started: false };
+  store(SAVE_KEY, save);
+  location.reload();
+});
+
+// settings panel
+function refreshSettings() {
+  for (const b of $('quality').querySelectorAll('button')) b.classList.toggle('on', b.dataset.q === settings.quality);
+  $('sens').value = settings.sens;
+  $('vol').value = settings.volume;
+  $('invert').checked = settings.invert;
+  rig.sens = settings.sens;
+  rig.invert = settings.invert;
+}
+$('quality').addEventListener('click', (e) => {
+  const q = e.target.dataset?.q;
+  if (!q) return;
+  applyQuality(q);
+  store(SETTINGS_KEY, settings);
+  refreshSettings();
+});
+$('sens').addEventListener('input', (e) => {
+  settings.sens = +e.target.value;
+  store(SETTINGS_KEY, settings);
+  refreshSettings();
+});
+$('vol').addEventListener('input', (e) => {
+  settings.volume = +e.target.value;
+  audio.setVolume(settings.volume);
+  store(SETTINGS_KEY, settings);
+});
+$('invert').addEventListener('change', (e) => {
+  settings.invert = e.target.checked;
+  store(SETTINGS_KEY, settings);
+  refreshSettings();
+});
+refreshSettings();
+if (save.started) {
+  $('play-btn').textContent = '▶ Continue journey';
+  show('reset-btn', true);
+}
+
+function respawn() {
+  const s = world.spawn;
+  placePlayer(world, player, s.x, s.z);
+  player.staminaMax = save.staminaMax;
+  player.stamina = player.staminaMax;
+  player.yaw = s.yaw;
+  rig.yaw = s.yaw;
+  rig.pitch = 0.28;
+  Object.assign(prev, player.pos);
+  rig.snap(player.pos);
+}
+
+// ---------- events from the player sim ----------
+function handleEvents() {
+  for (const e of player.events) {
+    audio.event(e, player);
+    if (e.type === 'hurt') hud.hurt();
+    if (e.type === 'ko') {
+      koTimer = 2.2;
+      hud.fade(true);
+      hud.toast(e.why === 'fall' ? 'That was a long way down…' : 'Knocked out!');
+    }
+    if (e.type === 'winded') hud.toast('Out of breath!');
+  }
+  player.events.length = 0;
+}
+
+function checkPickups() {
+  const p = player.pos;
+  for (const it of shards.items) {
+    if (it.taken || save.shards.includes(it.shard.id)) continue;
+    const s = it.shard;
+    if (Math.hypot(p.x - s.x, p.y + 0.9 - s.y, p.z - s.z) < 1.5) {
+      shards.take(s.id);
+      save.shards.push(s.id);
+      const n = save.shards.length;
+      audio.chime(n === 5);
+      if (n === 5) {
+        save.staminaMax = TUNING.stamina.max + 30;
+        player.staminaMax = save.staminaMax;
+        player.stamina = player.staminaMax;
+        player.winded = false;
+        hud.banner('All five Sky Shards!', 'Your stamina grows · more of Wildreach awaits', 6);
+      } else hud.banner(`Sky Shard ${n} / 5`, s.name, 3.5);
+      store(SAVE_KEY, save);
+    }
+  }
+  // touching the Waystone attunes it (it's where you respawn)
+  const w = world.waystone;
+  if (!save.attuned && Math.hypot(p.x - w.x, p.z - w.z) < 2.6) {
+    save.attuned = true;
+    store(SAVE_KEY, save);
+    audio.chime(false, true);
+    hud.toast('✦ Waystone attuned: if you fall, you wake up here.');
+  }
+}
+
+// ---------- the loop ----------
+let last = performance.now();
+const look = new Vector3();
+
+function titleCamera(t) {
+  const a = 2.35 + Math.sin(t * 0.03) * 0.5;
+  const ws = spot('waystone');
+  const x = ws.x + Math.cos(a) * 120;
+  const z = ws.z + Math.sin(a) * 120;
+  camera.position.set(x, Math.max(heightAt(x, z), 0) + 30, z);
+  look.set(ws.x + 40, heightAt(ws.x, ws.z) + 22, ws.z - 140);
+  camera.lookAt(look);
+}
+
+function simStep() {
+  // read the controls into the player's input
+  const inp = player.input;
+  const ax = input.axes();
+  inp.ax = ax.x;
+  inp.ay = ax.y;
+  inp.camYaw = rig.yaw;
+  inp.sprint = input.sprint();
+  if (input.took('Space')) inp.jump = true;
+  if (input.took('KeyX')) inp.drop = true;
+  if (testInput) Object.assign(inp, testInput, { jump: testInput.jump || inp.jump });
+  if (testInput) testInput.jump = false;
+  Object.assign(prev, player.pos);
+  stepPlayer(world, player, DT);
+  handleEvents();
+  checkPickups();
+}
+let testInput = null;
+
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  time += dt;
+
+  if (mode === 'play') {
+    const m = input.mouse();
+    rig.look(m.dx, m.dy);
+    if (m.wheel) rig.zoom(m.wheel);
+    if (koTimer > 0) {
+      koTimer -= dt;
+      if (koTimer <= 0.9 && player.state === 'down') {
+        respawn();
+        hud.toast('You wake up at the Waystone.');
+      }
+      if (koTimer <= 0) hud.fade(false);
+    } else {
+      acc += dt;
+      let n = 0;
+      while (acc >= DT && n < 6) {
+        simStep();
+        acc -= DT;
+        n++;
+      }
+      if (n === 6) acc = 0;
+    }
+    const a = acc / DT;
+    draw.x = prev.x + (player.pos.x - prev.x) * a;
+    draw.y = prev.y + (player.pos.y - prev.y) * a;
+    draw.z = prev.z + (player.pos.z - prev.z) * a;
+    hero.update(player, draw, dt);
+    if (camOverride) {
+      camera.position.copy(camOverride.pos);
+      camera.lookAt(camOverride.look);
+    } else rig.update(draw, player.state, dt);
+    hud.update(dt, draw);
+    audio.update(player, dt);
+  } else {
+    input.mouse();
+    input.clearPresses();
+    if (mode === 'paused') {
+      hero.update(player, draw, 0);
+    } else if (camOverride) {
+      camera.position.copy(camOverride.pos);
+      camera.lookAt(camOverride.look);
+    } else titleCamera(time);
+  }
+
+  // world follows the camera
+  const cp = camera.position;
+  terrain.update(cp.x, cp.y, cp.z);
+  flora.update(cp, mode === 'play' ? draw : cp, time);
+  sky.mesh.position.copy(cp);
+  sky.uniforms.time.value = time;
+  water.mesh.position.set(cp.x, 0, cp.z);
+  water.mesh.scale.set(viewDist * 2.6, 1, viewDist * 2.6);
+  water.uniforms.time.value = time;
+  terrain.material.userData.u.time.value = time;
+  shards.update(time, dt);
+  waystoneGlow.userData.material.opacity = save.attuned ? 0.75 + Math.sin(time * 2.4) * 0.2 : 0.35;
+  waystoneGlow.userData.beam.visible = save.attuned;
+  // the sun's shadow box follows the hero
+  const fp = mode === 'play' ? draw : cp;
+  const sx = Math.round(fp.x * 2) / 2;
+  const sz = Math.round(fp.z * 2) / 2;
+  const sy = Math.round(groundHeight(sx, sz));
+  sun.target.position.set(sx, sy, sz);
+  sun.position.set(sx + SKY.sunDir.x * 150, sy + SKY.sunDir.y * 150, sz + SKY.sunDir.z * 150);
+
+  if (mode === 'loading') {
+    const s = terrain.stats();
+    $('load-fill').style.width = `${Math.min(100, (s.built / 90) * 100)}%`;
+    if (terrain.ready() && s.built > 20 && flora.ready()) {
+      mode = 'title';
+      show('loading', false);
+      show('title', true);
+    }
+  }
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+applyQuality(settings.quality);
+refreshSettings();
+requestAnimationFrame(frame);
+
+// ---------- test hooks (?test=1) ----------
+if (TEST) {
+  window.__wr = {
+    renderer,
+    scene,
+    camera,
+    terrain,
+    world,
+    player,
+    rig,
+    hero,
+    flora,
+    START,
+    spot,
+    heightAt,
+    get mode() {
+      return mode;
+    },
+    get save() {
+      return save;
+    },
+    ready: () => terrain.ready() && flora.ready(),
+    start: () => startGame(),
+    pause,
+    resume,
+    quality: (q) => {
+      applyQuality(q);
+      refreshSettings();
+    },
+    input: (i) => {
+      testInput = i ? { ...i } : null;
+    },
+    tp(x, z, yaw = 0) {
+      placePlayer(world, player, x, z);
+      player.yaw = yaw;
+      rig.yaw = yaw;
+      Object.assign(prev, player.pos);
+      rig.snap(player.pos);
+    },
+    cam(px, py, pz, lx, ly, lz) {
+      camOverride = px === undefined ? null : { pos: new Vector3(px, py, pz), look: new Vector3(lx, ly, lz) };
+    },
+    draw: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, ...terrain.stats(), ...flora.stats() }),
+  };
+}

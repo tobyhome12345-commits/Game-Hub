@@ -142,7 +142,7 @@ function renderHero() {
     el(
       'div',
       { class: 'hero-text' },
-      el('span', { class: 'eyebrow' }, '★ Featured'),
+      el('span', { class: 'eyebrow' }, game.early && isPlayable(game) ? '★ Featured · Early build' : '★ Featured'),
       el('h1', {}, game.title),
       el('p', { class: 'hero-tagline' }, game.tagline),
       touchPill(touchState(game), TOUCH[touchState(game)].long),
@@ -191,7 +191,7 @@ function makeCard(game, index) {
     el(
       'div',
       { class: 'card-art', style: { '--c1': game.colors[0], '--c2': game.colors[1] } },
-      el('span', { class: isPlayable(game) ? 'badge play' : 'badge' }, isPlayable(game) ? '▶ Play now' : '🔒 Coming soon'),
+      el('span', { class: isPlayable(game) ? 'badge play' : 'badge' }, isPlayable(game) ? (game.early ? '▶ Early build' : '▶ Play now') : '🔒 Coming soon'),
       touchIcon(game),
       el('span', { class: 'card-icon', 'aria-hidden': 'true' }, game.icon),
     ),

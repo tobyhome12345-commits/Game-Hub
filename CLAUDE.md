@@ -54,6 +54,15 @@
   - The menu's Power bar = knockout speed, computed from the table.
 - Aim rule: a shot flies where the dot is when the trigger is pulled. Its own recoil kick only moves the NEXT shot. Camera shake moves the camera's position, never its rotation, and full scoped accuracy starts as soon as the scope shows (`ads` ≥ 0.85).
 
+- Wildreach (open world, built a chapter at a time — see `games/wildreach/ROADMAP.md`; `early: true` in `src/games.js` shows "Early build"):
+  - **DOM-free core** (`js/core/`: `noise.js`, `terrain.js`, `world.js`, `plants.js`, `player.js`) so Node tests/bots run it. Keep it that way.
+  - **Terrain:** `heightAt(x,z)` = wild island blended with the hand-made Hearthmeadow (`startHeight`, local coords around `START`). Physics uses `groundHeight` = the SAME 1 m triangles as the finest render tiles (split along the (0,0)–(1,1) diagonal), so feet never float or sink.
+  - **Rendering:** quadtree LOD tiles (32×32 cells + skirts) built in `render/terrainWorker.js`; the same worker makes tree (64 m) and grass (16 m) tiles from `plants.js`. Vertex colours are converted to linear in the worker. `new Color('#hex')` is ALREADY linear: don't `pow(2.2)` it again.
+  - **Flora:** instanced near/far trees + shadow-only copies near the hero on layer 1 (the sun's shadow camera has layer 1 enabled). Grass tufts take the ground colour (`colorAt`).
+  - **Player:** fixed 60 Hz `stepPlayer`; all feel numbers in `TUNING` (`player.js`). States: ground / air / glide / climb / mantle / swim / down.
+  - **Tests:** `node games/wildreach/tools/explorer.mjs` (all 5 shards reachable with base stamina — re-run after terrain, world or TUNING changes), `tools/fuzz.mjs [runs] [secs]` (0 problems), `tools/movetest.mjs`. `?test=1` gives `window.__wr` (start, tp, input, cam, quality, draw, ready, pause…).
+  - **Ruins rule:** visuals may sit INSIDE a block's collision box, never stick out.
+
 ## Workflow rule (owner request)
 After EVERY update: commit, push to the working `claude/*` branch, AND push to `main`
 (`git push origin HEAD:main`) so GitHub Pages redeploys the live site.

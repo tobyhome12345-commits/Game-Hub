@@ -22,6 +22,7 @@
 //    colors   – two colors for the card's gradient art
 //    status   – 'coming-soon' or 'playable'
 //    url      – where the game lives (playable games only)
+//    early    – true = playable, but only the first part is built so far (shows "Early build")
 //    featured – show it in the big banner at the top
 //    touch    – true  = works on phones/tablets (has on-screen controls)
 //               false = needs a keyboard & mouse
@@ -36,9 +37,11 @@ export const games = [
     tagline: 'A MASSIVE world to explore. Climb anything, glide anywhere, tame dragons and uncover ancient ruins.',
     icon: '🐉',
     colors: ['#3ddc97', '#1b3a8c'],
-    status: 'coming-soon',
+    status: 'playable',
+    url: 'games/wildreach/',
+    early: true, // only Chapter 1 (Hearthmeadow) so far: more of the island comes later
     featured: true,
-    touch: false, // planned: keyboard & mouse only, no touch controls
+    touch: false, // mouse-look + keyboard, no on-screen controls
   },
   {
     id: 'neon-strike',
