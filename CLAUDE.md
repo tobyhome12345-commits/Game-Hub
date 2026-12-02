@@ -21,6 +21,16 @@
     - `MUZZLE` and `EJECT` give the muzzle and ejection-port positions.
   - **LOD:** `LOD`/`buildGun(id, low)`/`bodyGeometry(accent, low)` make far-away bots cheap.
   - **Low graphics:** `world.setDetail(false)` hides `extras` (decor, wet streaks, billboards, sky extras).
+  - **City look (same layout as the grid):**
+    - `surfaces.js`: every city texture is drawn by code into ONE `DataArrayTexture`. Alpha is a glow mask; canvas rows are flipped when packing. `surfaceMaterial()` + `surfaceBuilder()` take per-vertex `layer` + `surfUv`.
+    - `blocks.js` builds the whole static city as ONE mesh:
+      - rounded convex corners and top bevels
+      - wall bands (shop fronts / windows / concrete)
+      - per-object textures for containers, crates, stalls and kiosks
+      - the tower ring
+    - `architecture.js` adds cornices, ledges, pilasters, parapets, copings, fins, etc. to the same mesh.
+    - `ground.js` has the floor zones (asphalt, sidewalk, plaza, base, roof) plus flat decals: lane lines/zebras (authored north half, mirrored), curbs, puddles, the plaza neon inlay.
+    - **Rule:** visuals may sit a few cm INSIDE collision. Nothing may stick out > 0.3 m from a wall (bodies are 0.38 m wide from their centre), and nothing may sit on a top you can stand on. Recheck with a vertex "walk-through" scan after changes.
   - **Budget:** Medium Chaos (10 bots) must stay ≤ 80 draw calls and ≤ 150k triangles. Check with `__ns.draw()`.
   - **Gotcha:** `Float32BufferAttribute` COPIES its array. For buffers you update every frame use `BufferAttribute` (no copy).
   - **Test hooks (`?test=1`):** `__ns.vm` (viewmodel), `__ns.world`, `__ns.chars`, `__ns.scene`, `__ns.hideVM`, `__ns.start({ quality })`.

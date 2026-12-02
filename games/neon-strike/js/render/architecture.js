@@ -22,10 +22,27 @@ export function buildArchitecture(map, out, { faces, regions, bake }) {
   const col = new Color();
   const tmp = [0, 0, 0];
 
+  // neon signs hang on some walls: keep details from cutting across them
+  const signs = map.signs.map((g) => ({ nx: Math.round(-Math.sin(g.yaw)), nz: Math.round(-Math.cos(g.yaw)), x: g.x, z: g.z, hw: g.w / 2 + 0.3, y0: g.y - g.h / 2 - 0.3, y1: g.y + g.h / 2 + 0.3 }));
+  function coversSign(f, s0, s1, y0, y1) {
+    const tx = f.bx - f.ax;
+    const tz = f.bz - f.az;
+    for (const g of signs) {
+      if (g.nx !== f.di || g.nz !== f.dj) continue;
+      if (Math.abs(f.di ? g.x - f.ax : g.z - f.az) > 0.2) continue; // not on this wall's plane
+      if (y1 < g.y0 || y0 > g.y1) continue;
+      // along-the-wall overlap
+      const sa = (g.x - f.ax) * tx + (g.z - f.az) * tz;
+      if (s1 > sa - g.hw && s0 < sa + g.hw) return true;
+    }
+    return false;
+  }
+
   // a box in a wall's own frame: s = metres along the wall (a -> b), o = metres out of the wall, y = height
   function box(f, s0, s1, o0, o1, y0, y1, layer, albedo) {
     o1 = Math.min(o1, MAX_OUT);
     if (s1 <= s0 || o1 <= o0 || y1 <= y0) return;
+    if (o1 > 0.02 && coversSign(f, s0, s1, y0, y1)) return;
     const tx = f.bx - f.ax;
     const tz = f.bz - f.az;
     const P = (s, o, y) => [f.ax + tx * s + f.di * o, y, f.az + tz * s + f.dj * o];
