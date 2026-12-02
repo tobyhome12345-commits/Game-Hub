@@ -99,8 +99,8 @@ function ensureWorld(style) {
   world.scene.environment = envMap;
   worldStyle = style;
   world.halos.visible = settings.quality !== 'low';
-  characters = createCharacters(world.scene, map);
   effects = createEffects(world.scene, map);
+  characters = createCharacters(world.scene, map, effects);
   if (renderPass) renderPass.scene = world.scene;
 }
 
@@ -144,7 +144,7 @@ function startMatch() {
   saveSettings(settings);
   ensureWorld(settings.style);
   characters.dispose();
-  characters = createCharacters(world.scene, map);
+  characters = createCharacters(world.scene, map, effects);
   const mode = settings.mode;
   sim = createSim({ map, style: settings.style, mode, seed: (Math.random() * 1e9) | 0 });
   const teams = MODES[mode].teams;
@@ -605,7 +605,7 @@ function render(dt, playing) {
   renderer.autoClear = true;
   if (composer) composer.render();
   else renderer.render(world.scene, camera);
-  if (playing && player.alive) {
+  if (playing && player.alive && !(TEST && window.__ns.hideVM)) {
     renderer.autoClear = false;
     viewmodel.render(renderer);
   }
@@ -764,4 +764,6 @@ window.__ns = {
   renderer,
   setPaused: (v) => (paused = v),
   get fx() { return effects; },
+  get scene() { return world.scene; },
+  get chars() { return characters; },
 };

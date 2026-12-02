@@ -125,3 +125,16 @@ export function buildGun(id) {
 export const MUZZLE = {
   rifle: -0.92, smg: -0.48, shotgun: -0.82, marksman: -0.94, pistol: -0.26, rail: -1.04, nova: -0.78,
 };
+
+// How bots hold each gun (all in metres):
+//  hold — where the gun's grip sits, relative to the chest (body space, before aim pitch)
+//  grip — right hand target, fore — left hand target, mag — left hand while reloading (gun space)
+export const GRIPS = {
+  rifle: { hold: [0.1, -0.15, -0.22], grip: [0, -0.06, 0.01], fore: [0, -0.02, -0.3], mag: [0, -0.13, -0.22] },
+  smg: { hold: [0.08, -0.14, -0.24], grip: [0, -0.06, 0.01], fore: [0, -0.02, -0.24], mag: [0, -0.15, -0.2] },
+  shotgun: { hold: [0.1, -0.15, -0.2], grip: [0, -0.07, 0.01], fore: [0, -0.01, -0.34], mag: [0, -0.04, -0.12] },
+  marksman: { hold: [0.1, -0.15, -0.2], grip: [0, -0.06, 0.01], fore: [0, -0.02, -0.32], mag: [0, -0.12, -0.22] },
+  pistol: { hold: [0.03, -0.1, -0.38], grip: [0, -0.05, 0.01], fore: [-0.04, -0.06, 0.03], mag: [0, -0.12, 0.02] },
+  rail: { hold: [0.1, -0.15, -0.2], grip: [0, -0.07, 0.01], fore: [0, -0.02, -0.32], mag: [0, -0.04, -0.1] },
+  nova: { hold: [0.22, 0.19, -0.06], grip: [0, -0.07, -0.02], fore: [0, -0.07, -0.35], mag: [0, 0.09, 0.15] },
+};

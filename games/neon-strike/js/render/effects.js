@@ -9,7 +9,7 @@
 // =============================================================
 
 import {
-  BufferGeometry, Float32BufferAttribute, Mesh, Points, PointsMaterial, MeshBasicMaterial,
+  BufferGeometry, BufferAttribute, Mesh, Points, PointsMaterial, MeshBasicMaterial,
   InstancedMesh, IcosahedronGeometry, SphereGeometry, Object3D, Color, Vector3, CanvasTexture,
   AdditiveBlending, DynamicDrawUsage, CylinderGeometry, BoxGeometry, TorusGeometry, Group, DoubleSide,
   PlaneGeometry, RingGeometry, PointLight,
@@ -84,8 +84,8 @@ export function createEffects(scene, map) {
   const tPos = new Float32Array(MAXT * 6 * 3);
   const tCol = new Float32Array(MAXT * 6 * 3);
   const tGeo = new BufferGeometry();
-  tGeo.setAttribute('position', new Float32BufferAttribute(tPos, 3).setUsage(DynamicDrawUsage));
-  tGeo.setAttribute('color', new Float32BufferAttribute(tCol, 3).setUsage(DynamicDrawUsage));
+  tGeo.setAttribute('position', new BufferAttribute(tPos, 3).setUsage(DynamicDrawUsage)); // BufferAttribute = no copy
+  tGeo.setAttribute('color', new BufferAttribute(tCol, 3).setUsage(DynamicDrawUsage));
   const tracerMesh = new Mesh(tGeo, new MeshBasicMaterial({ vertexColors: true, blending: AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
   tracerMesh.frustumCulled = false;
   scene.add(tracerMesh);
@@ -111,8 +111,8 @@ export function createEffects(scene, map) {
   const sMax = new Float32Array(MAXS);
   const sBase = new Float32Array(MAXS * 3);
   const sGeo = new BufferGeometry();
-  sGeo.setAttribute('position', new Float32BufferAttribute(sPos, 3).setUsage(DynamicDrawUsage));
-  sGeo.setAttribute('color', new Float32BufferAttribute(sCol, 3).setUsage(DynamicDrawUsage));
+  sGeo.setAttribute('position', new BufferAttribute(sPos, 3).setUsage(DynamicDrawUsage));
+  sGeo.setAttribute('color', new BufferAttribute(sCol, 3).setUsage(DynamicDrawUsage));
   const sparks = new Points(sGeo, new PointsMaterial({ size: 0.18, map: dot, vertexColors: true, blending: AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
   sparks.frustumCulled = false;
   scene.add(sparks);
