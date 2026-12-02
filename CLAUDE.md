@@ -9,6 +9,17 @@
 - Bike Rush: physics is DOM-free (`trail.js`, `bike.js`) so it can be tested headlessly in Node with a bot; all feel numbers live in `TUNING` in `bike.js`. Re-run a bot over many seeds after physics changes.
 - Keep games original (own names/art/levels) even when inspired by an existing game's mechanics.
 - Neon Strike: the map is a 2.5D height grid (`map.js`); simulation (`movement.js`, `weapons.js`, `sim.js`, `ai.js`, `nav.js`) is DOM-free and must stay that way so bot-only matches and movement fuzz tests can run in Node. Bots use the SAME movement controller as the player. Difficulty only changes AI skill numbers (`SKILL` in `ai.js`). `?test=1` + `window.__ns` hooks exist for Playwright.
+- Neon Strike bots (`ai.js`):
+  - **No cheating on information.** Only SEEING an enemy (`remember()`) gives an exact position. Hearing (sim noises carry `kind` + `y`), getting shot (direction ± `hurtErr`) and teammate callouts (arrive 0.4–0.9 s late, a few metres off) all go through `rememberGuess()`. Don't make bot decisions from enemies' true positions (vision line-of-sight checks are the exception).
+  - **Notice meter:** `noticeRate()` fills `ai.spot` per enemy. Far away, edge of view, still or crouched = slower; muzzle flash, running, jumping or "expected there" = faster. Behind the bot, only a non-crouched enemy within 4 m is noticed.
+  - **Grenades:** dodged only if seen, heard clinking (`p.bouncedAt` in `sim.js`) or at the bot's feet.
+  - **Cover:** `coverStep()` runs a hide (crouch + reload) / peek (stand up over low cover, lean out from tall cover) cycle. Bots duck when hit and hold cover up to ~7 s while healing.
+  - **Pre-aim:** `checkAngles()` aims at corners (a short ray next to a long one) while walking.
+  - **Difficulty:** every `SKILL` field is explained in the comment above it.
+  - **Balance check:** `node games/neon-strike/tools/bot-balance.mjs` (`--quick`; `--vs <copy of an older ai.js>` for a yardstick). Re-run after changing `ai.js`, `sim.js` or `weapons.js`. Targets, in BOTH styles:
+    - kill ratio normal:easy ≈ 2.0–2.6 and hard:normal ≈ 1.8–2.4
+    - accuracy, headshot share and see→shoot time strictly better Easy → Normal → Hard
+    - Chaos kill pace about the same as before
 - Load heavy 3D code with dynamic `import()` so the hub paints fast.
 - Neon Strike graphics (`js/render/`):
   - **Materials:** `neonMaterial()` in `materials.js` is a MeshStandardMaterial plus:

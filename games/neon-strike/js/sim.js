@@ -488,8 +488,8 @@ export function createSim({ map, style = 'arena', mode = '2v2', seed = 1 }) {
       });
     }
     sim.events.push({ type: 'shot', actor: a, weapon: id, muzzle, ends, hit: anyHit });
-    // gunfire is loud: bots can hear it
-    sim.noises.push({ actor: a, x: eye.x, z: eye.z, radius: 42, time: sim.time });
+    // gunfire is loud: bots can hear it (but only roughly where it came from)
+    sim.noises.push({ actor: a, kind: 'shot', x: eye.x, y: a.m.pos.y, z: eye.z, radius: 42, time: sim.time });
   }
 
   function melee(a) {
@@ -585,7 +585,10 @@ export function createSim({ map, style = 'arena', mode = '2v2', seed = 1 }) {
             p.vx = (p.vx - 2 * vn * mapHit.nx) * 0.5;
             p.vy = (p.vy - 2 * vn * mapHit.ny) * 0.42;
             p.vz = (p.vz - 2 * vn * mapHit.nz) * 0.5;
-            if (Math.abs(vn) > 2) sim.events.push({ type: 'bounce', x: p.x, y: p.y, z: p.z });
+            if (Math.abs(vn) > 2) {
+              p.bouncedAt = sim.time; // the "clink" bots can hear
+              sim.events.push({ type: 'bounce', x: p.x, y: p.y, z: p.z });
+            }
           }
         } else if (!exploded) {
           p.x += sx;
@@ -615,7 +618,7 @@ export function createSim({ map, style = 'arena', mode = '2v2', seed = 1 }) {
     const oy = p.y + (normal ? normal.y * 0.25 : 0.15);
     const oz = p.z + (normal ? normal.z * 0.25 : 0);
     sim.events.push({ type: 'explosion', x: p.x, y: p.y, z: p.z, radius: R, kind: p.kind });
-    sim.noises.push({ actor: p.owner, x: p.x, z: p.z, radius: 55, time: sim.time });
+    sim.noises.push({ actor: p.owner, kind: 'boom', x: p.x, y: p.y, z: p.z, radius: 55, time: sim.time });
     for (const o of sim.actors) {
       if (!o.alive) continue;
       const cx = o.m.pos.x;
@@ -754,7 +757,7 @@ export function createSim({ map, style = 'arena', mode = '2v2', seed = 1 }) {
       if (a.m.landed > 9) sim.events.push({ type: 'land', actor: a, speed: a.m.landed });
       if (a.m.onGround && a.m.moved > 0.02 && !a.m.crouching && Math.hypot(a.m.vel.x, a.m.vel.z) > 5.5) {
         // running feet make noise (bots can hear you sprint around a corner)
-        if (((sim.time * 60) | 0) % 15 === a.id % 15) sim.noises.push({ actor: a, x: a.m.pos.x, z: a.m.pos.z, radius: 14, time: sim.time });
+        if (((sim.time * 60) | 0) % 15 === a.id % 15) sim.noises.push({ actor: a, kind: 'step', x: a.m.pos.x, y: a.m.pos.y, z: a.m.pos.z, radius: 14, time: sim.time });
       }
 
       // health regen when out of combat

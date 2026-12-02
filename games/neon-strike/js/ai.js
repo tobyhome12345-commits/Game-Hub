@@ -2,28 +2,59 @@
 //  BOT BRAIN — how the Neon Strike bots see, think, move and aim
 // =============================================================
 //  Every bot runs the same loop every physics step:
-//    1. PERCEIVE  — vision cone + line of sight, hearing, getting
-//                   hit, memory of where enemies were, teammates
-//                   sharing what they see
+//    1. PERCEIVE  — vision cone + line of sight with a NOTICE METER
+//                   (far away, edge of view, standing still or
+//                   crouched = slower to spot), hearing, getting hit,
+//                   teammates' callouts, grenades they saw or heard.
+//                   Sounds, hits and callouts only give a ROUGH GUESS
+//                   of where an enemy is — never their exact spot.
 //    2. DECIDE    — score every option (attack, hunt, heal, grab
 //                   power weapons, take cover, flank, support the
 //                   player, roam, dodge grenades…) and do the best
 //    3. MOVE      — follow A* paths with jumps/pads, strafe, slide,
-//                   dash, crouch-peek, avoid teammates, get unstuck
-//    4. AIM+SHOOT — human-like aim: reaction time, error that
-//                   settles, leading targets, headshots, recoil
-//                   control, bursts, reloads, weapon swaps, grenades
+//                   dash, hide-and-peek from cover, avoid teammates,
+//                   get unstuck
+//    4. AIM+SHOOT — pre-aim corners while walking, then human-like
+//                   aim: reaction time, error that settles, leading
+//                   targets, headshots, recoil control, bursts,
+//                   reloads, weapon swaps, grenades
 //  Difficulty only changes SKILL numbers, never health or damage.
 // =============================================================
 
 import { createNav, findCoverSpots, EDGE } from './nav.js';
 import { WEAPONS, GRENADE, currentId } from './weapons.js';
-import { eyeHeight, STYLES } from './movement.js';
+import { eyeHeight, bodyHeight, STYLES } from './movement.js';
 
+//  reaction   seconds from "spotted you" to first shot (before random ±25%)
+//  aimErr     how far off a fresh aim starts (radians); settle = how fast it fixes it
+//  turn       max turn speed (radians/s); lead = aims ahead of runners (0..1)
+//  bodyAim    where on the body they aim (fraction of height: 0.53 = chest, lower = belly)
+//  head       chance to go for the head; headOnly = chance to shoot at a head
+//             that's the ONLY visible part (beginners aim where the body "should" be)
+//  ads        how often they aim down sights; adsRange = from how far (m) with non-scoped guns
+//  recoilComp how well recoil is pulled down; tolerance = how on-target before firing
+//  notice     how fast enemies get spotted (notice meter fill per second, centre of view, 20 m)
+//  hearErr    sound guess error per metre of distance
+//  hurtErr    how far off (radians) the "I got shot from over there" guess can be
+//  preaim     chance to aim at corners while walking; placeErr = sloppy crosshair height (m)
+//  peekSpeed  how quickly they pop back out of cover
+//  jukeIQ     smart bots only hop/dash when it helps (close fights, under fire)
 export const SKILL = {
-  easy: { reaction: 0.75, aimErr: 0.1, settle: 1.1, turn: 3.2, lead: 0, head: 0.04, grenade: 0.12, flank: 0.1, juke: 0.35, recoilComp: 0.2, tolerance: 1.15, ads: 0.2 },
-  normal: { reaction: 0.4, aimErr: 0.065, settle: 2.1, turn: 5.8, lead: 0.6, head: 0.18, grenade: 0.45, flank: 0.35, juke: 0.7, recoilComp: 0.55, tolerance: 1.0, ads: 0.55 },
-  hard: { reaction: 0.22, aimErr: 0.042, settle: 3.4, turn: 9.5, lead: 1, head: 0.42, grenade: 0.75, flank: 0.6, juke: 1, recoilComp: 0.85, tolerance: 0.9, ads: 0.85 },
+  easy: {
+    reaction: 0.85, aimErr: 0.15, settle: 0.75, turn: 2.4, lead: 0, bodyAim: 0.45, head: 0.04, headOnly: 0.3,
+    grenade: 0.12, flank: 0.1, juke: 0.35, recoilComp: 0.1, tolerance: 1.3, ads: 0.1, adsRange: 22,
+    notice: 1.4, hearErr: 0.35, hurtErr: 0.5, preaim: 0.25, placeErr: 0.45, peekSpeed: 0.8, jukeIQ: 0,
+  },
+  normal: {
+    reaction: 0.4, aimErr: 0.095, settle: 1.6, turn: 5, lead: 0.6, bodyAim: 0.53, head: 0.18, headOnly: 0.75,
+    grenade: 0.45, flank: 0.35, juke: 0.7, recoilComp: 0.5, tolerance: 1.05, ads: 0.5, adsRange: 18,
+    notice: 5, hearErr: 0.24, hurtErr: 0.3, preaim: 0.65, placeErr: 0.22, peekSpeed: 1, jukeIQ: 0.5,
+  },
+  hard: {
+    reaction: 0.18, aimErr: 0.034, settle: 4.2, turn: 9.5, lead: 0.7, bodyAim: 0.53, head: 0.5, headOnly: 1,
+    grenade: 0.75, flank: 0.6, juke: 0.8, recoilComp: 0.85, tolerance: 1, ads: 0.85, adsRange: 8,
+    notice: 8.5, hearErr: 0.12, hurtErr: 0.14, preaim: 0.95, placeErr: 0.05, peekSpeed: 1.25, jukeIQ: 1,
+  },
 };
 
 export const PERSONAS = {
@@ -64,10 +95,17 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
     bot.ai = {
       persona,
       memory: new Map(),
+      spot: new Map(), // notice meter per enemy (0..1)
+      callouts: [], // teammates' shouts on their way to us
+      calledAt: new Map(),
+      heard: new WeakSet(),
+      nades: new WeakMap(), // grenades we know about → when we react
+      lastPerceive: sim.time,
       target: null,
       visible: false,
       visibleSince: 0,
       reactAt: 0,
+      headOnlyOk: true,
       errX: 0,
       errY: 0,
       goal: null,
@@ -85,6 +123,10 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
       stuck: 0,
       jumpedFor: -1,
       peekAt: 0,
+      coverPeek: null, // hide / peek cycle while in cover
+      coverSince: 0,
+      lookPt: null, // corner we're pre-aiming
+      lookUntil: 0,
       grenadeAt: 4 + R() * 6,
       roamAt: 0,
       hurtFrom: null,
@@ -104,9 +146,18 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
   }
 
   // ---------------- 1. PERCEPTION ----------------
-  function remember(bot, enemy, seen, part = 'chest') {
+  function memOf(bot, enemy) {
     let m = bot.ai.memory.get(enemy.id);
-    if (!m) bot.ai.memory.set(enemy.id, (m = { x: 0, y: 0, z: 0, vx: 0, vz: 0, time: -99, seen: false, part: 'chest' }));
+    if (!m) {
+      m = { x: 0, y: 0, z: 0, vx: 0, vz: 0, time: -99, seen: false, part: 'chest', err: 0, centre: 1, expected: false };
+      bot.ai.memory.set(enemy.id, m);
+    }
+    return m;
+  }
+
+  // we SAW them: exact position and movement
+  function remember(bot, enemy, part = 'chest') {
+    const m = memOf(bot, enemy);
     m.part = part;
     m.x = enemy.m.pos.x;
     m.y = enemy.m.pos.y;
@@ -114,60 +165,174 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
     m.vx = enemy.m.vel.x;
     m.vz = enemy.m.vel.z;
     m.time = sim.time;
-    m.seen = seen;
+    m.seen = true;
+    m.err = 0;
   }
 
+  // we only HEARD / FELT / WERE TOLD: a rough guess, off by up to `jitter` metres
+  function rememberGuess(bot, enemy, x, y, z, jitter, time = sim.time, err = jitter) {
+    const m = memOf(bot, enemy);
+    const a = R() * TAU;
+    const r = jitter * Math.sqrt(R());
+    m.x = clamp(x + Math.cos(a) * r, 1, map.W - 1);
+    m.z = clamp(z + Math.sin(a) * r, 1, map.D - 1);
+    m.y = y;
+    m.vx = m.vz = 0;
+    m.time = time;
+    m.seen = false;
+    m.part = 'chest';
+    m.err = err;
+  }
+
+  const see = { part: 'chest', dist: 0, centre: 1, cone: true };
   function canSee(bot, o) {
     sim.eye(bot, eye);
     const dx = o.m.pos.x - eye.x;
     const dz = o.m.pos.z - eye.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > 75) return false;
-    // vision cone (110°), but very close enemies are always noticed
+    if (dist > 75) return null;
+    // vision cone (110°). Behind you: only someone close who isn't sneaking (crouched)
     const fx = -Math.sin(bot.m.yaw);
     const fz = -Math.cos(bot.m.yaw);
     const cos = (dx * fx + dz * fz) / (dist || 1);
-    if (cos < 0.57 && dist > 5) return false;
+    const cone = cos >= 0.57;
+    if (!cone && (dist > 4 || o.m.crouching)) return null;
     const oy = o.m.pos.y;
-    if (map.los(eye.x, eye.y, eye.z, o.m.pos.x, oy + 0.95, o.m.pos.z)) return 'chest';
-    if (map.los(eye.x, eye.y, eye.z, o.m.pos.x, oy + eyeHeight(o.m) + 0.03, o.m.pos.z)) return 'head';
-    return false;
+    let part = null;
+    if (map.los(eye.x, eye.y, eye.z, o.m.pos.x, oy + bodyHeight(o.m) * 0.53, o.m.pos.z)) part = 'chest';
+    else if (map.los(eye.x, eye.y, eye.z, o.m.pos.x, oy + eyeHeight(o.m) + 0.03, o.m.pos.z)) part = 'head';
+    if (!part) return null;
+    see.part = part;
+    see.dist = dist;
+    see.cone = cone;
+    see.centre = cone ? (cos - 0.57) / 0.43 : 0; // 1 = dead centre, 0 = edge of view
+    return see;
+  }
+
+  // how fast the notice meter fills (per second) for this enemy right now
+  function noticeRate(o, v, expected) {
+    let r = skill.notice;
+    r *= v.cone ? 0.3 + 0.7 * v.centre : 0.3; // edge of view is slow
+    r *= v.dist < 5 ? 4 : clamp(30 / (v.dist + 10), 0.35, 1.6); // far away is slow
+    const om = o.m;
+    const speed = Math.hypot(om.vel.x, om.vel.z);
+    if (!om.onGround) r *= 1.3; // jumping catches the eye
+    else if (speed > 5.5) r *= 1.4; // so does running
+    else if (speed < 0.5) r *= 0.6; // standing still is sneaky
+    if (om.crouching) r *= 0.75;
+    if (sim.time - o.lastShotTime < 0.4) r *= 2.5; // muzzle flash!
+    if (v.part === 'head') r *= 0.6; // just a head over cover
+    if (expected) r *= 2.2; // we were looking for them
+    return r;
   }
 
   function perceive(bot) {
     const ai = bot.ai;
+    const tick = clamp(sim.time - ai.lastPerceive, 0.05, 0.5);
+    ai.lastPerceive = sim.time;
+    const hurt = sim.time - ai.hurtTime < 1.5;
+
+    // teammates' callouts arrive a moment later, and a little off
+    for (let i = ai.callouts.length - 1; i >= 0; i--) {
+      const c = ai.callouts[i];
+      if (sim.time < c.at) continue;
+      ai.callouts.splice(i, 1);
+      if (!c.o.alive) continue;
+      const m = ai.memory.get(c.o.id);
+      if (m && m.time >= c.t) continue; // we already know something newer
+      rememberGuess(bot, c.o, c.x, c.y, c.z, 2 + R() * 1.5, c.t);
+    }
+
+    // eyes: fill the notice meter; only a full meter means "I see you"
     for (const o of sim.actors) {
-      if (!o.alive || !sim.enemies(bot, o)) continue;
-      const part = canSee(bot, o);
-      if (part) {
-        remember(bot, o, true, part);
-        // teammates hear the callout
-        if (sim.rules.teams) {
-          for (const mate of sim.actors) {
-            if (mate !== bot && mate.isBot && mate.alive && mate.team === bot.team) {
-              const mm = mate.ai.memory?.get(o.id);
-              if (!mm || sim.time - mm.time > 0.5) remember(mate, o, false);
-            }
-          }
+      if (!o.alive || !sim.enemies(bot, o)) {
+        ai.spot.delete(o.id);
+        continue;
+      }
+      const v = canSee(bot, o);
+      if (!v) {
+        const s = ai.spot.get(o.id);
+        if (s) ai.spot.set(o.id, Math.max(0, s - tick * 0.5));
+        continue;
+      }
+      const m = ai.memory.get(o.id);
+      const tracking = m && m.seen && sim.time - m.time < 0.6; // still following them
+      let expected = false;
+      if (!tracking) {
+        expected = hurt || !!(m && sim.time - m.time < 4 && Math.hypot(m.x - o.m.pos.x, m.z - o.m.pos.z) < Math.max(6, m.err * 1.2));
+        const s = (ai.spot.get(o.id) || 0) + tick * noticeRate(o, v, expected);
+        ai.spot.set(o.id, Math.min(1, s));
+        if (s < 1) continue;
+      }
+      const centre = v.cone ? v.centre : 0;
+      remember(bot, o, v.part);
+      if (!tracking) {
+        const mm = ai.memory.get(o.id);
+        mm.centre = centre;
+        mm.expected = expected;
+      }
+      // shout it out to teammates (they hear it a moment later)
+      if (sim.rules.teams) {
+        for (const mate of sim.actors) {
+          if (mate === bot || !mate.isBot || !mate.alive || mate.team !== bot.team) continue;
+          if (!mate.ai.memory) init(mate);
+          if (sim.time - (mate.ai.calledAt.get(o.id) ?? -99) < 0.8) continue;
+          const known = mate.ai.memory.get(o.id);
+          if (known && known.seen && sim.time - known.time < 0.5) continue; // they can see them too
+          mate.ai.calledAt.set(o.id, sim.time);
+          mate.ai.callouts.push({ o, x: o.m.pos.x, y: o.m.pos.y, z: o.m.pos.z, t: sim.time, at: sim.time + 0.4 + R() * 0.5 });
         }
       }
     }
-    // noises (gunshots, explosions, running feet)
+
+    // ears: gunshots, explosions, running feet — a rough idea of where
     for (const n of sim.noises) {
-      if (!n.actor || n.actor === bot || !n.actor.alive || !sim.enemies(bot, n.actor)) continue;
+      if (ai.heard.has(n)) continue;
+      ai.heard.add(n);
+      const a = n.actor;
+      if (!a || a === bot || !a.alive || !sim.enemies(bot, a)) continue;
       const d = Math.hypot(n.x - bot.m.pos.x, n.z - bot.m.pos.z);
       if (d > n.radius) continue;
-      const m = ai.memory.get(n.actor.id);
-      if (!m || sim.time - m.time > 0.8) remember(bot, n.actor, false);
+      const boom = n.kind === 'boom'; // you hear the blast, not who threw it
+      const err = (boom ? 6 : n.kind === 'step' ? 1 : 1.5) + d * skill.hearErr * (boom ? 1.5 : 1);
+      const m = ai.memory.get(a.id);
+      const age = m ? sim.time - m.time : 99;
+      if (m && m.seen && age < 1.5) continue; // eyes beat ears
+      if (m && age < 0.8 && err > m.err * 0.6) continue; // nothing much new
+      rememberGuess(bot, a, n.x, n.y ?? bot.m.pos.y, n.z, err);
     }
-    // getting shot tells you where the shooter is
+
+    // getting shot: you feel which way it came from, roughly (like the player's damage arrow)
     if (bot.lastHitBy && bot.lastHitTime > ai.hurtTime && bot.lastHitBy !== bot) {
       ai.hurtTime = bot.lastHitTime;
-      ai.hurtFrom = bot.lastHitBy;
-      if (bot.lastHitBy.alive) remember(bot, bot.lastHitBy, false);
+      const o = (ai.hurtFrom = bot.lastHitBy);
+      const m = ai.memory.get(o.id);
+      if (o.alive && !(m && m.seen && sim.time - m.time < 0.6)) {
+        const dx = o.m.pos.x - bot.m.pos.x;
+        const dz = o.m.pos.z - bot.m.pos.z;
+        const d = Math.hypot(dx, dz);
+        const ang = Math.atan2(dz, dx) + (R() - 0.5) * 2 * skill.hurtErr;
+        const dd = d * (0.7 + R() * 0.6);
+        rememberGuess(bot, o, bot.m.pos.x + Math.cos(ang) * dd, o.m.pos.y, bot.m.pos.z + Math.sin(ang) * dd, 0, sim.time, 2 + d * 0.3);
+      }
       ai.errX += (R() - 0.5) * 0.08; // flinch throws your aim off a little
       ai.errY += (R() - 0.5) * 0.06;
     }
+
+    // grenades: only ones we see, hear clink nearby, or that land at our feet
+    for (const p of sim.projectiles) {
+      if (p.kind !== 'grenade' || ai.nades.has(p)) continue;
+      const d = Math.hypot(p.x - bot.m.pos.x, p.z - bot.m.pos.z);
+      if (d > 25) continue;
+      let noticed = p.owner === bot || d < 3 || (p.bouncedAt !== undefined && sim.time - p.bouncedAt < 0.6 && d < 14);
+      if (!noticed) {
+        sim.eye(bot, eye);
+        const cos = ((p.x - eye.x) * -Math.sin(bot.m.yaw) + (p.z - eye.z) * -Math.cos(bot.m.yaw)) / (d || 1);
+        noticed = cos >= 0.57 && map.los(eye.x, eye.y, eye.z, p.x, p.y + 0.1, p.z);
+      }
+      if (noticed) ai.nades.set(p, sim.time + (p.owner === bot ? 0 : skill.reaction * 0.6));
+    }
+
     // forget old stuff
     for (const [id, m] of ai.memory) {
       const o = sim.actors[id];
@@ -197,17 +362,22 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
     if (best !== ai.target) {
       ai.target = best;
       ai.visibleSince = sim.time;
-      // fresh target = fresh aim error
+      // fresh target = fresh aim error (people miss left/right more than up/down,
+      // and not always high — a high start "sweeps" down through the head)
       const e = skill.aimErr * (1.2 + R() * 0.6);
       ai.errX = (R() < 0.5 ? -1 : 1) * e;
-      ai.errY = (R() - 0.3) * e;
+      ai.errY = (R() - 0.5) * e * 0.7;
     }
     const m = best ? ai.memory.get(best.id) : null;
     const nowVisible = !!(m && m.seen && sim.time - m.time < 0.35);
     if (nowVisible && !ai.visible) {
-      // reaction time before shooting (longer if they popped up at the edge of view)
+      // reaction time before shooting: longer if they popped up at the edge of view,
+      // shorter if we were expecting them there
       ai.visibleSince = sim.time;
-      ai.reactAt = sim.time + skill.reaction * (0.75 + R() * 0.5);
+      let react = skill.reaction * (0.75 + R() * 0.5) * (1 + 0.35 * (1 - m.centre));
+      if (m.expected) react *= 0.75;
+      ai.reactAt = sim.time + react;
+      ai.headOnlyOk = R() < skill.headOnly;
     }
     ai.visible = nowVisible;
   }
@@ -227,23 +397,24 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
     return best;
   }
 
+  // a spot behind something tall, between us and where we THINK the threat is
   function findCover(bot, threat) {
     let best = null;
     let bestScore = Infinity;
     const bx = bot.m.pos.x;
     const bz = bot.m.pos.z;
-    const ty = threat.m.pos.y + 1.5;
+    const ty = threat.y + 1.5;
     let checked = 0;
     for (const c of covers) {
       const d = Math.hypot(c.x - bx, c.z - bz);
       if (d > 14 || d < 1) continue;
-      const td = Math.hypot(c.x - threat.m.pos.x, c.z - threat.m.pos.z);
+      const td = Math.hypot(c.x - threat.x, c.z - threat.z);
       if (td < 6) continue;
       // the wall should be between the cover spot and the threat
-      const toT = { x: threat.m.pos.x - c.x, z: threat.m.pos.z - c.z };
+      const toT = { x: threat.x - c.x, z: threat.z - c.z };
       if (toT.x * c.wx + toT.z * c.wz < 0) continue;
       if (++checked > 30) break;
-      if (map.los(threat.m.pos.x, ty, threat.m.pos.z, c.x, c.y + (c.tall ? 1.4 : 0.9), c.z)) continue;
+      if (map.los(threat.x, ty, threat.z, c.x, c.y + (c.tall ? 1.4 : 0.9), c.z)) continue;
       const score = d - td * 0.15;
       if (score < bestScore) {
         bestScore = score;
@@ -284,9 +455,11 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
     const options = [];
     const add = (type, u, goal) => options.push({ type, u, goal });
 
-    // dodge live grenades — top priority
+    // dodge live grenades we know about — top priority
     for (const p of sim.projectiles) {
       if (p.kind !== 'grenade' || p.life > 1.8) continue;
+      const known = ai.nades.get(p);
+      if (known === undefined || sim.time < known) continue;
       const d = Math.hypot(p.x - bot.m.pos.x, p.z - bot.m.pos.z);
       if (d < GRENADE.radius + 1) {
         const ax = bot.m.pos.x - p.x;
@@ -306,9 +479,11 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
         const f = R() < 0.5 ? flankPoint(bot, tm) : null;
         add(f ? 'flank' : 'push', 0.85, f || { x: tm.x, z: tm.z });
       }
-      if (hp < 45 && ai.hurtTime > sim.time - 2) {
-        const c = findCover(bot, t);
-        if (c) add('cover', 0.75 + P.caution * 0.5 + (hp < 25 ? 0.3 : 0), { x: c.x, z: c.z });
+      // hurt: find cover (or a better spot, if we got hit while HIDING — this one isn't working;
+      // getting tagged while peeking is normal and the hold option below keeps us here)
+      if (hp < 45 && ai.hurtTime > sim.time - 2 && (!ai.coverPeek || ai.coverPeek.exposed)) {
+        const c = findCover(bot, tm);
+        if (c) add('cover', 0.75 + P.caution * 0.5 + (hp < 25 ? 0.3 : 0), { x: c.x, z: c.z, wx: c.wx, wz: c.wz, tall: c.tall, cover: true });
       }
       // too far for my gun: close the distance (shotgunners sneak round the side)
       if (d > P.range[1] * 1.4 && P.aggro > 0.6) {
@@ -319,9 +494,10 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
       const age = sim.time - tm.time;
       const there = Math.hypot(tm.x - bot.m.pos.x, tm.z - bot.m.pos.z) < 3;
       if (there) {
-        // they're not here any more: search nearby
+        // they're not here any more: search nearby (wider if we only had a rough guess)
         if (!ai.searchSpot || Math.hypot(ai.searchSpot.x - bot.m.pos.x, ai.searchSpot.z - bot.m.pos.z) < 2) {
-          ai.searchSpot = { x: clamp(tm.x + (R() - 0.5) * 18, 5, 99), z: clamp(tm.z + (R() - 0.5) * 18, 5, 99) };
+          const spread = Math.max(18, tm.err * 2.2);
+          ai.searchSpot = { x: clamp(tm.x + (R() - 0.5) * spread, 5, 99), z: clamp(tm.z + (R() - 0.5) * spread, 5, 99) };
         }
         add('search', 0.5 + P.aggro * 0.2 - age * 0.03, ai.searchSpot);
       } else add('hunt', 0.55 + P.aggro * 0.25 - age * 0.03, { x: tm.x, z: tm.z });
@@ -331,10 +507,16 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
       }
     }
 
-    // pickups
+    // already tucked in cover: stay a while (peeking out) while we heal up
+    if (ai.goalType === 'cover' && ai.goal?.cover && sim.time - ai.coverSince < 7 && hp < 75 && tm && sim.time - tm.time < 8) {
+      add('cover', 0.95 + P.caution * 0.4, ai.goal);
+    }
+
+    // pickups (hiding in cover? only dash out for health that's close by)
     if (hp < 60) {
       const h = nearestPickup(bot, ['health'], 45);
-      if (h) add('heal', 0.55 + (60 - hp) / 60 + P.caution * 0.2 - (ai.visible ? 0.25 : 0), { x: h.x, z: h.z });
+      const farFromCover = h && ai.goalType === 'cover' && ai.coverPeek && Math.hypot(h.x - bot.m.pos.x, h.z - bot.m.pos.z) > 12;
+      if (h) add('heal', 0.55 + (60 - hp) / 60 + P.caution * 0.2 - (ai.visible ? 0.25 : 0) - (farFromCover ? 0.35 : 0), { x: h.x, z: h.z });
     }
     if (bot.armor < 50) {
       const a = nearestPickup(bot, ['armor'], 38);
@@ -381,6 +563,8 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
     if (changed) {
       ai.path = null;
       ai.repathAt = 0;
+      ai.coverPeek = null;
+      if (type === 'cover') ai.coverSince = sim.time;
     }
   }
 
@@ -460,6 +644,94 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
     return map.heightAt(px, pz) > bot.m.pos.y - 1.8;
   }
 
+  // ---- cover: hide (crouch + reload), then peek out for a moment, repeat ----
+  function hideTime(bot) {
+    return ((0.9 + R() * 1.1) * (0.8 + bot.ai.persona.caution * 0.4)) / skill.peekSpeed;
+  }
+
+  // tall cover: lean out to whichever side can see the threat
+  function pickPeekSide(bot, g, pk) {
+    pk.sx = pk.sz = 0;
+    if (!g.tall) return; // low cover: just stand up and look over it
+    const ai = bot.ai;
+    const tm = ai.target ? ai.memory.get(ai.target.id) : null;
+    const y = bot.m.pos.y;
+    const first = R() < 0.5 ? -1 : 1;
+    let fallback = null;
+    for (const s of [first, -first]) {
+      const sx = -g.wz * s;
+      const sz = g.wx * s;
+      const ox = g.x + sx * 1.1;
+      const oz = g.z + sz * 1.1;
+      if (map.overlaps(ox, oz, 0.4, y) || Math.abs(map.heightAt(ox, oz) - y) > map.STEP) continue;
+      if (!tm || map.los(ox, y + 1.55, oz, tm.x, tm.y + 1.2, tm.z)) {
+        pk.sx = sx;
+        pk.sz = sz;
+        return;
+      }
+      fallback = fallback || [sx, sz];
+    }
+    if (fallback) [pk.sx, pk.sz] = fallback;
+  }
+
+  const coverMove = { x: 0, z: 0 };
+  function coverStep(bot, g, moving) {
+    const ai = bot.ai;
+    const m = bot.m;
+    const inp = bot.input;
+    const dg = Math.hypot(g.x - m.pos.x, g.z - m.pos.z);
+    let pk = ai.coverPeek;
+    if (!pk || Math.hypot(pk.gx - g.x, pk.gz - g.z) > 1) {
+      if (dg > 1 && (moving || dg > 2.5)) return null; // still on the way there
+      pk = ai.coverPeek = { gx: g.x, gz: g.z, phase: 'hide', until: sim.time + hideTime(bot), start: sim.time, hp: bot.hp, sx: 0, sz: 0, exposed: false };
+    }
+    coverMove.x = coverMove.z = 0;
+    const ars = bot.arsenal;
+    const id = currentId(ars);
+    const ammo = ars.ammo[id];
+    if (pk.phase === 'hide') {
+      inp.crouch = true;
+      // shot while ducked down (after a moment to get low)? this cover isn't hiding us
+      if (bot.hp < pk.hp - 0.5 && sim.time - pk.start > 0.4) pk.exposed = true;
+      if (ammo.mag < WEAPONS[id].mag && ammo.reserve > 0) inp.reload = true;
+      if (dg > 0.35) {
+        // slip back in behind the wall
+        coverMove.x = (g.x - m.pos.x) / dg;
+        coverMove.z = (g.z - m.pos.z) / dg;
+      }
+      if (sim.time > pk.until && ars.reloading <= 0 && ars.switching <= 0 && ammo.mag > 0) {
+        pk.phase = 'peek';
+        pk.start = sim.time;
+        pk.until = sim.time + 0.6 + R() * 0.7;
+        pk.hp = bot.hp;
+        pickPeekSide(bot, g, pk);
+      }
+      return coverMove;
+    }
+    // peeking: stand up / lean out; stay a little longer while trading shots
+    if (ai.visible && sim.time - ai.lastClearShot < 0.3) pk.until = Math.max(pk.until, Math.min(sim.time + 0.3, pk.start + 1.6));
+    if (bot.hp < pk.hp - 0.5 || sim.time > pk.until) {
+      // got hit, or done looking: duck back down
+      pk.phase = 'hide';
+      pk.start = sim.time;
+      pk.hp = bot.hp;
+      pk.until = sim.time + hideTime(bot);
+      inp.crouch = true;
+      return coverMove;
+    }
+    inp.crouch = false;
+    if (pk.sx || pk.sz) {
+      const tx = g.x + pk.sx * 1.1;
+      const tz = g.z + pk.sz * 1.1;
+      const d = Math.hypot(tx - m.pos.x, tz - m.pos.z);
+      if (d > 0.2) {
+        coverMove.x = (tx - m.pos.x) / d;
+        coverMove.z = (tz - m.pos.z) / d;
+      }
+    }
+    return coverMove;
+  }
+
   // ---------------- 4. AIM + SHOOT ----------------
   function chooseWeapon(bot, dist) {
     const ars = bot.arsenal;
@@ -483,6 +755,76 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
     if (want !== ars.current) bot.input.slot = want;
   }
 
+  // ---- pre-aim: when nobody's in sight, aim where enemies would pop out ----
+  const rayHit = { t: 0, x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0 };
+  const FAN = 12;
+  const fanD = new Float32Array(FAN + 1);
+  const rayLen = (yaw, max) => (map.raycast(eye.x, eye.y, eye.z, -Math.sin(yaw), 0, -Math.cos(yaw), max, rayHit) ? rayHit.t : max);
+
+  function checkAngles(bot, baseYaw, sprinting) {
+    const ai = bot.ai;
+    sim.eye(bot, eye);
+    const span = sprinting ? 1.13 : 1.57; // ±65° while sprinting (so we can still sprint), else ±90°
+    const step = (2 * span) / FAN;
+    for (let k = 0; k <= FAN; k++) fanD[k] = rayLen(baseYaw - span + k * step, 45);
+    // an enemy we heard or saw a while ago? check their side first
+    let memYaw = null;
+    for (const m of ai.memory.values()) {
+      if (sim.time - m.time < 10) {
+        memYaw = Math.atan2(-(m.x - eye.x), -(m.z - eye.z));
+        break;
+      }
+    }
+    // corners = a short ray right next to a much longer one (open space behind a wall edge)
+    let best = null;
+    let bestScore = -Infinity;
+    for (let k = 0; k < FAN; k++) {
+      const a = fanD[k];
+      const b = fanD[k + 1];
+      const near = Math.min(a, b);
+      const far = Math.max(a, b);
+      if (!(far > near * 1.8 && far - near > 6 && near > 1.5 && near < 30)) continue;
+      let yN = baseYaw - span + (a < b ? k : k + 1) * step;
+      let yF = baseYaw - span + (a < b ? k + 1 : k) * step;
+      const mid = (yN + yF) / 2; // one extra ray to find the edge more exactly
+      if (rayLen(mid, 45) > near * 1.5) yF = mid;
+      else yN = mid;
+      const yaw = yF * 0.7 + yN * 0.3; // just past the corner
+      let score = 1.5 - Math.abs(wrap(yaw - baseYaw)) * 0.6 - near * 0.02 + R() * 0.4;
+      if (memYaw !== null && Math.abs(wrap(yaw - memYaw)) < 0.6) score += 0.8;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { yaw, r: near + 1.5 };
+      }
+    }
+    if (!best) {
+      // no corners: watch the longest open line near where we're heading
+      let bk = FAN / 2;
+      for (let k = FAN / 2 - 3; k <= FAN / 2 + 3; k++) if (fanD[k] > fanD[bk]) bk = k;
+      best = { yaw: baseYaw - span + bk * step, r: Math.min(fanD[bk], 25) };
+    }
+    const x = clamp(eye.x - Math.sin(best.yaw) * best.r, 1, map.W - 1);
+    const z = clamp(eye.z - Math.cos(best.yaw) * best.r, 1, map.D - 1);
+    // head height of someone standing there (sloppier bots aim a bit low)
+    const y = clamp(map.heightAt(x, z) + 1.55, eye.y - 3, eye.y + 3) + (R() - 0.65) * skill.placeErr * 2;
+    return { x, y, z };
+  }
+
+  function planLook(bot) {
+    const ai = bot.ai;
+    ai.lookUntil = sim.time + 0.7 + R() * 0.6;
+    ai.lookPt = null;
+    if (R() >= skill.preaim) return; // just look where we're walking
+    let yaw = bot.m.yaw;
+    if (ai.path && ai.pathIdx < ai.path.length) {
+      const wp = ai.path[ai.pathIdx];
+      const dx = wp.x - bot.m.pos.x;
+      const dz = wp.z - bot.m.pos.z;
+      if (dx * dx + dz * dz > 0.25) yaw = Math.atan2(-dx, -dz);
+    }
+    ai.lookPt = checkAngles(bot, yaw, bot.input.sprint);
+  }
+
   function aimAndShoot(bot, dt) {
     const ai = bot.ai;
     const inp = bot.input;
@@ -497,7 +839,8 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
     let lx;
     let ly;
     let lz;
-    if (t && tm && (ai.visible || sim.time - tm.time < 3)) {
+    const age = tm ? sim.time - tm.time : 99;
+    if (t && tm && (ai.visible || age < 3 || (ai.goalType === 'cover' && age < 8))) {
       const dist = Math.hypot(tm.x - eye.x, tm.z - eye.z);
       const w = WEAPONS[currentId(bot.arsenal)];
       // lead moving targets (bullets are instant, but humans react late)
@@ -507,9 +850,11 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
       const tx = (visibleNow ? t.m.pos.x : tm.x) + tm.vx * lead;
       const tz = (visibleNow ? t.m.pos.z : tm.z) + tm.vz * lead;
       const ty = visibleNow ? t.m.pos.y : tm.y;
-      // aim at whatever part we can actually see (only the head pokes over cover? aim there)
-      const head = (ai.wantHead ?? false) || tm.part === 'head';
-      const aimH = w.rocket && tm.part === 'chest' ? 0.3 : head ? eyeHeight(t.m) + 0.03 : 0.95;
+      // aim at whatever part we can actually see (only the head pokes over cover? good bots aim
+      // there; beginners aim where the body "should" be — at the cover — and hold fire)
+      const headOnly = tm.part === 'head';
+      const head = (ai.wantHead ?? false) || (headOnly && ai.headOnlyOk);
+      const aimH = w.rocket && !headOnly ? 0.3 : head ? eyeHeight(t.m) + 0.03 : headOnly ? eyeHeight(t.m) - 0.3 : bodyHeight(t.m) * skill.bodyAim;
       lx = tx;
       ly = ty + aimH;
       lz = tz;
@@ -520,18 +865,27 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
         ai.adsDecideAt = sim.time + 1 + R();
         ai.adsWant = R() < skill.ads + (w.scope ? 0.3 : 0);
       }
-      inp.aim = visibleNow && ai.adsWant && dist > (w.scope ? 12 : 18);
-    } else if (ai.path && ai.pathIdx < ai.path.length) {
-      // look where we're going
-      const wp = ai.path[Math.min(ai.pathIdx + 1, ai.path.length - 1)];
-      lx = wp.x;
-      lz = wp.z;
-      ly = map.heightAt(wp.x, wp.z) + 1.6;
+      inp.aim = visibleNow && ai.adsWant && dist > (w.scope ? 12 : skill.adsRange);
+      ai.lookUntil = 0; // re-check corners as soon as the fight's over
     } else {
-      // look around a bit
-      lx = eye.x - Math.sin(m.yaw + Math.sin(sim.time * 0.7 + bot.id) * 0.8) * 10;
-      lz = eye.z - Math.cos(m.yaw + Math.sin(sim.time * 0.7 + bot.id) * 0.8) * 10;
-      ly = eye.y;
+      if (sim.time > ai.lookUntil) planLook(bot);
+      if (ai.lookPt) {
+        // pre-aim the corner an enemy would pop out of
+        lx = ai.lookPt.x;
+        ly = ai.lookPt.y;
+        lz = ai.lookPt.z;
+      } else if (ai.path && ai.pathIdx < ai.path.length) {
+        // look where we're going
+        const wp = ai.path[Math.min(ai.pathIdx + 1, ai.path.length - 1)];
+        lx = wp.x;
+        lz = wp.z;
+        ly = map.heightAt(wp.x, wp.z) + 1.6;
+      } else {
+        // look around a bit
+        lx = eye.x - Math.sin(m.yaw + Math.sin(sim.time * 0.7 + bot.id) * 0.8) * 10;
+        lz = eye.z - Math.cos(m.yaw + Math.sin(sim.time * 0.7 + bot.id) * 0.8) * 10;
+        ly = eye.y;
+      }
     }
 
     // aim error settles while tracking; moving makes it wobble
@@ -607,9 +961,9 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
     if (!tm) return false;
     const d = Math.hypot(tm.x - bot.m.pos.x, tm.z - bot.m.pos.z);
     const hidden = !ai.visible && sim.time - tm.time < 3;
-    // a group of enemies close together is a great target
+    // a group of enemies (that we know about) close together is a great target
     let group = 0;
-    for (const o of sim.actors) if (o.alive && sim.enemies(bot, o) && Math.hypot(o.m.pos.x - tm.x, o.m.pos.z - tm.z) < 4) group++;
+    for (const m of ai.memory.values()) if (sim.time - m.time < 3 && Math.hypot(m.x - tm.x, m.z - tm.z) < 4) group++;
     if (!((hidden || group >= 2) && d > 8 && d < 26)) return false;
     if (R() > skill.grenade) {
       ai.grenadeAt = sim.time + 4;
@@ -676,7 +1030,12 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
     const tmem = t ? ai.memory.get(t.id) : null;
     // keep fighting through short "ducked out of view" moments
     const fighting = t && tmem && (ai.visible || (ai.goalType === 'attack' && sim.time - tmem.time < 1.2));
-    if (fighting && (ai.goalType === 'attack' || (ai.goalType === 'push' && !moving))) {
+    const inCover = ai.goalType === 'cover' && ai.goal?.cover ? coverStep(bot, ai.goal, moving) : null;
+    if (inCover) {
+      // hiding / peeking (coverStep set crouch + reload)
+      mx = inCover.x;
+      mz = inCover.z;
+    } else if (fighting && (ai.goalType === 'attack' || (ai.goalType === 'push' && !moving))) {
       // combat footwork: keep a good distance and juke side to side
       const tm = tmem;
       const dx = tm.x - m.pos.x;
@@ -688,9 +1047,13 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
       if (sim.time > ai.jukeAt) {
         ai.jukeDir = R() < 0.65 ? -ai.jukeDir : ai.jukeDir;
         ai.jukeAt = sim.time + (0.35 + R() * 0.9) / (0.5 + skill.juke);
-        // arena bots love to jump, dash and slide
-        if (style.dash && R() < 0.25 * skill.juke * ai.persona.mobility) inp.dash = true;
-        else if (R() < 0.18 * skill.juke * (style.doubleJumpV ? 1.6 : 0.6)) inp.jump = true;
+        // arena bots love to jump, dash and slide — but smart ones don't hop while
+        // lining up a long shot (jumping wrecks your aim); beginners hop anywhere
+        const hopOk = d < 15 || sim.time - ai.hurtTime < 1 || R() >= skill.jukeIQ;
+        if (hopOk) {
+          if (style.dash && R() < 0.25 * skill.juke * ai.persona.mobility) inp.dash = true;
+          else if (R() < 0.18 * skill.juke * (style.doubleJumpV ? 1.6 : 0.6)) inp.jump = true;
+        }
       }
       const sx = (-dz / d) * ai.jukeDir * skill.juke;
       const sz = (dx / d) * ai.jukeDir * skill.juke;
@@ -723,11 +1086,6 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
       // slide into the action now and then (Arena)
       if (style.slide && inp.sprint && Math.hypot(m.vel.x, m.vel.z) > 8 && R() < 0.004 * ai.persona.mobility) inp.crouch = true;
     }
-    if (ai.goalType === 'cover' && !moving && ai.goal) {
-      // in cover: crouch and reload; pop up to shoot sometimes
-      inp.crouch = R() < 0.97;
-      if (bot.arsenal.ammo[currentId(bot.arsenal)].mag < WEAPONS[currentId(bot.arsenal)].mag) inp.reload = true;
-    }
 
     const sep = { x: mx, z: mz };
     separation(bot, sep);
@@ -755,7 +1113,7 @@ export function createAI(sim, { difficulty = 'normal' } = {}) {
         // pushing into something mid-fight: change direction and hop
         ai.jukeDir = -ai.jukeDir;
         inp.jump = true;
-      } else if (len > 0.3 && moved < 0.35 && !fighting) {
+      } else if (len > 0.3 && moved < 0.35 && !fighting && !inCover) {
         ai.stuck++;
         inp.jump = true;
         ai.repathAt = 0;
