@@ -500,8 +500,8 @@ const PAINT = {
     // service window with a glowing menu board
     x.fillStyle = grey(30);
     x.fillRect(0.15 * sx, Y(2.0), 2.7 * sx, 0.95 * sy);
-    g.fillStyle = pick(['#ffe2a8', '#bff3ff', '#ffc6e8']);
-    g.globalAlpha = 0.55;
+    g.fillStyle = pick(['#ffb347', '#38e8ff', '#ff5fbf']);
+    g.globalAlpha = 0.7;
     g.fillRect(0.2 * sx, Y(1.95), 2.6 * sx, 0.85 * sy);
     g.globalAlpha = 1;
     g.fillStyle = 'rgba(0,0,0,0.6)';
@@ -654,19 +654,26 @@ function buildLayers() {
     const c = x.getImageData(0, 0, S, S).data;
     const e = g.getImageData(0, 0, S, S).data;
     const off = layer * S * S * 4;
-    for (let p = 0; p < S * S * 4; p += 4) {
-      const glow = Math.max(e[p], e[p + 1], e[p + 2]);
-      if (glow > 8) {
-        // glowing pixels take the glow colour; alpha = 1 - glow strength
-        data[off + p] = e[p];
-        data[off + p + 1] = e[p + 1];
-        data[off + p + 2] = e[p + 2];
-        data[off + p + 3] = 255 - Math.min(250, glow);
-      } else {
-        data[off + p] = c[p];
-        data[off + p + 1] = c[p + 1];
-        data[off + p + 2] = c[p + 2];
-        data[off + p + 3] = 255;
+    for (let y = 0; y < S; y++) {
+      // canvas rows go top -> bottom, texture rows bottom -> top: flip while copying
+      const src = y * S * 4;
+      const dst = off + (S - 1 - y) * S * 4;
+      for (let q = 0; q < S * 4; q += 4) {
+        const p = src + q;
+        const o = dst + q;
+        const glow = Math.max(e[p], e[p + 1], e[p + 2]);
+        if (glow > 8) {
+          // glowing pixels take the glow colour; alpha = 1 - glow strength
+          data[o] = e[p];
+          data[o + 1] = e[p + 1];
+          data[o + 2] = e[p + 2];
+          data[o + 3] = 255 - Math.min(250, glow);
+        } else {
+          data[o] = c[p];
+          data[o + 1] = c[p + 1];
+          data[o + 2] = c[p + 2];
+          data[o + 3] = 255;
+        }
       }
     }
   }

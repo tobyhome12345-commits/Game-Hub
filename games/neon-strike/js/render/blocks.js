@@ -58,6 +58,7 @@ export function buildBlocks(map, out, { bake, towerTop, isTower, teamA, teamB })
   const H = (i, j, x, z) => map.cellHeight(i, j, x, z);
   const floors = floorLayers(map);
   const corners = []; // rounded outside corners (for trimming neon strips)
+  const faces = []; // every outside wall face (for architecture details)
 
   // ---------- regions: connected cells of the same kind + height ----------
   const reg = new Int32Array(W * D).fill(-1);
@@ -243,6 +244,7 @@ export function buildBlocks(map, out, { bake, towerTop, isTower, teamA, teamB })
             L.TOWER,
           );
           void n;
+          faces.push({ tower: true, i, j, k, di: s.di, dj: s.dj, ax, az, bx, bz, topA: top, topB: top, floorA: botA, floorB: botB, convexA: false, convexB: false, R: null, along: [uA, uB] });
         }
         continue;
       }
@@ -370,6 +372,10 @@ export function buildBlocks(map, out, { bake, towerTop, isTower, teamA, teamB })
         const uA = alongOf(s, ax, az) - u0;
         const uB = alongOf(s, bx, bz) - u0;
         wallPiece(k, R, s, ax, az, aBot, aTop - F.bA, bx, bz, bBot, bTop - F.bB, nrm, nrm, uA, uB);
+        faces.push({
+          tower: false, i, j, k, di: s.di, dj: s.dj, ax: F.ax, az: F.az, bx: F.bx, bz: F.bz, topA: F.topA, topB: F.topB,
+          floorA: F.botA, floorB: F.botB, convexA: aIn > 0, convexB: bIn > 0, r, R, along: [alongOf(s, F.ax, F.az), alongOf(s, F.bx, F.bz)],
+        });
         if (F.bA > 0.002 || F.bB > 0.002) bevelPiece(k, R, i, j, tLayer, ax, az, aTop, bx, bz, bTop, nrm, nrm, F.bA, F.bB, uA, uB);
 
         // rounded corner at this side's far end
@@ -403,5 +409,5 @@ export function buildBlocks(map, out, { bake, towerTop, isTower, teamA, teamB })
         }
       }
     }
-  return { corners, regions };
+  return { corners, regions, faces };
 }

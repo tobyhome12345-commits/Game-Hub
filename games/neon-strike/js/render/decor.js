@@ -419,6 +419,62 @@ export function buildDecor(map, { scene, extras, sky, lightAt, NEON, towerTop, i
     }
   }
 
+  // ---- string lights strung across streets between tall buildings (4-5.5 m up) ----
+  {
+    const tallAt = (i, j) => (isTower(i, j) ? 30 : kindAt(i, j) === K.BUILD ? hAt(i, j) : 0);
+    const strings = [];
+    const bulbCols = ['#ffcf7a', '#ff5ab0', '#5fe8ff', '#ffe9b0'];
+    for (let j = 1; j < D - 1 && strings.length < 14; j++)
+      for (let i = 1; i < W - 1 && strings.length < 14; i++) {
+        if (tallAt(i, j) < 6.5 || hash(i, j, 55) > 0.09) continue;
+        for (const [di, dj] of DIRS) {
+          const ni = i + di;
+          const nj = j + dj;
+          if (!map.inside(ni, nj) || tallAt(ni, nj) > 0 || hAt(ni, nj) > 0.6) continue;
+          // look across the street for the facing wall
+          let end = 0;
+          for (let d = 2; d <= 18; d++) {
+            const ci = i + di * d;
+            const cj = j + dj * d;
+            if (tallAt(ci, cj) >= 6.5) {
+              end = d;
+              break;
+            }
+            if (!map.inside(ci, cj) || hAt(ci, cj) > 3.2) break;
+          }
+          if (end < 7) continue;
+          const x0 = i + 0.5 + di * 0.5;
+          const z0 = j + 0.5 + dj * 0.5;
+          const x1 = i + 0.5 + di * (end - 0.5);
+          const z1 = j + 0.5 + dj * (end - 0.5);
+          if (strings.some((s) => Math.hypot(s[0] - (x0 + x1) / 2, s[1] - (z0 + z1) / 2) < 7)) continue;
+          strings.push([(x0 + x1) / 2, (z0 + z1) / 2]);
+          const y0 = 5.4;
+          const sag = 0.5 + (end - 1) * 0.035;
+          const segs = Math.max(8, Math.round(end * 1.4));
+          let prev = [x0, y0, z0];
+          const off = (rnd() * 4) | 0;
+          for (let s = 1; s <= segs; s++) {
+            const t = s / segs;
+            const p = [x0 + (x1 - x0) * t, y0 - Math.sin(t * Math.PI) * sag, z0 + (z1 - z0) * t];
+            const len = Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]);
+            _m.compose(
+              _v.set((p[0] + prev[0]) / 2, (p[1] + prev[1]) / 2, (p[2] + prev[2]) / 2),
+              _q.setFromUnitVectors(new Vector3(0, 1, 0), new Vector3(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]).normalize()),
+              _s.set(0.025, len, 0.025),
+            );
+            const g = CYL6.clone().applyMatrix4(_m);
+            g.deleteAttribute('uv');
+            g.setAttribute('color', new BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(0.06), 3));
+            props.push(g.index ? g.toNonIndexed() : g);
+            if (s < segs) lights.push({ x: p[0], y: p[1] - 0.09, z: p[2], color: bulbCols[(s + off) % bulbCols.length], size: 0.3, blink: 0 });
+            prev = p;
+          }
+          break;
+        }
+      }
+  }
+
   // ---------------------------------------------------------------
   //  Rooftops of the 7-9 m buildings (nobody can get up there)
   // ---------------------------------------------------------------

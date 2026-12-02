@@ -20,6 +20,7 @@ import {
 import { buildDecor } from './decor.js';
 import { surfaceBuilder, surfaceMaterial, L, TILE } from './surfaces.js';
 import { buildBlocks } from './blocks.js';
+import { buildArchitecture } from './architecture.js';
 
 export const NEON = {
   cyan: '#22e5ff',
@@ -197,6 +198,7 @@ export function buildWorld(map, { arena = true } = {}) {
   // ---------- the whole city in ONE mesh: rounded, bevelled blocks + towers ----------
   const surf = surfaceBuilder();
   const blocks = buildBlocks(map, surf, { bake: bakeAt, towerTop, isTower, teamA: NEON.A, teamB: NEON.B });
+  buildArchitecture(map, surf, { faces: blocks.faces, regions: blocks.regions, bake: bakeAt });
 
   // neon strips that end at a rounded corner are pulled back so they don't float
   const trimEnd = (x, z, ox, oz, y) => {
