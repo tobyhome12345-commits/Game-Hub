@@ -51,8 +51,8 @@ export const SKILL = {
     notice: 5, hearErr: 0.24, hurtErr: 0.3, preaim: 0.65, placeErr: 0.22, peekSpeed: 1, jukeIQ: 0.5,
   },
   hard: {
-    reaction: 0.18, aimErr: 0.034, settle: 4.2, turn: 9.5, lead: 0.7, bodyAim: 0.53, head: 0.5, headOnly: 1,
-    grenade: 0.75, flank: 0.6, juke: 0.8, recoilComp: 0.85, tolerance: 1, ads: 0.85, adsRange: 8,
+    reaction: 0.18, aimErr: 0.045, settle: 3.4, turn: 9.5, lead: 0.7, bodyAim: 0.53, head: 0.5, headOnly: 1,
+    grenade: 0.75, flank: 0.6, juke: 0.8, recoilComp: 0.75, tolerance: 1, ads: 0.65, adsRange: 8,
     notice: 8.5, hearErr: 0.12, hurtErr: 0.14, preaim: 0.95, placeErr: 0.05, peekSpeed: 1.25, jukeIQ: 1,
   },
 };
