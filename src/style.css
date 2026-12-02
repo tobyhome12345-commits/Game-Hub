@@ -451,6 +451,112 @@ button {
   box-shadow: 0 4px 14px rgba(34, 197, 94, 0.45);
 }
 
+/* ---------- touch-friendly icon (little phone + status dot) ---------- */
+.touch-icon {
+  --tc: #7c84a8; /* dot colour: grey = not decided */
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgba(10, 12, 20, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.touch-icon.yes {
+  --tc: #22c55e;
+}
+
+.touch-icon.no {
+  --tc: #ff4d6d;
+}
+
+.touch-icon svg {
+  width: 22px;
+  height: 22px;
+  overflow: visible;
+}
+
+.touch-icon .ph {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.touch-icon.no .ph {
+  stroke: rgba(255, 255, 255, 0.6);
+}
+
+.touch-icon .dot {
+  fill: var(--tc);
+  stroke: #141726;
+  stroke-width: 1.6;
+}
+
+.touch-icon .mark {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* in a card: top-right corner, across from the Play/Coming-soon badge */
+.card-art > .touch-icon {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+}
+
+.card-art > .touch-icon.yes {
+  box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.5), 0 4px 14px rgba(34, 197, 94, 0.35);
+}
+
+/* icon + words (featured banner + legend) */
+.touch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 12px 3px 3px;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+}
+
+.touch-pill .touch-icon {
+  width: 26px;
+  height: 26px;
+}
+
+.touch-pill .touch-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.hero .touch-pill {
+  align-self: flex-start;
+}
+
+.touch-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -8px 0 18px;
+}
+
+.touch-key .touch-pill {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
 .card-body {
   display: flex;
   flex-direction: column;
