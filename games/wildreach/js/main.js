@@ -13,6 +13,7 @@ import { createHero } from './render/hero.js';
 import { buildWaystoneGlow, buildShards } from './render/props.js';
 import { buildRuins } from './render/ruins.js';
 import { buildCamp } from './render/camp.js';
+import { createLife } from './render/life.js';
 import { createFlora } from './render/flora.js';
 import { heightAt, groundHeight, START, spot } from './core/terrain.js';
 import { createWorld } from './core/world.js';
@@ -92,6 +93,8 @@ const ruins = buildRuins(world, terrain.material);
 scene.add(ruins);
 const camp = buildCamp(world);
 scene.add(camp.group);
+const life = createLife();
+scene.add(life.group);
 const waystoneGlow = buildWaystoneGlow(world);
 scene.add(waystoneGlow);
 const shards = buildShards(world);
@@ -133,6 +136,7 @@ function applyQuality(name) {
     sun.shadow.map = null;
   }
   flora.setQuality(quality);
+  life.setQuality(quality);
   resize();
 }
 
@@ -394,6 +398,7 @@ function frame(now) {
   terrain.update(cp.x, cp.y, cp.z);
   flora.update(cp, mode === 'play' ? draw : cp, time);
   camp.update(time, renderer.domElement.height);
+  life.update(dt, time, mode === 'play' ? draw : cp, renderer.domElement.height);
   sky.mesh.position.copy(cp);
   sky.uniforms.time.value = time;
   water.mesh.position.set(cp.x, 0, cp.z);
@@ -432,6 +437,7 @@ requestAnimationFrame(frame);
 if (TEST) {
   window.__wr = {
     renderer,
+    life,
     scene,
     camera,
     terrain,

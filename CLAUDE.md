@@ -58,7 +58,17 @@
   - **DOM-free core** (`js/core/`: `noise.js`, `terrain.js`, `world.js`, `plants.js`, `player.js`) so Node tests/bots run it. Keep it that way.
   - **Terrain:** `heightAt(x,z)` = wild island blended with the hand-made Hearthmeadow (`startHeight`, local coords around `START`). Physics uses `groundHeight` = the SAME 1 m triangles as the finest render tiles (split along the (0,0)–(1,1) diagonal), so feet never float or sink.
   - **Rendering:** quadtree LOD tiles (32×32 cells + skirts) built in `render/terrainWorker.js`; the same worker makes tree (64 m) and grass (16 m) tiles from `plants.js`. Vertex colours are converted to linear in the worker. `new Color('#hex')` is ALREADY linear: don't `pow(2.2)` it again.
-  - **Flora:** instanced near/far trees + shadow-only copies near the hero on layer 1 (the sun's shadow camera has layer 1 enabled). Grass tufts take the ground colour (`colorAt`).
+  - **Flora (`render/flora.js` + `render/models.js`):**
+    - Every tree / scatter model is built by code in `models.js`: one vertex-coloured geometry per LOD (0 close / 1 middle / 2 far). Leafy crowns use "puffy" normals (`fn.puff`) and position-noise colour so they don't look faceted.
+    - Trees: instanced per (model, LOD), LOD distances `TREE_LOD` scaled by `q.scatter`; shadow-only copies near the hero on layer 1 (the sun's shadow camera has layer 1 enabled); dithered distance fade + camera dissolve.
+    - Scatter (`SCATTER` in `plants.js`: bush, fern, rock, pebbles, log, stump, mushrooms, reeds, heather, flowers) comes in 64 m tiles from the worker (`[x, y, z, scale, rot, kind, variant]`); per-kind range / LOD / sway / shadow settings are the `SCATTER_*` arrays in `models.js`. Thin double-sided plants (`SCATTER_THIN`) and grass force `normal = vNormal` so their backs aren't black.
+    - Big rocks, stumps and logs are colliders you can stand on (`stand` + `top` in `plants.js`); trees only block.
+    - Grass tufts take the ground colour (`colorAt`).
+  - **Hero (`render/hero.js`):** ONE SkinnedMesh with bones (hips, torso, neck, head, shoulders/elbows, hips/knees, scarf); every part (body, hood, scarf, backpack, boots…) goes in through `add(geo, bone, colour, weights)` in `buildBody()`. The Windleaf glider is a separate mesh. Arms: positive `laz`/`raz` = swing OUT (the left arm uses `-laz` on z).
+  - **Ruins (`render/ruins.js`):** bevelled bricks over a mortar core, rough stones, fluted columns, all in ONE mesh with the terrain material. Blocks are listed in `world.js` (`world.boxes`).
+  - **Camp (`render/camp.js`):** tent, benches, crates, barrel, signpost (`CAMP_KINDS`) + campfire flames / smoke / flickering light; `world.camp` holds its spot.
+  - **Ruins/camp rule:** visuals may sit INSIDE a block's collision box, never stick out. Recheck with a vertex-inside-box scan after changes.
+  - **Life (`render/life.js`):** bird flocks (circle high up, flap/glide), butterflies (hop between open meadow spots near you), pollen motes (wrap around you; off on Low). Wings flap in the vertex shader (`aWing` / `aFlap`). `__wr.life.debug()` gives their positions.
   - **Player:** fixed 60 Hz `stepPlayer`; all feel numbers in `TUNING` (`player.js`). States: ground / air / glide / climb / mantle / swim / down.
   - **Tests:** `node games/wildreach/tools/explorer.mjs` (all 5 shards reachable with base stamina — re-run after terrain, world or TUNING changes), `tools/fuzz.mjs [runs] [secs]` (0 problems), `tools/movetest.mjs`. `?test=1` gives `window.__wr` (start, tp, input, cam, quality, draw, ready, pause…).
   - **Ruins rule:** visuals may sit INSIDE a block's collision box, never stick out.

@@ -9,7 +9,7 @@
 // =============================================================
 
 import {
-  BufferGeometry, Float32BufferAttribute, CylinderGeometry, IcosahedronGeometry, ConeGeometry, SphereGeometry, Color, Vector3, Matrix4,
+  BufferGeometry, Float32BufferAttribute, CylinderGeometry, IcosahedronGeometry, ConeGeometry, SphereGeometry, OctahedronGeometry, Color, Vector3, Matrix4,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { simplex2, hash2 } from '../core/noise.js';
@@ -419,15 +419,29 @@ export function reeds(lod) {
 
 // heather: a low cushion of green with purple flowers on top
 export function heather(lod) {
-  const g = blob(0.5, lod < 2 ? 1 : 0, 0.3, 160, 1.2, 0.6, 1.1).translate(0, 0.22, 0);
-  const green = C('#4b7231');
-  const purple = C('#9b5aa8');
-  const pink = C('#c77fb8');
-  return paint(g, (p, n, out, i) => {
-    const t = Math.max(0, n.y * 0.8 + (p.y - 0.25) * 2);
-    out.copy(green).lerp(hash2(i, 1, 161) < 0.5 ? purple : pink, Math.min(1, t * 0.9));
-    out.multiplyScalar(0.85 + 0.25 * hash2(i, 2, 162));
-  });
+  // a low, dark-green cushion with little purple / pink flower spikes poking out of the top
+  const list = lod === 0
+    ? [[0, 0.2, 0, 0.36], [0.3, 0.15, 0.12, 0.28], [-0.28, 0.14, -0.1, 0.27], [0.05, 0.14, -0.3, 0.25], [-0.08, 0.15, 0.3, 0.26]]
+    : [[0, 0.18, 0, 0.42], [0.28, 0.13, 0.1, 0.3], [-0.26, 0.13, -0.12, 0.3]];
+  const parts = clumps(list, 0, ['#4d7633', '#729c45', '#304f24'], [0, 0.14, 0, 0.55], 160, 0.7);
+  // flower spikes: soft, fat little purple/pink columns of tiny bells (not thorns!)
+  const spikes = lod === 0 ? 24 : 9;
+  for (let i = 0; i < spikes; i++) {
+    const a = i * 2.4 + hash2(i, 1, 163);
+    const r = 0.5 * Math.sqrt(hash2(i, 2, 163));
+    const x = Math.sin(a) * r;
+    const z = Math.cos(a) * r;
+    const base = 0.3 * Math.sqrt(Math.max(0, 1 - (r / 0.62) ** 2));
+    const h = 0.09 + 0.06 * hash2(i, 3, 163);
+    const tip = C(hash2(i, 4, 163) < 0.5 ? '#a160b0' : hash2(i, 5, 163) < 0.6 ? '#c77fb8' : '#dba0cf');
+    const deep = tip.clone().multiplyScalar(0.6);
+    const head = (lod === 0 ? new IcosahedronGeometry(1, 0) : new OctahedronGeometry(1, 0)).scale(0.045, h, 0.045).rotateY(a).translate(x, base + h * 0.6, z);
+    parts.push(paint(head, (p, n, out, k) => {
+      out.copy(deep).lerp(tip, Math.min(1, Math.max(0, (p.y - base) / (h * 1.4))));
+      out.multiplyScalar(0.9 + 0.2 * hash2(i, k, 164));
+    }));
+  }
+  return mergeGeometries(parts);
 }
 
 // wildflowers: a little patch of stems with star-shaped heads in mixed colours (double-sided)

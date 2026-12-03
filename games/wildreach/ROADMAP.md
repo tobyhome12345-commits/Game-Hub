@@ -11,6 +11,14 @@ Wildreach is a big game, so it's being built a chapter at a time.
 - Trees and grass that sway in the wind, a compass, saving, settings (Low / Medium / High), and sound made by code.
 - Test bots: `tools/explorer.mjs` (every shard reachable), `tools/fuzz.mjs`, `tools/movetest.mjs`.
 
+## ✅ Chapter 1½: A prettier, fuller world (done)
+- A new, smooth hero (one bendy skinned body, hood, scarf, backpack).
+- Fuller, rounder trees (golden oaks and yellow birches too), thick grass, wildflowers.
+- Bushes with berries, ferns, rocks you can stand on, logs, stumps, mushrooms, reeds, heather.
+- Stone-brick ruins: a colonnade, an arch, a ruined house, a hilltop shrine.
+- An explorer camp with a tent, signpost and a crackling campfire.
+- Birds, butterflies and floating pollen.
+
 ## 🔜 Ideas for the next chapters (in rough order)
 1. **World map** + markers, and fast travel between Waystones you've attuned.
 2. **Day and night**: sunsets, stars, glowing plants at night.
