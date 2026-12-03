@@ -33,7 +33,8 @@ const t1 = run(4, { ax: 0, ay: 1, camYaw: 0 }, () => p.state === 'climb');
 log('walk into cliff -> grabbed after', t1.toFixed(2), 's', st());
 const t2 = run(25, { ax: 0, ay: 1, camYaw: 0 }, () => p.state === 'ground' || p.state === 'air');
 log('climb up -> ', t2.toFixed(1), 's', st(), 'events', [...new Set(p.events.map((e) => e.type))].join(','));
-// keep going: walk to the upper wall and climb it with climb-jumps
+// catch your breath on the ledge (full stamina), then walk to the upper wall and climb it with climb-jumps
+run(8, { ax: 0, ay: 0 }, () => p.stamina >= p.staminaMax - 0.01 && !p.winded);
 const t3 = run(10, { ax: 0, ay: 1, camYaw: 0 }, () => p.state === 'climb');
 log('second wall grab after', t3.toFixed(1), 's', st());
 let jumps = 0;

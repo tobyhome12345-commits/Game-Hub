@@ -10,7 +10,9 @@ import { WebGLRenderer, Scene, PerspectiveCamera, ACESFilmicToneMapping, SRGBCol
 import { createTerrain } from './render/terrainMesh.js';
 import { createSky, createWater, createLights, createFog, SKY } from './render/sky.js';
 import { createHero } from './render/hero.js';
-import { buildRuins, buildWaystoneGlow, buildShards } from './render/props.js';
+import { buildWaystoneGlow, buildShards } from './render/props.js';
+import { buildRuins } from './render/ruins.js';
+import { buildCamp } from './render/camp.js';
 import { createFlora } from './render/flora.js';
 import { heightAt, groundHeight, START, spot } from './core/terrain.js';
 import { createWorld } from './core/world.js';
@@ -46,9 +48,9 @@ const settings = load(SETTINGS_KEY, { quality: 'medium', sens: 1, volume: 0.7, i
 let save = load(SAVE_KEY, { shards: [], staminaMax: TUNING.stamina.max, attuned: false, started: false });
 
 const QUALITY = {
-  low: { view: 1100, ratio: 1, shadow: 0, split: 0.95, grass: 0, trees: 380 },
-  medium: { view: 1800, ratio: 1.25, shadow: 1024, split: 1.15, grass: 1, trees: 650 },
-  high: { view: 2600, ratio: 1.75, shadow: 2048, split: 1.4, grass: 2, trees: 950 },
+  low: { view: 1100, ratio: 1, shadow: 0, split: 0.95, grass: 0, trees: 380, scatter: 0.6 },
+  medium: { view: 1800, ratio: 1.25, shadow: 1024, split: 1.15, grass: 1, trees: 650, scatter: 1 },
+  high: { view: 2600, ratio: 1.75, shadow: 2048, split: 1.4, grass: 2, trees: 950, scatter: 1.3 },
 };
 
 // ---------- renderer + scene ----------
@@ -88,6 +90,8 @@ const world = createWorld();
 attachTrunks(world);
 const ruins = buildRuins(world, terrain.material);
 scene.add(ruins);
+const camp = buildCamp(world);
+scene.add(camp.group);
 const waystoneGlow = buildWaystoneGlow(world);
 scene.add(waystoneGlow);
 const shards = buildShards(world);
@@ -389,6 +393,7 @@ function frame(now) {
   const cp = camera.position;
   terrain.update(cp.x, cp.y, cp.z);
   flora.update(cp, mode === 'play' ? draw : cp, time);
+  camp.update(time, renderer.domElement.height);
   sky.mesh.position.copy(cp);
   sky.uniforms.time.value = time;
   water.mesh.position.set(cp.x, 0, cp.z);

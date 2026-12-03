@@ -101,6 +101,7 @@ export function createPlayer(world, x, z) {
 // ---------------------------------------------------------------
 //  What's under your feet: terrain, or the top of a ruin block
 // ---------------------------------------------------------------
+const nTmp2 = { x: 0, y: 1, z: 0 };
 const nTmp = { x: 0, y: 1, z: 0 };
 function support(world, x, z, feetY) {
   let h = groundHeight(x, z);
@@ -117,6 +118,16 @@ function support(world, x, z, feetY) {
     if (Math.abs(lx) <= b.hx + pad && Math.abs(lz) <= b.hz + pad) {
       h = top;
       box = b;
+    }
+  }
+  // tops of rocks, stumps and fallen logs
+  if (world.trunks) {
+    for (const t of world.trunks(x, z)) {
+      if (!t.stand || t.top > feetY + T.step || t.top <= h) continue;
+      const dx = x - t.x;
+      const dz = z - t.z;
+      const rr = t.r + T.radius * 0.6; // your feet are wider than a point
+      if (dx * dx + dz * dz <= rr * rr) h = t.top;
     }
   }
   return { h, box };
@@ -177,7 +188,7 @@ function findWall(ax, az, bx, bz, y) {
   return { x: ax + (bx - ax) * lo, z: az + (bz - az) * lo };
 }
 
-// push the player's body out of ruin blocks and tree trunks; returns the last wall touched
+// push the player's body out of ruin blocks, tree trunks, rocks and logs; returns the last wall touched
 function collideObstacles(world, p, mvx, mvz) {
   let hit = null;
   const r = T.radius;
@@ -238,6 +249,8 @@ function collideObstacles(world, p, mvx, mvz) {
   if (world.trunks) {
     for (const t of world.trunks(p.pos.x, p.pos.z)) {
       if (feet > t.y + t.h || feet + T.height < t.y - 1) continue;
+      // rocks / logs: on top of it, or low enough to step up
+      if (t.stand && (feet >= t.top - 0.05 || (feet > t.top - T.step && p.state === 'ground'))) continue;
       const dx = p.pos.x - t.x;
       const dz = p.pos.z - t.z;
       const d = Math.hypot(dx, dz);
@@ -268,7 +281,8 @@ function moveFlat(world, p, dx, dz, airborne = false) {
     let n = null;
     if (!s.box) {
       n = groundNormal(nx, nz, nTmp);
-      if (rise > T.step || (n.y < T.walkable && rise > 0.04 && !airborne)) blocked = true;
+      // too steep to walk up? (a sharp little lip on an otherwise gentle slope is just a step)
+      if (rise > T.step || (n.y < T.walkable && rise > 0.04 && !airborne && smoothNormal(nx, nz, 0.75, nTmp2).y < T.walkable)) blocked = true;
       if (airborne && rise > 0.02) blocked = true; // in the air: any ground above our feet is a wall
     } else if (rise > T.step) blocked = true;
     if (!blocked) {

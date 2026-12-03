@@ -74,6 +74,87 @@ export function createWorld() {
     block(boxes, { x: p.x, z: p.z, w, h, d: 0.9, yaw, kind: 'wall', sink: 0.4 });
   }
 
+  // ---- a row of old columns on Mirror Lake's western shore (one has fallen over) ----
+  {
+    const c0 = L(200, -21);
+    const tx = 0.866; // along the shore
+    const tz = -0.5;
+    const rx = -0.5; // toward the water
+    const rz = -0.866;
+    [3.8, 2.3, 3.8, 1.3, 3.2].forEach((h, i) => {
+      const o = (i - 2) * 3.3;
+      block(boxes, { x: c0.x + tx * o, z: c0.z + tz * o, w: 0.9, h, d: 0.9, yaw: 0.52, kind: 'column', sink: 0.3 });
+    });
+    // the fallen column lies pointing into the lake, and a broken beam lies in the grass
+    block(boxes, { x: c0.x + tx * 3.3 - rx * 2.6, z: c0.z + tz * 3.3 - rz * 2.6, w: 3.2, h: 0.84, d: 0.84, yaw: Math.atan2(-rx, -rz) - Math.PI / 2, kind: 'drum', sink: 0.25 });
+    block(boxes, { x: c0.x - tx * 4.6 - rx * 2.2, z: c0.z - tz * 4.6 - rz * 2.2, w: 2.6, h: 0.6, d: 0.95, yaw: 0.9, kind: 'lintel', sink: 0.2 });
+  }
+
+  // ---- an old archway over the path to the Needle ----
+  {
+    const a = L(-75, 44);
+    const dx = -0.964; // the path's direction here
+    const dz = 0.265;
+    const yaw = Math.atan2(-dx, -dz) + Math.PI; // the arch's long side runs across the path
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    for (const o of [-2.6, 2.6]) block(boxes, { x: a.x + o * c, z: a.z - o * s, w: 1.0, h: 4.3, d: 1.0, yaw, kind: 'pillar', sink: 0.4 });
+    const top = Math.max(...boxes.slice(-2).map((b) => b.y + b.hy));
+    block(boxes, { x: a.x, z: a.z, w: 6.6, h: 0.8, d: 1.15, yaw, y: top - 0.1, kind: 'lintel' });
+  }
+
+  // ---- a collapsed little house in the western woods ----
+  {
+    const hc = L(-152, -92);
+    const yaw = 0.3;
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const at2 = (ox, oz) => ({ x: hc.x + ox * c + oz * s, z: hc.z - ox * s + oz * c });
+    const R = Math.PI / 2;
+    for (const [ox, oz, w, h, turn] of [
+      [0, -2.6, 6.6, 2.8, 0], // back wall
+      [-3.0, 0, 5.0, 1.9, R], // west wall
+      [3.0, -1.5, 2.3, 2.3, R], // east wall, broken in two
+      [3.0, 1.75, 1.4, 1.1, R],
+      [-2.0, 2.6, 2.6, 2.4, 0], // front wall, with a doorway
+      [2.15, 2.6, 2.0, 1.5, 0],
+    ]) block(boxes, { ...at2(ox, oz), w, h, d: 0.7, yaw: yaw + turn, kind: 'wall', sink: 0.35 });
+    block(boxes, { ...at2(0.9, 0.4), w: 1.3, h: 0.55, d: 0.9, yaw: yaw + 0.5, kind: 'rubble', sink: 0.2 });
+  }
+
+  // ---- a tiny forest shrine near the Needle ----
+  {
+    const sh = L(-150, 84);
+    const yaw = 0.15;
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const base = block(boxes, { x: sh.x, z: sh.z, w: 3.4, h: 0.55, d: 3.0, yaw, kind: 'plinth', sink: 0.25 });
+    const y0 = base.y + base.hy - 0.05;
+    for (const ox of [-1.15, 1.15]) block(boxes, { x: sh.x + ox * c - 1.0 * s, z: sh.z - ox * s - 1.0 * c, w: 0.55, h: 2.1, d: 0.55, yaw, y: y0, kind: 'column' });
+    block(boxes, { x: sh.x - 0.7 * s, z: sh.z - 0.7 * c, w: 1.3, h: 0.85, d: 0.75, yaw, y: y0, kind: 'altar' });
+  }
+
+  // ---- the explorer camp: a tent, a campfire, log benches, crates, a barrel, a signpost ----
+  const cp = L(SPOTS.camp.x, SPOTS.camp.z);
+  const camp = { x: cp.x, z: cp.z, yaw: 0.5 };
+  {
+    const cy = camp.yaw;
+    const c = Math.cos(cy);
+    const s = Math.sin(cy);
+    const at2 = (ox, oz) => ({ x: cp.x + ox * c + oz * s, z: cp.z - ox * s + oz * c });
+    block(boxes, { ...at2(0, -3.5), w: 2.2, h: 1.65, d: 2.8, yaw: cy, kind: 'tent', sink: 0.05, climb: false });
+    block(boxes, { ...at2(2.15, 0.45), w: 1.7, h: 0.45, d: 0.42, yaw: cy + Math.PI / 2 + 0.25, kind: 'bench', sink: 0.05 });
+    block(boxes, { ...at2(-2.05, 0.95), w: 1.7, h: 0.45, d: 0.42, yaw: cy + Math.PI / 2 - 0.35, kind: 'bench', sink: 0.05 });
+    const crate = block(boxes, { ...at2(2.55, -2.45), w: 0.8, h: 0.8, d: 0.8, yaw: cy + 0.2, kind: 'crate', sink: 0.03 });
+    block(boxes, { ...at2(2.55, -2.45), w: 0.6, h: 0.6, d: 0.6, yaw: cy + 0.65, y: crate.y + crate.hy - 0.01, kind: 'crate' });
+    block(boxes, { ...at2(3.35, -1.45), w: 0.6, h: 0.6, d: 0.6, yaw: cy - 0.3, kind: 'crate', sink: 0.03 });
+    block(boxes, { ...at2(-2.45, -2.3), w: 0.7, h: 0.95, d: 0.7, yaw: cy, kind: 'barrel', sink: 0.03 });
+    const sign = block(boxes, { ...at2(3.7, 2.7), w: 0.24, h: 2.7, d: 0.24, yaw: cy, kind: 'sign', sink: 0.3, climb: false });
+    const f = at2(0, 0.25);
+    camp.fire = { x: f.x, y: groundHeight(f.x, f.z), z: f.z };
+    camp.sign = sign;
+  }
+
   // ---- the five Sky Shards ----
   const at = (p, up = 1.3) => ({ x: p.x, y: heightAt(p.x, p.z) + up, z: p.z });
   // on Sunward Cliff's resting ledge, just east of the path's end
@@ -97,6 +178,7 @@ export function createWorld() {
     waystone,
     spawn,
     tower,
+    camp,
     trunks: null, // set by the plants module (tree trunks you bump into)
   };
 }

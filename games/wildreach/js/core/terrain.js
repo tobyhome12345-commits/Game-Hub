@@ -29,6 +29,7 @@ export const SPOTS = {
   lake: { x: 235, z: 40 },
   isle: { x: 255, z: 52 },
   forestRock: { x: -270, z: -40 },
+  camp: { x: 28, z: -4 }, // the explorer camp (tent + campfire)
 };
 
 // dirt paths (local coords). They only change colour, not height.
@@ -38,6 +39,7 @@ export const PATHS = [
   [[0, 0], [80, 25], [150, 30]], // to Mirror Lake
   [[0, 0], [-60, 40], [-140, 62]], // to the Needle
   [[0, 0], [10, 120], [0, 260]], // down to the beach
+  [[28, -4], [46, -39]], // the camp joins the cliff path
 ];
 
 // ------------------------------------------------------------------
@@ -225,6 +227,8 @@ export function pathMask(x, z) {
   if (Math.abs(lx) > 440 || Math.abs(lz) > 440) return 0;
   let d = 99;
   for (const p of PATHS) for (let i = 0; i < p.length - 1; i++) d = Math.min(d, segDist(lx, lz, p[i][0], p[i][1], p[i + 1][0], p[i + 1][1]));
+  // the trampled clearing around the campfire
+  d = Math.min(d, Math.max(0, Math.hypot(lx - SPOTS.camp.x, lz - SPOTS.camp.z) - 3.2));
   const wob = 0.5 * simplex2(x / 7, z / 7, SEED + 21);
   return smoothstep(2.1, 1.1, d + wob);
 }
@@ -238,7 +242,9 @@ export function forestDensity(x, z) {
   if (ds < 460) {
     // Hearthmeadow: thick woods to the west, open meadow around the Waystone
     const west = smoothstep(-70, -170, lx) * smoothstep(220, 120, lz);
-    const local = Math.max(west * 0.95, 0.12 * smoothstep(60, 140, ds));
+    // little groves dotted around the meadow
+    const grove = smoothstep(0.32, 0.62, simplex2(x / 75, z / 75, SEED + 31)) * 0.75;
+    const local = Math.max(west * 0.95, Math.max(0.12, grove) * smoothstep(60, 140, ds));
     f = lerp(local, f, smoothstep(300, 440, ds));
     f *= smoothstep(30, 60, ds); // keep the Waystone clearing open
   }
@@ -252,7 +258,8 @@ export function colorAt(x, z, h, ny, out = [0, 0, 0]) {
   const n1 = simplex2(x / 55, z / 55, SEED + 40);
   const n2 = simplex2(x / 9, z / 9, SEED + 41);
   // grass: sunny yellow-green to deep green
-  const g = 0.5 + 0.35 * n1 + 0.15 * n2;
+  const n3 = simplex2(x / 19, z / 19, SEED + 42);
+  const g = 0.5 + 0.3 * n1 + 0.12 * n2 + 0.16 * n3;
   let r = lerp(0.26, 0.5, g);
   let gg = lerp(0.48, 0.6, g);
   let b = lerp(0.17, 0.22, g);

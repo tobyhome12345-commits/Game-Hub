@@ -8,7 +8,7 @@
 // =============================================================
 
 import { heightAt, groundHeight, smoothNormal, forestDensity, pathMask, colorAt, SEA, START, spot } from './terrain.js';
-import { hash2 } from './noise.js';
+import { hash2, smoothstep, simplex2 } from './noise.js';
 
 export const TREE_TILE = 64;
 export const GRASS_TILE = 16;
@@ -102,30 +102,152 @@ export function grassInTile(tx, tz, spacing) {
   return out;
 }
 
-// gives the world a trunks(x, z) function: tree trunks near a spot, for bumping into
+// ------------------------------------------------------------------
+//  SCATTER: everything else that grows or lies around
+// ------------------------------------------------------------------
+//  [x, y, z, scale, rotation, kind, variant] per item, 64 m tiles.
+export const SCATTER = ['bush', 'fern', 'rock', 'pebbles', 'log', 'stump', 'mushrooms', 'reeds', 'heather', 'flowers'];
+export const K = Object.fromEntries(SCATTER.map((n, i) => [n, i]));
+// rock model: 1.2 m wide, 0.8 m tall at scale 1 · log: 4 m long, 0.32 m thick · stump: 0.4 m wide, 0.5 m tall
+export function scatterInTile(tx, tz) {
+  const out = [];
+  const x0 = tx * TREE_TILE;
+  const z0 = tz * TREE_TILE;
+  const cell = 2.6;
+  const n = Math.floor(TREE_TILE / cell);
+  const trees = treesInTile(tx, tz);
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const gi = tx * n + i;
+      const gj = tz * n + j;
+      // cheap checks first: most spots stay empty
+      const r1 = hash2(gi, gj, 303); // plant dice
+      const rr = hash2(gi, gj, 307); // rock dice
+      if (r1 > 0.55 && rr > 0.2) continue;
+      const x = x0 + (i + 0.1 + 0.8 * hash2(gi, gj, 301)) * cell;
+      const z = z0 + (j + 0.1 + 0.8 * hash2(gi, gj, 302)) * cell;
+      const h = heightAt(x, z);
+      if (h > 230) continue;
+      const r2 = hash2(gi, gj, 304);
+      // reeds along the water's edge
+      if (h > SEA - 0.6 && h < SEA + 0.9) {
+        if (r1 < 0.55) out.push(x, groundHeight(x, z), z, 0.8 + 0.5 * r2, r2 * 6.283, K.reeds, 0);
+        continue;
+      }
+      if (h < SEA + 1.2) continue;
+      const f = forestDensity(x, z);
+      smoothNormal(x, z, 1.5, nrm);
+      if (nrm.y < 0.62) continue; // cliffs: nothing grows
+      const pm = pathMask(x, z);
+      // slopes under cliffs collect fallen rocks; some fields are just rocky
+      const talus = smoothstep(0.92, 0.75, nrm.y);
+      const rocky = smoothstep(0.35, 0.8, simplex2(x / 45, z / 45, 555));
+      let kind = -1;
+      let scale = 1;
+      if (pm > 0.25) {
+        if (pm < 0.8 && r1 < 0.2) kind = K.pebbles;
+      } else if (rr < 0.005 + (f > 0.45 ? 0.02 : 0) + rocky * 0.16 + talus * 0.2) {
+        kind = K.rock;
+        scale = 0.35 + Math.pow(hash2(gi, gj, 305), 2.2) * (1.4 + talus * 0.8 + rocky * 0.5);
+      } else if (r1 > 0.55) {
+        continue;
+      } else if (f > 0.45) {
+        // forest floor: lots of ferns, some bushes, mushrooms, fallen logs and stumps
+        let t = 0.2 + 0.1 * f;
+        if (r1 < t) kind = K.fern;
+        else if (r1 < (t += 0.05)) kind = K.bush;
+        else if (r1 < (t += 0.03)) kind = K.mushrooms;
+        else if (r1 < (t += 0.012)) kind = K.log;
+        else if (r1 < (t += 0.014)) kind = K.stump;
+      } else {
+        // meadow: thickets near the groves and in patches, heather fields, wildflower patches
+        const edge = smoothstep(0.08, 0.3, f);
+        const shrub = smoothstep(0.2, 0.65, simplex2(x / 24, z / 24, 556));
+        const heath = smoothstep(0.25, 0.7, simplex2(x / 40, z / 40, 557));
+        const patch = smoothstep(0.1, 0.5, simplex2(x / 30, z / 30, 777));
+        let t = 0.012 + shrub * 0.2 + edge * 0.12;
+        if (r1 < t) kind = K.bush;
+        else if (r1 < (t += heath * 0.22)) kind = K.heather;
+        else if (r1 < (t += edge * 0.06 + shrub * 0.05)) kind = K.fern;
+        else if (r1 < (t += 0.004)) kind = K.mushrooms;
+        else if (pm < 0.1 && r1 < t + patch * 0.42) kind = K.flowers;
+      }
+      if (kind < 0) continue;
+      if (kind === K.bush) scale = 0.6 + 0.8 * hash2(gi, gj, 305);
+      else if (kind === K.fern) scale = 0.7 + 0.6 * hash2(gi, gj, 305);
+      else if (kind === K.heather) scale = 0.7 + 0.5 * hash2(gi, gj, 305);
+      else if (kind === K.log) scale = 0.8 + 0.4 * hash2(gi, gj, 305);
+      else if (kind === K.stump) scale = 0.8 + 0.5 * hash2(gi, gj, 305);
+      else if (kind === K.mushrooms || kind === K.pebbles) scale = 0.7 + 0.6 * hash2(gi, gj, 305);
+      else if (kind === K.flowers) scale = 0.8 + 0.5 * hash2(gi, gj, 305);
+      // keep clear of ruins, shards and tree trunks
+      const clear = kind === K.log ? 3 : kind === K.rock ? 1.4 * scale + 0.4 : 0.9;
+      let blocked = false;
+      for (const k of keepClear) if ((x - k.x) ** 2 + (z - k.z) ** 2 < (k.r + clear * 0.5) ** 2) blocked = true;
+      for (let t = 0; t < trees.length && !blocked; t += 7) if ((x - trees[t]) ** 2 + (z - trees[t + 2]) ** 2 < (clear + 0.6) ** 2) blocked = true;
+      if (blocked) continue;
+      const rot = r2 * Math.PI * 2;
+      // rocks sit a little sunk into the ground; logs lie on the lower end of the slope
+      let y = groundHeight(x, z);
+      if (kind === K.rock) y -= 0.12 * scale;
+      if (kind === K.log) {
+        const c = Math.cos(rot);
+        const sn = Math.sin(rot);
+        y = Math.min(groundHeight(x + c * 1.8, z - sn * 1.8), groundHeight(x - c * 1.8, z + sn * 1.8), y);
+      }
+      out.push(x, y, z, scale, rot, kind, hash2(gi, gj, 306));
+    }
+  }
+  return out;
+}
+
+// colliders for scatter items you can bump into and stand on: [{ x, z, r, y, top }]
+function scatterColliders(data) {
+  const out = [];
+  for (let i = 0; i < data.length; i += 7) {
+    const k = data[i + 5];
+    const s = data[i + 3];
+    if (k === K.rock && s > 0.55) out.push({ x: data[i], z: data[i + 2], r: 0.6 * s, y: data[i + 1], top: data[i + 1] + 0.8 * s, stand: true });
+    else if (k === K.stump) out.push({ x: data[i], z: data[i + 2], r: 0.22 * s, y: data[i + 1], top: data[i + 1] + 0.5 * s, stand: true });
+    else if (k === K.log) {
+      // a lying log = 3 round bumps along its length
+      const c = Math.cos(data[i + 4]);
+      const sn = Math.sin(data[i + 4]);
+      for (const t of [-1.3, 0, 1.3]) out.push({ x: data[i] + c * t * s, z: data[i + 2] - sn * t * s, r: 0.34, y: data[i + 1], top: data[i + 1] + 0.6, stand: true });
+    }
+  }
+  return out;
+}
+
+// gives the world a trunks(x, z) function: tree trunks, rocks and logs near a spot, for bumping
+// into (trees) or bumping into AND standing on (rocks, stumps, logs: `stand` + `top`)
 export function attachTrunks(world) {
   setKeepClear(keepClearFromWorld(world));
   const cache = new Map();
   const near = [];
   world.trunks = (x, z) => {
     near.length = 0;
-    const tx0 = Math.floor((x - 2) / TREE_TILE);
-    const tx1 = Math.floor((x + 2) / TREE_TILE);
-    const tz0 = Math.floor((z - 2) / TREE_TILE);
-    const tz1 = Math.floor((z + 2) / TREE_TILE);
+    const tx0 = Math.floor((x - 3) / TREE_TILE);
+    const tx1 = Math.floor((x + 3) / TREE_TILE);
+    const tz0 = Math.floor((z - 3) / TREE_TILE);
+    const tz1 = Math.floor((z + 3) / TREE_TILE);
     for (let tz = tz0; tz <= tz1; tz++) {
       for (let tx = tx0; tx <= tx1; tx++) {
         const k = tx * 100000 + tz;
         let t = cache.get(k);
         if (!t) {
           if (cache.size > 300) cache.clear();
-          t = treesInTile(tx, tz);
+          const tr = treesInTile(tx, tz);
+          const list = [];
+          for (let i = 0; i < tr.length; i += 7) list.push({ x: tr[i], y: tr[i + 1], z: tr[i + 2], r: tr[i + 6], h: 5 * tr[i + 3], top: tr[i + 1] + 5 * tr[i + 3], stand: false });
+          for (const c of scatterColliders(scatterInTile(tx, tz))) list.push({ ...c, h: c.top - c.y });
+          t = list;
           cache.set(k, t);
         }
-        for (let i = 0; i < t.length; i += 7) {
-          const dx = t[i] - x;
-          const dz = t[i + 2] - z;
-          if (dx * dx + dz * dz < 4) near.push({ x: t[i], y: t[i + 1], z: t[i + 2], r: t[i + 6], h: 5 * t[i + 3] });
+        for (const o of t) {
+          const dx = o.x - x;
+          const dz = o.z - z;
+          if (dx * dx + dz * dz < (o.r + 1.6) ** 2) near.push(o);
         }
       }
     }

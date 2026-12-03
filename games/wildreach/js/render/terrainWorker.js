@@ -10,7 +10,7 @@
 // =============================================================
 
 import { heightAt, colorAt } from '../core/terrain.js';
-import { treesInTile, grassInTile, setKeepClear, keepClearFromWorld } from '../core/plants.js';
+import { treesInTile, grassInTile, scatterInTile, setKeepClear, keepClearFromWorld } from '../core/plants.js';
 import { createWorld } from '../core/world.js';
 
 // trees must not grow through ruins or on top of shards
@@ -97,5 +97,8 @@ self.onmessage = (e) => {
   } else if (m.type === 'grass') {
     const a = new Float32Array(grassInTile(m.tx, m.tz, m.spacing));
     self.postMessage({ type: 'grass', key: m.key, data: a }, [a.buffer]);
+  } else if (m.type === 'scatter') {
+    const a = new Float32Array(scatterInTile(m.tx, m.tz));
+    self.postMessage({ type: 'scatter', key: m.key, tx: m.tx, tz: m.tz, data: a }, [a.buffer]);
   }
 };
