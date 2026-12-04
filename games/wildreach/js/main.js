@@ -338,12 +338,25 @@ function simStep() {
   if (input.took('KeyX')) inp.drop = true;
   if (testInput) Object.assign(inp, testInput, { jump: testInput.jump || inp.jump });
   if (testInput) testInput.jump = false;
-  Object.assign(prev, player.pos);
+  // draw position = physics position + an easing offset (steps up, corners, grabs glide instead of popping)
+  visual(prev);
+  const sm = player.smooth;
+  const k = Math.exp(-DT * 12);
+  sm.x *= k;
+  sm.y *= k;
+  sm.z *= k;
   stepPlayer(world, player, DT);
   handleEvents();
   checkPickups();
 }
 let testInput = null;
+function visual(out) {
+  out.x = player.pos.x + player.smooth.x;
+  out.y = player.pos.y + player.smooth.y;
+  out.z = player.pos.z + player.smooth.z;
+  return out;
+}
+const vis = { x: 0, y: 0, z: 0 };
 
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -372,9 +385,10 @@ function frame(now) {
       if (n === 6) acc = 0;
     }
     const a = acc / DT;
-    draw.x = prev.x + (player.pos.x - prev.x) * a;
-    draw.y = prev.y + (player.pos.y - prev.y) * a;
-    draw.z = prev.z + (player.pos.z - prev.z) * a;
+    visual(vis);
+    draw.x = prev.x + (vis.x - prev.x) * a;
+    draw.y = prev.y + (vis.y - prev.y) * a;
+    draw.z = prev.z + (vis.z - prev.z) * a;
     hero.update(player, draw, dt);
     if (camOverride) {
       camera.position.copy(camOverride.pos);
@@ -478,10 +492,10 @@ if (TEST) {
       const n = Math.round(sec / DT);
       for (let i = 0; i < n; i++) {
         simStep();
-        hero.update(player, player.pos, DT);
+        hero.update(player, visual(vis), DT);
       }
-      Object.assign(prev, player.pos);
-      Object.assign(draw, player.pos);
+      visual(prev);
+      visual(draw);
     },
     cam(px, py, pz, lx, ly, lz) {
       camOverride = px === undefined ? null : { pos: new Vector3(px, py, pz), look: new Vector3(lx, ly, lz) };

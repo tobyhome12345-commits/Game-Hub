@@ -10,9 +10,13 @@
 import {
   Group, Mesh, MeshStandardMaterial, SphereGeometry, CylinderGeometry, BoxGeometry, TorusGeometry, BufferGeometry,
   Float32BufferAttribute, Uint16BufferAttribute, DoubleSide, Color, Bone, Skeleton, SkinnedMesh, Vector3,
+  Matrix4, Quaternion,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { SEA } from '../core/terrain.js';
+import { SEA, groundHeight } from '../core/terrain.js';
+import { TUNING } from '../core/player.js';
+
+const FACE_OFF = TUNING.radius + 0.01; // body centre distance from a block's face while climbing (as in player.js)
 
 const gliderMat = {
   wood: new MeshStandardMaterial({ color: '#6b4a2e', roughness: 0.65 }),
@@ -476,13 +480,327 @@ export function createHero() {
   const J = {}; // current joint values
   const names = ['bob', 'lean', 'roll', 'twist', 'lx', 'rx', 'lk', 'rk', 'lax', 'rax', 'laz', 'raz', 'le', 're', 'headX', 'glide', 'scarf'];
   for (const n of names) J[n] = 0;
+  J.pitch = 0;
   let phase = 0;
-  let climbPhase = 0;
   let swimPhase = 0;
   let lastYaw = 0;
   let turn = 0;
   let time = 0;
-  const off = { x: 0, y: 0, z: 0 };
+  let vyaw = 0; // the yaw we draw: eases toward the real one so turns (and corners) never snap
+  let fresh = true; // first frame, or just teleported: snap instead of easing
+  let lastState = 'ground';
+  let airVy = 0; // how fast we were falling just before landing
+  let land = 0; // landing squash (0..1), fades out
+  const last = new Vector3();
+  const phys = new Vector3(); // the physics position (without the easing offset)
+  const lastPhys = new Vector3();
+  const off = new Vector3(); // where the body should sit, relative to the physics position
+  const offE = new Vector3(); // ...eased, so switching states never pops the body
+  const cv = { s: 0, v: 0 }; // climbing speed along the wall (right, up), smoothed
+
+  // ---- climbing: the wall we're on and where each hand / foot holds on ----
+  const wall = {
+    kind: 'box', W: new Vector3(), n: new Vector3(), r: new Vector3(), u: new Vector3(),
+    top: Infinity, bot: -Infinity, sMin: -Infinity, sMax: Infinity,
+  };
+  // s = across the wall (right +), v = up the wall from our feet: the relaxed hold for each limb
+  const LIMBS = [
+    { arm: true, side: -1, pair: 0, s: -0.28, v: 1.84, bone: armL },
+    { arm: true, side: 1, pair: 1, s: 0.28, v: 1.74, bone: armR },
+    { arm: false, side: -1, pair: 1, s: -0.19, v: 0.36, bone: legL },
+    { arm: false, side: 1, pair: 0, s: 0.19, v: 0.22, bone: legR },
+  ];
+  for (const L of LIMBS) {
+    L.cur = new Vector3(); // where the hand / foot is now (world)
+    L.from = new Vector3(); // where its current step started
+    L.pole = new Vector3(0, 0, 1); // which way the elbow / knee points (world)
+    L.step = 0; // 0 = holding on; otherwise how far through a step (0..1)
+    L.dur = 0.2;
+    L.air = false; // nothing to hold (feet below a beam)
+  }
+  let ikArms = 0; // how much the planted-hands pose wins over the normal one
+  let ikLegs = 0;
+  let lastPair = 1;
+  let wasLeap = false;
+  let climbKind = 'box';
+  const _a = new Vector3();
+  const _b = new Vector3();
+  const UP = new Vector3(0, 1, 0);
+
+  // slide a point along the wall normal onto the real rock surface
+  function onRock(pt, n) {
+    const f = (t) => pt.y + n.y * t - groundHeight(pt.x + n.x * t, pt.z + n.z * t);
+    let lo = -0.8;
+    let hi = 0.8;
+    if (!(f(lo) < 0 && f(hi) > 0)) return;
+    for (let i = 0; i < 7; i++) {
+      const m = (lo + hi) / 2;
+      if (f(m) > 0) hi = m;
+      else lo = m;
+    }
+    pt.addScaledVector(n, (lo + hi) / 2);
+  }
+
+  function setWall(p) {
+    const c = p.climb;
+    const n = wall.n.set(c.n.x, c.n.y, c.n.z).normalize();
+    const hl = Math.hypot(n.x, n.z) || 1;
+    wall.r.set(n.z / hl, 0, -n.x / hl);
+    wall.u.set(-n.x * n.y, 1 - n.y * n.y, -n.z * n.y).normalize();
+    wall.kind = c.kind;
+    if (c.kind === 'box') {
+      const b = c.box;
+      wall.W.copy(phys).addScaledVector(n, -FACE_OFF);
+      wall.top = b.y + b.hy - wall.W.y;
+      wall.bot = b.y - b.hy - wall.W.y;
+      // keep hands and feet on the face, not past its side edges
+      const half = c.fx ? b.hz : b.hx;
+      const lat = (wall.W.x - b.x) * wall.r.x + (wall.W.z - b.z) * wall.r.z;
+      wall.sMin = -half + 0.07 - lat;
+      wall.sMax = half - 0.07 - lat;
+      if (wall.sMin > wall.sMax) wall.sMin = wall.sMax = (wall.sMin + wall.sMax) / 2;
+    } else {
+      wall.W.copy(phys);
+      wall.top = Infinity;
+      wall.bot = -Infinity;
+      wall.sMin = -Infinity;
+      wall.sMax = Infinity;
+    }
+  }
+
+  // the hold at (s across, v up) on the wall: where a hand / foot rests. Returns true if
+  // there's no wall there (the feet dangle under a beam)
+  function wallPoint(s, v, arm, out) {
+    let air = false;
+    let lip = false;
+    s = Math.min(wall.sMax, Math.max(wall.sMin, s));
+    if (arm && v > wall.top - 0.05) {
+      v = wall.top;
+      lip = true; // fingers curled over the top edge
+    }
+    if (v < wall.bot + 0.05) {
+      if (arm) v = wall.bot + 0.05;
+      else air = true;
+    }
+    out.copy(wall.W).addScaledVector(wall.r, s).addScaledVector(wall.u, v);
+    if (wall.kind === 'terrain') onRock(out, wall.n);
+    if (lip) {
+      out.addScaledVector(wall.n, -0.08);
+      out.y += 0.035;
+    } else out.addScaledVector(wall.n, air ? 0.3 : arm ? 0.045 : 0.11);
+    return air;
+  }
+
+  // where a hand / foot is right now in the normal (animated) pose
+  function endPoint(L, out) {
+    const lower = L.arm ? L.bone.el : L.bone.kn;
+    return out.set(0, L.arm ? -0.3 : -0.44, 0).applyMatrix4(lower.matrixWorld);
+  }
+
+  function setPoles(n, r, u) {
+    for (const L of LIMBS) {
+      if (L.arm) L.pole.set(0, 0, 0).addScaledVector(u, -0.9).addScaledVector(r, L.side * 0.45).addScaledVector(n, 0.35);
+      else L.pole.set(0, 0, 0).addScaledVector(r, L.side * 0.6).addScaledVector(n, -0.3).addScaledVector(u, 0.35);
+    }
+  }
+
+  function climbLimbs(p, dt, start) {
+    const c = p.climb;
+    setPoles(wall.n, wall.r, wall.u);
+    if (start) {
+      // reach out for the wall from wherever the hands and feet are now
+      for (const L of LIMBS) {
+        endPoint(L, L.from);
+        L.cur.copy(L.from);
+        L.step = 1e-3;
+        L.dur = L.arm ? 0.13 : 0.2;
+      }
+      wasLeap = false;
+    }
+    // leaping up the wall: arms stretch up, feet push off
+    if (c.jumpT > 0) {
+      for (const L of LIMBS) {
+        wallPoint(L.s * (L.arm ? 1.15 : 1), L.v + (L.arm ? 0.55 : -0.15), L.arm, _a);
+        _a.addScaledVector(wall.n, L.arm ? 0.1 : 0.14);
+        L.cur.lerp(_a, 1 - Math.exp(-dt * 22));
+        L.step = 0;
+      }
+      wasLeap = true;
+      return;
+    }
+    if (wasLeap) {
+      // grab back on
+      wasLeap = false;
+      for (const L of LIMBS) {
+        L.from.copy(L.cur);
+        L.step = 1e-3;
+        L.dur = L.arm ? 0.1 : 0.15;
+      }
+    }
+    const sp = Math.hypot(cv.s, cv.v);
+    const moving = sp > 0.3 && c.moving;
+    const ds = moving ? cv.s / sp : 0;
+    const dv = moving ? cv.v / sp : 0;
+    const LEAD = 0.15; // a new hold is this far ahead of the relaxed spot
+    // anyone stepping right now?
+    let busy = -1;
+    for (const L of LIMBS) if (L.step > 0 && !L.air) busy = L.pair;
+    if (busy < 0) {
+      // pick the pair of limbs (left hand + right foot, or right hand + left foot) that most needs a new hold
+      const need = [0, 0];
+      for (const L of LIMBS) {
+        L.air = wallPoint(L.s, L.v, L.arm, _a);
+        if (L.air) continue;
+        _b.copy(L.cur).sub(_a);
+        const err = _b.length();
+        const behind = -(_b.dot(wall.r) * ds + _b.dot(wall.u) * dv);
+        let want = 0;
+        if (moving) want = behind > 0.1 || err > 0.4 ? err + 0.01 : 0;
+        else want = err > 0.08 ? err : 0;
+        need[L.pair] = Math.max(need[L.pair], want);
+      }
+      let pick = -1;
+      if (moving) {
+        const other = 1 - lastPair;
+        if (need[other] > 0) pick = other;
+        else if (need[lastPair] > 0) pick = lastPair;
+      } else if (need[0] > 0 || need[1] > 0) pick = need[0] >= need[1] ? 0 : 1;
+      if (pick >= 0) {
+        lastPair = pick;
+        const dur = moving ? Math.min(0.22, Math.max(0.1, 0.3 / sp)) : 0.2;
+        for (const L of LIMBS) {
+          if (L.pair !== pick || L.air) continue;
+          if (!moving) {
+            // standing still: only move the ones that are really out of place
+            wallPoint(L.s, L.v, L.arm, _a);
+            if (L.cur.distanceTo(_a) <= 0.08) continue;
+          }
+          L.from.copy(L.cur);
+          L.step = 1e-3;
+          L.dur = dur;
+        }
+      }
+    }
+    // move the stepping ones (and let dangling feet hang)
+    for (const L of LIMBS) {
+      L.air = wallPoint(L.s + ds * LEAD, L.v + dv * LEAD, L.arm, _a);
+      if (L.air) {
+        L.step = 0;
+        L.cur.lerp(_a, 1 - Math.exp(-dt * 10));
+        continue;
+      }
+      if (L.step <= 0) continue;
+      L.step = Math.min(1, L.step + dt / L.dur);
+      const e = L.step * L.step * (3 - 2 * L.step);
+      L.cur.copy(L.from).lerp(_a, e).addScaledVector(wall.n, Math.sin(Math.PI * L.step) * (L.arm ? 0.1 : 0.08));
+      if (L.step >= 1) L.step = 0;
+    }
+  }
+
+  // pulling up over a ledge: hands press on the lip, one knee comes up onto the top
+  // returns how much the hands / feet should follow their targets
+  function mantleLimbs(p, dt, start) {
+    const m = p.mantle;
+    const e = m.edge;
+    const t = Math.min(1, m.t);
+    const nx = e.nx;
+    const nz = e.nz;
+    const rx = nz;
+    const rz = -nx;
+    _b.set(nx, 0, nz);
+    _a.set(rx, 0, rz);
+    setPoles(_b, _a, UP);
+    // a low step (rock ledges): no hand plant, the normal pose does it
+    const topY = (x, z) => (climbKind === 'box' ? e.y : Math.max(e.y, groundHeight(x, z)));
+    if (topY(e.x, e.z) - m.from.y < 0.6) return { a: 0, l: 0 };
+    if (start) for (const L of LIMBS) endPoint(L, L.cur);
+    for (const L of LIMBS) {
+      if (L.arm) {
+        const x = e.x + rx * L.side * 0.22 - nx * 0.1;
+        const z = e.z + rz * L.side * 0.22 - nz * 0.1;
+        _a.set(x, topY(x, z) + 0.035, z);
+        L.cur.lerp(_a, 1 - Math.exp(-dt * 30));
+      } else {
+        // feet scrabble up the wall, then the left one steps up onto the top and the right follows
+        const t0 = L.side < 0 ? 0.28 : 0.48;
+        const k = Math.min(1, Math.max(0, (t - t0) / 0.3));
+        if (k <= 0) {
+          const x = e.x + rx * L.side * 0.17 + nx * 0.11;
+          const z = e.z + rz * L.side * 0.17 + nz * 0.11;
+          _a.set(x, Math.min(e.y - 0.15, phys.y + (L.side < 0 ? 0.42 : 0.25)), z);
+          L.cur.lerp(_a, 1 - Math.exp(-dt * 25));
+          L.from.copy(L.cur);
+          continue;
+        }
+        const x = e.x + rx * L.side * 0.14 - nx * 0.3;
+        const z = e.z + rz * L.side * 0.14 - nz * 0.3;
+        _a.set(x, topY(x, z) + 0.11, z);
+        const s = k * k * (3 - 2 * k);
+        L.cur.copy(L.from).lerp(_a, s);
+        L.cur.y += Math.sin(Math.PI * k) * 0.25;
+        L.cur.x += nx * Math.sin(Math.PI * k) * 0.1;
+        L.cur.z += nz * Math.sin(Math.PI * k) * 0.1;
+      }
+    }
+    return { a: t < 0.6 ? 1 : Math.max(0, 1 - (t - 0.6) / 0.3), l: t < 0.65 ? 1 : Math.max(0, 1 - (t - 0.65) / 0.3) };
+  }
+
+  function limbs(p, dt, snap) {
+    let wa = 0;
+    let wl = 0;
+    if (p.state === 'climb' && p.climb) {
+      climbKind = p.climb.kind;
+      climbLimbs(p, dt, lastState !== 'climb' || snap);
+      wa = wl = 1;
+    } else if (p.state === 'mantle' && p.mantle && p.mantle.edge) {
+      const w = mantleLimbs(p, dt, lastState !== 'mantle' && lastState !== 'climb');
+      wa = w.a;
+      wl = w.l;
+      for (const L of LIMBS) L.step = 0;
+    }
+    if (snap) {
+      ikArms = wa;
+      ikLegs = wl;
+    } else {
+      const k = 1 - Math.exp(-dt * 18);
+      ikArms += (wa - ikArms) * k;
+      ikLegs += (wl - ikLegs) * k;
+    }
+    if (ikArms > 0.002) for (const L of LIMBS) if (L.arm) solveLimb(L.bone.sh, L.bone.el, 0.285, 0.3, L.cur, L.pole, 1, ikArms);
+    if (ikLegs > 0.002) for (const L of LIMBS) if (!L.arm) solveLimb(L.bone.hp, L.bone.kn, 0.445, 0.44, L.cur, L.pole, -1, ikLegs);
+    groundFeet(p, dt, snap);
+  }
+
+  // on a slope, put each foot on the ground under it (the uphill knee bends, the hips sink a bit)
+  let ikGround = 0;
+  const footT = [new Vector3(), new Vector3()];
+  const footDh = [0, 0];
+  function groundFeet(p, dt, snap) {
+    const g0 = groundHeight(phys.x, phys.z);
+    const want = p.state === 'ground' && Math.abs(phys.y - g0) < 0.06 ? 1 : 0; // on bare ground (not a block or a log)
+    ikGround = snap ? want : ikGround + (want - ikGround) * (1 - Math.exp(-dt * 10));
+    if (ikGround < 0.01) return;
+    let low = 0;
+    for (let i = 0; i < 2; i++) {
+      endPoint(LIMBS[2 + i], footT[i]);
+      let dh = groundHeight(footT[i].x, footT[i].z) - g0;
+      if (dh < -0.3) dh = 0; // over a drop: let it hang over the edge
+      dh = Math.min(0.35, dh);
+      footDh[i] = dh;
+      low = Math.min(low, dh);
+    }
+    if (Math.abs(footDh[0]) + Math.abs(footDh[1]) < 0.01) return;
+    hips.position.y += Math.max(-0.25, low) * ikGround;
+    hips.updateMatrixWorld(true);
+    const fx = -Math.sin(vyaw);
+    const fz = -Math.cos(vyaw);
+    for (let i = 0; i < 2; i++) {
+      const L = LIMBS[2 + i];
+      footT[i].y += footDh[i];
+      _a.set(fx + Math.cos(vyaw) * L.side * 0.15, 0, fz - Math.sin(vyaw) * L.side * 0.15);
+      solveLimb(L.bone.hp, L.bone.kn, 0.445, 0.44, footT[i], _a, -1, ikGround);
+    }
+  }
 
   function pose(p, dt) {
     const T = {};
@@ -492,11 +810,12 @@ export function createHero() {
     const dyaw = Math.atan2(Math.sin(p.yaw - lastYaw), Math.cos(p.yaw - lastYaw));
     lastYaw = p.yaw;
     turn += (dyaw / Math.max(dt, 1e-4) - turn) * Math.min(1, dt * 6);
-    off.x = off.y = off.z = 0;
+    off.set(0, 0, 0);
     let pitch = 0;
+    let rate = 16; // how fast the joints chase the pose
     T.scarf = Math.min(1.2, sp / 6);
 
-    if (st === 'ground' || st === 'mantle') {
+    if (st === 'ground') {
       const s = Math.min(1.5, sp / 5.4);
       phase += (sp * dt) / 1.3 * Math.PI;
       const sw = Math.sin(phase);
@@ -516,13 +835,34 @@ export function createHero() {
       T.roll = Math.max(-0.25, Math.min(0.25, -turn * 0.04 * s));
       // breathing when standing still
       T.headX = 0.03 * Math.sin(time * 1.7) * (1 - Math.min(1, s * 3));
-      if (st === 'mantle') {
-        T.lx = T.rx = -1.3;
-        T.lk = T.rk = 1.6;
-        T.lax = T.rax = -0.7;
-        T.le = T.re = -1.2;
-        T.lean = -0.4;
+      // landing: knees soak it up
+      if (land > 0.01) {
+        T.bob -= land * 0.17;
+        T.lk += land * 0.95;
+        T.rk += land * 0.95;
+        T.lx += land * 0.5;
+        T.rx += land * 0.5;
+        T.lean -= land * 0.28;
+        T.le -= land * 0.3;
+        T.re -= land * 0.3;
+        rate = 26;
       }
+    } else if (st === 'mantle') {
+      // one knee comes up, the body tips forward over the edge, then stands up
+      const t = p.mantle ? Math.min(1, p.mantle.t) : 1;
+      const tuck = Math.min(1, t / 0.3) * (1 - Math.min(1, Math.max(0, (t - 0.55) / 0.45)));
+      T.lx = 1.35 * tuck;
+      T.lk = 0.15 + 1.9 * tuck;
+      T.rx = 0.3 * tuck;
+      T.rk = 0.15 + 0.6 * tuck;
+      T.lax = T.rax = 0.9 * tuck;
+      T.laz = 0.25;
+      T.raz = -0.25;
+      T.le = T.re = -0.5 * tuck - 0.25;
+      T.lean = -0.42 * tuck - 0.08;
+      T.headX = 0.25 * tuck;
+      T.scarf = 0.5;
+      rate = 26;
     } else if (st === 'air') {
       const fall = Math.min(1, Math.max(0, -p.vel.y / 14));
       T.lx = 0.55 - fall * 0.3;
@@ -548,29 +888,29 @@ export function createHero() {
       T.roll = Math.max(-0.5, Math.min(0.5, -turn * 0.28));
       T.glide = 1;
       T.scarf = 1.3;
-    } else if (st === 'climb') {
-      const c = p.climb;
-      const n = c ? c.n : { x: 0, y: 0, z: 1 };
-      // lean into the slope: upright on a cliff, lying flatter on a gentler one
-      pitch = Math.acos(Math.min(1, Math.max(-1, n.y))) - Math.PI / 2;
-      pitch = Math.min(0, pitch);
-      const hl = Math.hypot(n.x, n.z) || 1;
-      off.x = (n.x / hl) * 0.3;
-      off.z = (n.z / hl) * 0.3;
-      if (c && c.moving) climbPhase += dt * (c.jumpT > 0 ? 0 : 6.5);
-      const cs = Math.sin(climbPhase);
-      const reach = c && c.jumpT > 0 ? 1 : 0;
-      T.lax = 2.35 + cs * 0.45 + reach * 0.6;
-      T.rax = 2.35 - cs * 0.45 + reach * 0.6;
+    } else if (st === 'climb' && p.climb) {
+      const n = wall.n;
+      // lie along the wall: upright on a cliff, flatter on a gentler slope
+      pitch = Math.min(0, Math.acos(Math.min(1, Math.max(-1, n.y))) - Math.PI / 2);
+      // hips parallel to the wall, a hand's width out from it
+      _a.copy(wall.W).addScaledVector(wall.u, 0.93);
+      if (wall.kind === 'terrain') onRock(_a, n);
+      _a.addScaledVector(n, 0.25);
+      off.set(_a.x - phys.x, _a.y - 0.93 - phys.y, _a.z - phys.z);
+      // the normal pose underneath (only seen while blending in / out)
+      T.lax = T.rax = 2.3;
       T.laz = 0.38;
       T.raz = -0.38;
-      T.le = -(0.5 - cs * 0.3) * (1 - reach);
-      T.re = -(0.5 + cs * 0.3) * (1 - reach);
-      T.lx = 0.55 - cs * 0.45;
-      T.rx = 0.55 + cs * 0.45;
-      T.lk = 1.0 - cs * 0.3;
-      T.rk = 1.0 + cs * 0.3;
-      T.headX = -0.25;
+      T.le = T.re = -0.6;
+      T.lx = T.rx = 0.55;
+      T.lk = T.rk = 1.0;
+      // look where we're going; sway towards the hand that's holding on
+      T.headX = 0.25 + Math.max(-0.5, Math.min(0.3, cv.v * 0.14));
+      let busy = -1;
+      for (const L of LIMBS) if (L.step > 0) busy = L.pair;
+      T.roll = busy < 0 ? 0 : busy === 0 ? 0.05 : -0.05;
+      T.twist = -T.roll * 0.8;
+      T.bob = 0.015 * Math.sin(time * 2.2);
       T.scarf = 0.2;
     } else if (st === 'swim') {
       swimPhase += dt * (p.sprinting ? 7.5 : 4.5) * Math.min(1, 0.3 + sp / 2.7);
@@ -596,17 +936,17 @@ export function createHero() {
       T.lk = T.rk = 0.2;
     }
     // ease every joint toward its target
-    const k = 1 - Math.exp(-dt * 16);
+    const k = 1 - Math.exp(-dt * rate);
     for (const nme of names) J[nme] += (T[nme] - J[nme]) * k;
-    J.pitch = (J.pitch ?? 0) + (pitch - (J.pitch ?? 0)) * (1 - Math.exp(-dt * 10));
+    J.pitch += (pitch - J.pitch) * (1 - Math.exp(-dt * 10));
   }
 
   function apply() {
     hips.position.y = 0.93 + J.bob;
     hips.rotation.set(J.lean + J.pitch, 0, J.roll);
     torso.rotation.y = J.twist;
-    legL.hp.rotation.x = J.lx;
-    legR.hp.rotation.x = J.rx;
+    legL.hp.rotation.set(J.lx, 0, 0);
+    legR.hp.rotation.set(J.rx, 0, 0);
     legL.kn.rotation.x = -J.lk; // knees bend backwards
     legR.kn.rotation.x = -J.rk;
     // positive laz / raz = arm swings OUT, away from the body
@@ -628,14 +968,104 @@ export function createHero() {
 
   return {
     root,
-    // pos = smoothed position to draw at
+    // pos = smoothed position to draw at (physics position + its easing offset)
     update(p, pos, dt) {
       time += dt;
+      phys.set(pos.x - p.smooth.x, pos.y - p.smooth.y, pos.z - p.smooth.z);
+      const snap = fresh || last.distanceToSquared(pos) > 9; // teleported
+      last.set(pos.x, pos.y, pos.z);
+      fresh = false;
+      // landing squash
+      if (p.state === 'air' || p.state === 'glide') airVy = p.vel.y;
+      if (p.state === 'ground' && (lastState === 'air' || lastState === 'glide') && !snap) {
+        land = Math.max(land, Math.min(1, Math.max(0, (-airVy - 2.5) / 11)));
+      }
+      land *= Math.exp(-dt * 6);
+      // climbing speed along the wall
+      if (p.state === 'climb' && p.climb) {
+        setWall(p);
+        if (dt > 1e-4 && !snap && lastState === 'climb') {
+          _b.copy(phys).sub(lastPhys).divideScalar(dt);
+          if (_b.length() > 3.5) _b.setLength(3.5); // corners / shifts aren't speed
+          const k = 1 - Math.exp(-dt * 10);
+          cv.s += (_b.dot(wall.r) - cv.s) * k;
+          cv.v += (_b.dot(wall.u) - cv.v) * k;
+        } else cv.s = cv.v = 0;
+      }
+      lastPhys.copy(phys);
       pose(p, dt);
       apply();
-      root.position.set(pos.x + off.x, pos.y + off.y + (p.state === 'swim' ? 0 : 0), pos.z + off.z);
+      if (snap) {
+        offE.copy(off);
+        vyaw = p.yaw;
+      } else {
+        offE.lerp(off, 1 - Math.exp(-dt * 12));
+        const d = Math.atan2(Math.sin(p.yaw - vyaw), Math.cos(p.yaw - vyaw));
+        vyaw += d * (1 - Math.exp(-dt * (p.state === 'climb' ? 14 : 20)));
+      }
+      root.position.set(pos.x + offE.x, pos.y + offE.y, pos.z + offE.z);
       if (p.state === 'swim') root.position.y = Math.max(root.position.y, SEA - 1.0);
-      root.rotation.y = p.yaw;
+      root.rotation.y = vyaw;
+      root.updateMatrixWorld(true);
+      limbs(p, dt, snap);
+      lastState = p.state;
+    },
+    // for tests: where the hands and feet are, and how much they're planted
+    debug() {
+      root.updateMatrixWorld(true);
+      return {
+        ik: [ikArms, ikLegs],
+        limbs: LIMBS.map((L) => {
+          endPoint(L, _a);
+          return { want: L.cur.toArray(), at: _a.toArray(), step: L.step, air: L.air };
+        }),
+      };
     },
   };
+}
+
+// ---------- two-bone IK ----------
+const _inv = new Matrix4();
+const _m = new Matrix4();
+const _q = new Quaternion();
+const _t = new Vector3();
+const _d = new Vector3();
+const _pp = new Vector3();
+const _du = new Vector3();
+const _df = new Vector3();
+const _w = new Vector3();
+const _x = new Vector3();
+const _y = new Vector3();
+const _z = new Vector3();
+
+// Turn `upper` (a bone that hangs straight down in the rest pose) and bend `lower` about its x axis
+// so the point `b` below `lower` reaches `target` (world). `pole` = world direction the elbow /
+// knee should poke out to; bend = +1 for elbows (forearm swings forward), -1 for knees.
+// w blends from the current pose (0) to the IK pose (1).
+function solveLimb(upper, lower, a, b, target, pole, bend, w) {
+  _inv.copy(upper.parent.matrixWorld).invert();
+  _t.copy(target).applyMatrix4(_inv).sub(upper.position); // shoulder / hip -> target, in the parent's frame
+  const len = _t.length();
+  if (len < 1e-5) return;
+  _d.copy(_t).divideScalar(len);
+  const L = Math.min((a + b) * 0.999, Math.max(Math.abs(a - b) + 0.02, len));
+  _pp.copy(pole).transformDirection(_inv);
+  _pp.addScaledVector(_d, -_pp.dot(_d));
+  if (_pp.lengthSq() < 1e-8) _pp.set(0, 0, 1).addScaledVector(_d, -_d.z);
+  _pp.normalize();
+  const ca = Math.min(1, Math.max(-1, (a * a + L * L - b * b) / (2 * a * L)));
+  _du.copy(_d).multiplyScalar(ca).addScaledVector(_pp, Math.sqrt(1 - ca * ca)); // upper bone direction
+  _df.copy(_d).multiplyScalar(L).addScaledVector(_du, -a).normalize(); // lower bone direction
+  const ang = Math.acos(Math.min(1, Math.max(-1, _df.dot(_du))));
+  _w.copy(_df).addScaledVector(_du, -_df.dot(_du));
+  if (_w.lengthSq() < 1e-10) _w.copy(_pp).negate();
+  _w.normalize();
+  _y.copy(_du).negate();
+  if (bend > 0) _z.copy(_w).negate();
+  else _z.copy(_w);
+  _x.crossVectors(_y, _z);
+  _m.makeBasis(_x, _y, _z);
+  _q.setFromRotationMatrix(_m);
+  upper.quaternion.slerp(_q, w);
+  lower.rotation.x += (bend * ang - lower.rotation.x) * w;
 }

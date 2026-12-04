@@ -65,12 +65,22 @@
     - Big rocks, stumps and logs are colliders you can stand on (`stand` + `top` in `plants.js`); trees only block.
     - Grass tufts take the ground colour (`colorAt`).
   - **Hero (`render/hero.js`):** ONE SkinnedMesh with bones (hips, torso, neck, head, shoulders/elbows, hips/knees, scarf); every part (body, hood, scarf, backpack, boots…) goes in through `add(geo, bone, colour, weights)` in `buildBody()`. The Windleaf glider is a separate mesh. Arms: positive `laz`/`raz` = swing OUT (the left arm uses `-laz` on z).
+    - **Planted limbs (IK):** `solveLimb()` (two-bone IK + pole) runs after the normal pose and blends over it.
+      - Climbing: each hand/foot has a hold on the wall (`LIMBS`, wall coords from `setWall()`; rock holds snap onto the real surface with `onRock()`). Diagonal pairs (left hand + right foot, right hand + left foot) step in turn when a hold falls behind; the body sits 0.25 m off the wall.
+      - Mantle: hands press on `p.mantle.edge`, feet scrabble up then step onto the top.
+      - Slopes: on bare ground the feet go onto the ground under them and the hips sink (`groundFeet()`; not on blocks/props).
+    - The drawn yaw and body offset are eased, so states and corners never snap. `__wr.hero.debug()` gives the holds vs. where the hands/feet really are.
   - **Ruins (`render/ruins.js`):** bevelled bricks over a mortar core, rough stones, fluted columns, all in ONE mesh with the terrain material. Blocks are listed in `world.js` (`world.boxes`).
   - **Camp (`render/camp.js`):** tent, benches, crates, barrel, signpost (`CAMP_KINDS`) + campfire flames / smoke / flickering light; `world.camp` holds its spot.
   - **Ruins/camp rule:** visuals may sit INSIDE a block's collision box, never stick out. Recheck with a vertex-inside-box scan after changes.
   - **Life (`render/life.js`):** bird flocks (circle high up, flap/glide), butterflies (hop between open meadow spots near you), pollen motes (wrap around you; off on Low). Wings flap in the vertex shader (`aWing` / `aFlap`). `__wr.life.debug()` gives their positions.
   - **Player:** fixed 60 Hz `stepPlayer`; all feel numbers in `TUNING` (`player.js`). States: ground / air / glide / climb / mantle / swim / down.
-  - **Tests:** `node games/wildreach/tools/explorer.mjs` (all 5 shards reachable with base stamina — re-run after terrain, world or TUNING changes), `tools/fuzz.mjs [runs] [secs]` (0 problems), `tools/movetest.mjs`. `?test=1` gives `window.__wr` (start, tp, input, cam, quality, draw, ready, pause…).
+    - **No pops:** any deliberate position jump (step onto a rock, corner wrap, grab, mantle end, swim) goes through `eased(p, oldX, oldY, oldZ)`. It fills `p.smooth`, which `main.js` (`visual()`) adds to the drawn position and decays (exp(-12·dt) per step).
+    - **Grabs:** you only grab while pushing forward (`ay > 0.3`); climb → ground only when climbing DOWN; `regrabT` stops instant re-grabs.
+    - **Jumps:** coyote time 0.12 s after walking off an edge, and a jump pressed up to 0.13 s before landing still fires.
+    - **Blocks:** `wrapCorner()` (round side edges), `climbOnto()` (touching coplanar blocks), `boxLedgeSpot()` (checked standing spot), stacked blocks, `climbDownOnto()`.
+    - **Cliffs:** sliding capped at `slideMax`; ground steeper than `T.cliff` = fall off it, and in the air you scrape down it (no mini-landings). Pushing up a too-steep slope grabs it. Tree push-out is capped per step (no sideways teleports).
+  - **Tests:** `node games/wildreach/tools/explorer.mjs` (all 5 shards reachable with base stamina — re-run after terrain, world or TUNING changes), `tools/fuzz.mjs [runs] [secs]` (0 problems), `tools/movetest.mjs`, `tools/glitch.mjs [fuzzRuns] [secs] [--verbose]` (climbs every block face, corner, cliff and prop + fuzz; flags pops, flicker, teleports, stuck; every face climb should end `top`). `?test=1` gives `window.__wr` (start, tp, input, cam, quality, draw, ready, pause, `advance(sec)` = step the game while paused for frame-by-frame shots…).
   - **Ruins rule:** visuals may sit INSIDE a block's collision box, never stick out.
 
 ## Workflow rule (owner request)

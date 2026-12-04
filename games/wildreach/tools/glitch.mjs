@@ -176,6 +176,12 @@ for (const b of world.boxes) {
         if (p.state === 'climb') grabbed = true;
         if (p.state === 'mantle') mantled = true;
         if (mantled && p.state === 'ground') {
+          // pulled up onto a lower block in front of it (the tower's plinth): keep going
+          if (p.pos.y < b.y + b.hy - 0.05 && p.pos.y > b.y - b.hy - 0.3) {
+            mantled = false;
+            grabbed = false;
+            continue;
+          }
           end = 'top';
           break;
         }

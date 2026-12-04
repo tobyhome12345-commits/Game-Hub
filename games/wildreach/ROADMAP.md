@@ -19,6 +19,15 @@ Wildreach is a big game, so it's being built a chapter at a time.
 - An explorer camp with a tent, signpost and a crackling campfire.
 - Birds, butterflies and floating pollen.
 
+## ✅ Chapter 1¾: Smooth moves (done)
+- Climbing looks real: hands and feet grip the wall and move hand-over-hand.
+- Pulling up over a ledge: hands press on the edge, a knee comes up, then you stand.
+- Feet stand properly on slopes, and landings bend the knees.
+- No more glitches: climb round corners, onto touching blocks and up battlements; no getting stuck in rock
+  cracks, sliding up cliffs or sideways teleports off trees. Steps, grabs and turns glide instead of popping.
+- Coyote time (jump just after running off an edge) and jump buffering (press jump just before landing).
+- New glitch-hunting bot: `tools/glitch.mjs`.
+
 ## 🔜 Ideas for the next chapters (in rough order)
 1. **World map** + markers, and fast travel between Waystones you've attuned.
 2. **Day and night**: sunsets, stars, glowing plants at night.
