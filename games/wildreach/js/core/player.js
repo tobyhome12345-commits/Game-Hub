@@ -36,6 +36,8 @@ export const TUNING = {
   step: 0.55, // you can walk up a ledge this tall
   walkable: 0.66, // ground normal.y needed to stand (≈ 49° slope)
   slide: 16, // sliding down too-steep slopes
+  slideMax: 6, // m/s, top sliding speed
+  cliff: 0.42, // ground normal.y below this (≈ 65°) is a cliff: you fall off it instead of sliding
 
   climbUp: 2.3,
   climbSide: 2.0,
@@ -91,6 +93,10 @@ export function createPlayer(world, x, z) {
     climb: null, // { kind: 'terrain' | 'box', n: {x,y,z}, box, u, jumpT, moving }
     mantle: null, // { from, to, t }
     airTime: 0,
+    lift: 0, // how high above the bare ground we stand (on a block or a rock)
+    coyote: -9, // when we last walked off an edge
+    jumpBuf: -9, // when jump was pressed just before landing
+    smooth: { x: 0, y: 0, z: 0 }, // jumps in position the renderer should ease out (steps, corners, grabs)
     fallPeak: y,
     lastSafe: { x, y, z },
     events: [],
@@ -114,7 +120,7 @@ function support(world, x, z, feetY) {
     const dz = z - b.z;
     const lx = dx * b.cos - dz * b.sin;
     const lz = dx * b.sin + dz * b.cos;
-    const pad = T.radius * 0.6;
+    const pad = T.radius * 0.85; // your feet reach about as far as your body
     if (Math.abs(lx) <= b.hx + pad && Math.abs(lz) <= b.hz + pad) {
       h = top;
       box = b;
@@ -126,11 +132,38 @@ function support(world, x, z, feetY) {
       if (!t.stand || t.top > feetY + T.step || t.top <= h) continue;
       const dx = x - t.x;
       const dz = z - t.z;
-      const rr = t.r + T.radius * 0.6; // your feet are wider than a point
+      const rr = t.r + T.radius * 0.85; // your feet reach about as far as your body
       if (dx * dx + dz * dz <= rr * rr) h = t.top;
     }
   }
   return { h, box };
+}
+
+// a ruin block that a body (radius r, feet at y, `h` tall) at (x, z) would overlap (skip = ignore this one)
+function blockAt(world, x, y, z, r, skip = null, h = T.height - 0.1) {
+  for (const b of world.boxes) {
+    if (b === skip) continue;
+    const dx = x - b.x;
+    const dz = z - b.z;
+    if (Math.abs(dx) > b.r + r || Math.abs(dz) > b.r + r) continue;
+    if (y + h <= b.y - b.hy || y >= b.y + b.hy - 0.03) continue;
+    const lx = dx * b.cos - dz * b.sin;
+    const lz = dx * b.sin + dz * b.cos;
+    const ox = Math.max(0, Math.abs(lx) - b.hx);
+    const oz = Math.max(0, Math.abs(lz) - b.hz);
+    if (ox * ox + oz * oz < r * r) return b;
+  }
+  return null;
+}
+// a tree trunk (or the side of a rock / log) that a body would overlap
+function trunkAt(world, x, y, z, r) {
+  if (!world.trunks) return null;
+  for (const t of world.trunks(x, z)) {
+    if (t.stand ? y >= t.top - 0.05 : y > t.y + t.h || y + T.height < t.y) continue;
+    const rr = t.r + r;
+    if ((x - t.x) ** 2 + (z - t.z) ** 2 < rr * rr) return t;
+  }
+  return null;
 }
 
 export function waterDepth(x, z) {
@@ -256,8 +289,11 @@ function collideObstacles(world, p, mvx, mvz) {
       const d = Math.hypot(dx, dz);
       const min = r + t.r;
       if (d >= min || d < 1e-6) continue;
-      p.pos.x += (dx / d) * (min - d);
-      p.pos.z += (dz / d) * (min - d);
+      // walking into it never gets you deeper than one step; a deep overlap only happens when you
+      // drop in from above (into a tree), so slide out of that over a few steps instead of jumping
+      const push = Math.min(min - d, 0.16);
+      p.pos.x += (dx / d) * push;
+      p.pos.z += (dz / d) * push;
       const vn = (p.vel.x * dx + p.vel.z * dz) / d;
       if (vn < 0) {
         p.vel.x -= (dx / d) * vn;
@@ -280,9 +316,17 @@ function moveFlat(world, p, dx, dz, airborne = false) {
     let blocked = false;
     let n = null;
     if (!s.box) {
-      n = groundNormal(nx, nz, nTmp);
-      // too steep to walk up? (a sharp little lip on an otherwise gentle slope is just a step)
-      if (rise > T.step || (n.y < T.walkable && rise > 0.04 && !airborne && smoothNormal(nx, nz, 0.75, nTmp2).y < T.walkable)) blocked = true;
+      // too steep to walk up? We look at how fast the ground actually rises under this step, and
+      // whether the area around is steep (a sharp little lip on a gentle slope is just a step, but
+      // a flat little patch in a cliff doesn't let you run up the cliff)
+      const len = Math.hypot(dx, dz) || 1;
+      const steepRise = rise > len * 1.25 + 0.04;
+      if (rise > T.step) blocked = true;
+      else if (!airborne && steepRise) {
+        // a lip ends quickly; a wall keeps going up just ahead
+        const ahead = groundHeight(nx + (dx / len) * 0.6, nz + (dz / len) * 0.6) - p.pos.y;
+        if (ahead > T.step + 0.5 || smoothNormal(nx, nz, 0.75, nTmp2).y < T.walkable) blocked = true;
+      }
       if (airborne && rise > 0.02) blocked = true; // in the air: any ground above our feet is a wall
     } else if (rise > T.step) blocked = true;
     if (!blocked) {
@@ -295,7 +339,9 @@ function moveFlat(world, p, dx, dz, airborne = false) {
     const hl = Math.hypot(sn.x, sn.z) || 1;
     const hx = sn.x / hl;
     const hz = sn.z / hl;
-    wall = { kind: 'terrain', hx, hz, tx: nx, tz: nz, into: -(dx * hx + dz * hz) / (Math.hypot(dx, dz) || 1) };
+    // remember the wall we pushed into most directly (the first pass), not the one we slid along
+    const w = { kind: 'terrain', hx, hz, tx: nx, tz: nz, into: -(dx * hx + dz * hz) / (Math.hypot(dx, dz) || 1) };
+    if (!wall || w.into > wall.into) wall = w;
     const into = dx * hx + dz * hz;
     if (into < 0) {
       dx -= hx * into;
@@ -318,13 +364,18 @@ function canGrab(p) {
 }
 
 function grabTerrain(p, wall) {
+  const o = { ...p.pos };
   // put our feet ON the rock face, at our current height
   const at = findWall(p.pos.x, p.pos.z, wall.tx, wall.tz, p.pos.y + (p.state === 'ground' ? 0.25 : 0));
   p.pos.x = at.x;
   p.pos.z = at.z;
   p.pos.y = groundHeight(at.x, at.z);
   const n = smoothNormal(at.x, at.z, 0.75, { x: 0, y: 0, z: 0 });
-  if (n.y >= T.walkable) return false; // not actually a wall here
+  if (n.y >= T.walkable) {
+    Object.assign(p.pos, o);
+    return false; // not actually a wall here
+  }
+  eased(p, o.x, o.y, o.z);
   p.climb = { kind: 'terrain', n, jumpT: 0, moving: false };
   enter(p, 'climb');
   p.vel.x = p.vel.y = p.vel.z = 0;
@@ -340,16 +391,26 @@ function grabBox(p, hit) {
   const fx = Math.abs(hit.lx) > b.hx - 1e-3 ? Math.sign(hit.lx) : 0;
   const fz = fx ? 0 : Math.sign(hit.lz) || 1;
   if (p.pos.y >= b.y + b.hy - 0.4) return false; // just step / mantle instead
-  p.climb = { kind: 'box', box: b, fx, fz, n: { x: hit.nx, y: 0, z: hit.nz }, jumpT: 0, moving: false };
+  p.climb = { kind: 'box', box: b, fx, fz, n: faceNormal(b, fx, fz), jumpT: 0, moving: false };
+  const o = { ...p.pos };
   snapToFace(p);
+  eased(p, o.x, o.y, o.z);
   enter(p, 'climb');
   p.vel.x = p.vel.y = p.vel.z = 0;
-  p.yaw = Math.atan2(hit.nx, hit.nz);
+  p.yaw = Math.atan2(p.climb.n.x, p.climb.n.z);
   p.events.push({ type: 'grab' });
   return true;
 }
 
-// keep the body against the block face
+// the outward normal (world) of face (fx, fz) of block b
+function faceNormal(b, fx, fz) {
+  return { x: fx * b.cos + fz * b.sin, y: 0, z: -fx * b.sin + fz * b.cos };
+}
+const FACE_OFF = T.radius + 0.01; // body centre distance from the face while climbing
+const EDGE = 0.15; // how close to a face's side edge the body centre may get
+
+// keep the body against the block face. Returns how far past the face's side edge
+// the body tried to go (+ = to the climber's right, - = left, 0 = still on the face).
 function snapToFace(p) {
   const c = p.climb;
   const b = c.box;
@@ -357,22 +418,150 @@ function snapToFace(p) {
   const dz = p.pos.z - b.z;
   let lx = dx * b.cos - dz * b.sin;
   let lz = dx * b.sin + dz * b.cos;
-  const off = T.radius + 0.01;
+  let over = 0;
   if (c.fx) {
-    lx = c.fx * (b.hx + off);
-    lz = clamp(lz, -b.hz + 0.15, b.hz - 0.15);
+    lx = c.fx * (b.hx + FACE_OFF);
+    const lim = Math.max(0, b.hz - EDGE);
+    const cl = clamp(lz, -lim, lim);
+    over = (lz - cl) * -c.fx; // "right" on an x face runs along -fx * z
+    lz = cl;
   } else {
-    lz = c.fz * (b.hz + off);
-    lx = clamp(lx, -b.hx + 0.15, b.hx - 0.15);
+    lz = c.fz * (b.hz + FACE_OFF);
+    const lim = Math.max(0, b.hx - EDGE);
+    const cl = clamp(lx, -lim, lim);
+    over = (lx - cl) * c.fz; // "right" on a z face runs along +fz * x
+    lx = cl;
   }
   p.pos.x = b.x + lx * b.cos + lz * b.sin;
   p.pos.z = b.z - lx * b.sin + lz * b.cos;
+  return over;
+}
+
+// put the climber on face (fx, fz) of block b, `lat` metres along it (+ = climber's right), at the current height
+function setFace(p, b, fx, fz) {
+  const c = p.climb;
+  c.box = b;
+  c.fx = fx;
+  c.fz = fz;
+  c.n = faceNormal(b, fx, fz);
+  p.yaw = Math.atan2(c.n.x, c.n.z);
+}
+
+// climbing sideways past an outside corner: swing round onto the next face of the same block
+function wrapCorner(world, p, dir) {
+  const c = p.climb;
+  const b = c.box;
+  const save = { x: p.pos.x, z: p.pos.z, fx: c.fx, fz: c.fz, n: c.n, yaw: p.yaw };
+  // right of face (fx, fz) is the face (fz, -fx); left is (-fz, fx)
+  const nfx = dir > 0 ? c.fz : -c.fz;
+  const nfz = dir > 0 ? -c.fx : c.fx;
+  // stand at the corner end of the new face
+  const lx = nfx ? nfx * (b.hx + FACE_OFF) : c.fx * Math.max(0, b.hx - EDGE);
+  const lz = nfz ? nfz * (b.hz + FACE_OFF) : c.fz * Math.max(0, b.hz - EDGE);
+  const x = b.x + lx * b.cos + lz * b.sin;
+  const z = b.z - lx * b.sin + lz * b.cos;
+  if (blockAt(world, x, p.pos.y + 0.05, z, 0.3, b) || trunkAt(world, x, p.pos.y + 0.05, z, 0.3)) return false;
+  if (groundHeight(x, z) > p.pos.y + 0.3) return false; // the ground is in the way
+  setFace(p, b, nfx, nfz);
+  p.pos.x = x;
+  p.pos.z = z;
+  eased(p, save.x, p.pos.y, save.z);
+  if (!Number.isFinite(p.pos.x)) Object.assign(p.pos, save);
+  p.events.push({ type: 'corner' });
+  return true;
+}
+
+// a face of block `other` that lines up with the one we're on (a beam resting on a pillar,
+// battlements on a tower, the pillar under a beam): carry on climbing on it instead.
+// back = how far the face may be set back behind ours (it sticks out up to 0.75 m)
+function climbOnto(world, p, other, back = 0.2) {
+  const c = p.climb;
+  if (!other.climb || other === c.box) return false;
+  for (const [fx, fz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const n = faceNormal(other, fx, fz);
+    if (n.x * c.n.x + n.z * c.n.z < 0.94) continue;
+    // where is that face, measured out from our body along the normal?
+    const half = fx ? other.hx : other.hz;
+    const fxw = other.x + n.x * half;
+    const fzw = other.z + n.z * half;
+    const gap = (p.pos.x - fxw) * n.x + (p.pos.z - fzw) * n.z; // our distance in front of that face
+    if (gap < FACE_OFF - 0.75 || gap > FACE_OFF + back) continue;
+    // are we within its width?
+    const dx = p.pos.x - other.x;
+    const dz = p.pos.z - other.z;
+    const lx = dx * other.cos - dz * other.sin;
+    const lz = dx * other.sin + dz * other.cos;
+    const lat = fx ? Math.abs(lz) - other.hz : Math.abs(lx) - other.hx;
+    if (lat > -0.05) continue;
+    const save = { x: p.pos.x, z: p.pos.z, box: c.box, fx: c.fx, fz: c.fz, n: c.n, yaw: p.yaw };
+    setFace(p, other, fx, fz);
+    snapToFace(p);
+    if (!blockAt(world, p.pos.x, p.pos.y + 0.05, p.pos.z, 0.3, other) && groundHeight(p.pos.x, p.pos.z) < p.pos.y + 0.3) {
+      eased(p, save.x, p.pos.y, save.z);
+      p.events.push({ type: 'shift' });
+      return true;
+    }
+    Object.assign(p.pos, { x: save.x, z: save.z });
+    Object.assign(c, { box: save.box, fx: save.fx, fz: save.fz, n: save.n });
+    p.yaw = save.yaw;
+  }
+  return false;
+}
+
+// climbing down off the bottom of a raised block (a beam): find the block under it to climb onto
+function climbDownOnto(world, p) {
+  const c = p.climb;
+  const y = p.pos.y + 0.1;
+  for (const b of world.boxes) {
+    if (b === c.box || !b.climb) continue;
+    if (y > b.y + b.hy || y < b.y - b.hy) continue;
+    if (Math.abs(p.pos.x - b.x) > b.r + 1.2 || Math.abs(p.pos.z - b.z) > b.r + 1.2) continue;
+    if (climbOnto(world, p, b, 0.5)) return true;
+  }
+  return false;
+}
+
+// where to stand after pulling up onto block b (null if there's no room up there)
+function boxLedgeSpot(world, p, b) {
+  const c = p.climb;
+  const n = c.n;
+  const top = b.y + b.hy;
+  const depth = (c.fx ? b.hx : b.hz) * 2; // how deep the top is, front to back
+  const into = FACE_OFF + Math.min(0.55, depth / 2); // from our body to the standing spot
+  const rx = n.z;
+  const rz = -n.x;
+  for (const side of [0, 0.4, -0.4, 0.8, -0.8]) {
+    const x = p.pos.x - n.x * into + rx * side;
+    const z = p.pos.z - n.z * into + rz * side;
+    // still on this block's top?
+    const dx = x - b.x;
+    const dz = z - b.z;
+    const lx = dx * b.cos - dz * b.sin;
+    const lz = dx * b.sin + dz * b.cos;
+    if (Math.abs(lx) > b.hx + 0.05 || Math.abs(lz) > b.hz + 0.05) continue;
+    if (blockAt(world, x, top + 0.02, z, 0.3, b) || trunkAt(world, x, top + 0.02, z, 0.3)) continue;
+    if (groundHeight(x, z) > top + 0.3) continue;
+    const s = support(world, x, z, top + 0.1);
+    return { x, y: Math.max(top, s.h), z };
+  }
+  return null;
+}
+
+// the body jumped from (ox, oy, oz) to where it is now on purpose (a step up, swinging round a
+// corner, grabbing a wall...): the renderer eases that jump out over a moment instead of popping
+function eased(p, ox, oy, oz) {
+  const s = p.smooth;
+  s.x += ox - p.pos.x;
+  s.y += oy - p.pos.y;
+  s.z += oz - p.pos.z;
+  if (Math.abs(s.x) + Math.abs(s.y) + Math.abs(s.z) > 3) s.x = s.y = s.z = 0; // a real teleport: don't ease that
 }
 
 function enter(p, state) {
   if (p.state === state) return;
   const from = p.state;
   p.state = state;
+  if (state === 'ground') p.lift = p.pos.y - groundHeight(p.pos.x, p.pos.z);
   if (state === 'air') {
     p.airTime = 0;
     p.fallPeak = p.pos.y;
@@ -386,8 +575,11 @@ function letGo(p, push = 1.5) {
   const hl = Math.hypot(n.x, n.z) || 1;
   // step our body off the wall so we're not inside it
   if (p.climb.kind === 'terrain') {
+    const ox = p.pos.x;
+    const oz = p.pos.z;
     p.pos.x += (n.x / hl) * (T.radius + 0.05);
     p.pos.z += (n.z / hl) * (T.radius + 0.05);
+    eased(p, ox, p.pos.y, oz);
   }
   p.vel.x = (n.x / hl) * push;
   p.vel.z = (n.z / hl) * push;
@@ -485,10 +677,15 @@ function stepGround(world, p, dt, wx, wz, mag) {
   let tx = wx * speed;
   let tz = wz * speed;
   if (steep) {
-    // too steep to stand: slide downhill
+    // too steep to stand: slide downhill (not faster than a quick run)
     const hl = Math.hypot(n.x, n.z) || 1;
     tx = p.vel.x + (n.x / hl) * T.slide * dt * 4;
     tz = p.vel.z + (n.z / hl) * T.slide * dt * 4;
+    const ts = Math.hypot(tx, tz);
+    if (ts > T.slideMax) {
+      tx *= T.slideMax / ts;
+      tz *= T.slideMax / ts;
+    }
   }
   const dvx = tx - p.vel.x;
   const dvz = tz - p.vel.z;
@@ -505,20 +702,39 @@ function stepGround(world, p, dt, wx, wz, mag) {
 
   const mvx = p.vel.x * dt;
   const mvz = p.vel.z * dt;
+  const x0 = p.pos.x;
+  const z0 = p.pos.z;
   const wall = moveFlat(world, p, mvx, mvz);
   const hit = collideObstacles(world, p, wx, wz);
+  // wedged in a crease of rock (both ways blocked): any push into it counts
+  const wedged = Math.hypot(p.pos.x - x0, p.pos.z - z0) < Math.hypot(mvx, mvz) * 0.2;
+  if (wedged) {
+    p.vel.x *= 0.5;
+    p.vel.z *= 0.5;
+  }
 
-  // walk into a wall + keep pushing = grab it
-  if (mag > 0.3 && canGrab(p)) {
+  // walk into a wall + keep pushing forward = grab it
+  if (mag > 0.3 && inp.ay > 0.3 && canGrab(p)) {
     if (hit && hit.into > 0.55 && grabBox(p, hit)) return;
-    if (wall && wall.kind === 'terrain' && wall.into > 0.55) {
+    if (wall && wall.kind === 'terrain' && wall.into > (wedged ? 0.15 : 0.55)) {
       const wn = smoothNormal(wall.tx, wall.tz, 0.75, { x: 0, y: 0, z: 0 });
       if (wn.y < T.walkable && grabTerrain(p, wall)) return;
     }
+    // already on a too-steep slope and pushing up it: start climbing (instead of slipping back forever)
+    if (steep) {
+      const sn = smoothNormal(p.pos.x, p.pos.z, 0.75, { x: 0, y: 0, z: 0 });
+      const hl = Math.hypot(sn.x, sn.z) || 1;
+      const ux = -sn.x / hl;
+      const uz = -sn.z / hl;
+      const tx = p.pos.x + ux * 0.5;
+      const tz = p.pos.z + uz * 0.5;
+      if (sn.y < T.walkable && wx * ux + wz * uz > 0.55 && groundHeight(tx, tz) > p.pos.y + 0.3 && grabTerrain(p, { tx, tz })) return;
+    }
   }
 
-  // jump
-  if (inp.jump) {
+  // jump (or a jump pressed just before landing)
+  if (inp.jump || p.time - p.jumpBuf < 0.13) {
+    p.jumpBuf = -9;
     p.vel.y = T.jumpV;
     p.pos.y += 0.02;
     enter(p, 'air');
@@ -529,12 +745,25 @@ function stepGround(world, p, dt, wx, wz, mag) {
   // stick to the ground (walking downhill), or start falling off a ledge
   const s2 = support(world, p.pos.x, p.pos.z, p.pos.y + 0.05);
   const drop = p.pos.y - s2.h;
-  if (drop > 0.7) {
+  // how far down we may "stick" this step: off a block / rock edge, a little hop down is fine;
+  // on bare ground, only as steep as you can walk (run off anything steeper and you fly);
+  // sliding down a slope sticks unless it's a near-vertical cliff (then you fall)
+  const hmove = Math.hypot(p.pos.x - x0, p.pos.z - z0);
+  const offLedge = p.lift > 0.05 || s2.box;
+  const glue = offLedge ? 0.7 : steep ? (smoothNormal(p.pos.x, p.pos.z, 0.75, nTmp2).y > T.cliff ? hmove * 2.4 + 0.06 : 0.06) : hmove * 1.8 + 0.08;
+  if (drop > glue) {
     p.vel.y = 0;
     enter(p, 'air');
+    p.coyote = p.time; // you can still jump for a moment after walking off an edge
     return;
   }
+  // stepping up onto / down off a block or a rock is a sudden jump in height (the ground itself is
+  // smooth): let the renderer ease just that jump
+  const lift = s2.h - groundHeight(p.pos.x, p.pos.z);
+  const jump = lift - p.lift;
+  p.lift = lift;
   p.pos.y = s2.h;
+  if (Math.abs(jump) > 0.06) eased(p, p.pos.x, p.pos.y - jump, p.pos.z);
   p.vel.y = 0;
   if (!steep && !s2.box && p.pos.y > SEA + 0.3) {
     p.lastSafe.x = p.pos.x;
@@ -566,16 +795,24 @@ function stepAir(world, p, dt, wx, wz, mag) {
     }
     faceToward(p, wx, wz, dt, 5);
   }
-  // open the glider
-  if (inp.jump && canUse(p) && p.pos.y - groundHeight(p.pos.x, p.pos.z) > T.glideMinHeight && p.airTime > 0.12) {
-    enter(p, 'glide');
-    p.glideYaw = p.yaw;
-    return;
+  if (inp.jump) {
+    const above = p.pos.y - support(world, p.pos.x, p.pos.z, p.pos.y).h;
+    if (p.time - p.coyote < 0.12 && p.vel.y <= 0) {
+      // just walked off an edge: still counts as a jump from the ground
+      p.coyote = -9;
+      p.vel.y = T.jumpV;
+      p.events.push({ type: 'jump' });
+    } else if (canUse(p) && above > T.glideMinHeight && p.airTime > 0.12) {
+      // open the glider
+      enter(p, 'glide');
+      p.glideYaw = p.yaw;
+      return;
+    } else if (above < 1.2 && p.vel.y < 0) p.jumpBuf = p.time; // about to land: jump as soon as we do
   }
 
   const wall = moveFlat(world, p, p.vel.x * dt, p.vel.z * dt, true);
   const hit = collideObstacles(world, p, wx, wz);
-  if (mag > 0.3 && canGrab(p) && p.vel.y < 3) {
+  if (mag > 0.3 && inp.ay > 0.3 && canGrab(p) && p.vel.y < 3) {
     if (hit && hit.into > 0.5 && grabBox(p, hit)) return;
     if (wall && wall.into > 0.5) {
       const wn = smoothNormal(wall.tx, wall.tz, 0.75, { x: 0, y: 0, z: 0 });
@@ -614,6 +851,34 @@ function verticalAndLand(world, p, dt) {
   }
   const s = support(world, p.pos.x, p.pos.z, p.pos.y + Math.max(0.05, -p.vel.y * dt + 0.05));
   if (p.pos.y <= s.h) {
+    // bare rock this steep is a cliff face, not a floor: scrape down it instead of "landing"
+    if (s.h - groundHeight(p.pos.x, p.pos.z) < 0.01) {
+      const sn = smoothNormal(p.pos.x, p.pos.z, 0.75, nTmp2);
+      if (sn.y < T.cliff) {
+        const hl = Math.hypot(sn.x, sn.z) || 1;
+        const ox = sn.x / hl;
+        const oz = sn.z / hl;
+        // slide out along the rock to where it's as low as our feet, so we keep falling down its face
+        if (groundHeight(p.pos.x + ox * 1.2, p.pos.z + oz * 1.2) < p.pos.y) {
+          let lo = 0;
+          let hi = 1.2;
+          for (let i = 0; i < 10; i++) {
+            const m = (lo + hi) / 2;
+            if (groundHeight(p.pos.x + ox * m, p.pos.z + oz * m) < p.pos.y) hi = m;
+            else lo = m;
+          }
+          p.pos.x += ox * hi;
+          p.pos.z += oz * hi;
+        } else p.pos.y = s.h;
+        const vn = p.vel.x * ox + p.vel.z * oz;
+        if (vn < 0) {
+          p.vel.x -= ox * vn; // not into the rock
+          p.vel.z -= oz * vn;
+        }
+        p.vel.y *= 1 - Math.min(1, 1.5 * dt); // rubbing on the rock slows the fall a little
+        return;
+      }
+    }
     const impact = -p.vel.y;
     p.pos.y = s.h;
     p.vel.y = 0;
@@ -714,8 +979,19 @@ function climbTerrain(world, p, dt, vs, vu) {
   const hl = Math.hypot(n.x, n.z) || 1;
   const rx = n.z / hl; // cross(up, n) flattened
   const rz = -n.x / hl;
-  const dx = (ux * vu + rx * vs) * dt;
-  const dz = (uz * vu + rz * vs) * dt;
+  let dx = (ux * vu + rx * vs) * dt;
+  let dz = (uz * vu + rz * vs) * dt;
+  // bumpy rock: scale the step so we cover the same distance over the rock's surface every step
+  // (otherwise the climb speeds up and slows down with every little bump)
+  const want = Math.hypot(vu, vs) * dt;
+  for (let k = 0; k < 2 && want > 1e-5; k++) {
+    const rise = groundHeight(p.pos.x + dx, p.pos.z + dz) - p.pos.y;
+    const d3 = Math.hypot(dx, dz, rise);
+    if (d3 < 1e-6) break;
+    const sc = clamp(want / d3, 0.3, 3);
+    dx *= sc;
+    dz *= sc;
+  }
   const nx = p.pos.x + dx;
   const nz = p.pos.z + dz;
   const ny = groundHeight(nx, nz);
@@ -724,60 +1000,157 @@ function climbTerrain(world, p, dt, vs, vu) {
     letGo(p, 0.3);
     return;
   }
-  // block ruin walls on the cliff (rare): just stop
-  p.pos.x = nx;
-  p.pos.z = nz;
-  p.pos.y = ny;
-  smoothNormal(nx, nz, 0.75, n);
   c.moving = Math.abs(vs) + Math.abs(vu) > 0.05;
+  // a ruin block in the way: climb onto its face if it faces us, otherwise stop
+  const blk = blockAt(world, nx, ny + 0.1, nz, 0.3, null, T.height - 0.15);
+  if (blk) {
+    if (vu > 0 && blk.climb && grabBoxFrom(world, p, blk)) return;
+    c.moving = false;
+    if (c.jumpT > 0) c.jumpT = 0;
+    return;
+  }
+  // trees and rocks on the cliff: go round them (sideways, away from the middle of the trunk)
+  let fx = nx;
+  let fz = nz;
+  let fy = ny;
+  const tr = trunkAt(world, nx, ny + 0.1, nz, 0.25);
+  if (tr) {
+    const side = Math.sign((p.pos.x - tr.x) * rx + (p.pos.z - tr.z) * rz) || 1;
+    const step = Math.max(want, 0.02);
+    fx = p.pos.x + rx * side * step;
+    fz = p.pos.z + rz * side * step;
+    fy = groundHeight(fx, fz);
+    if (trunkAt(world, fx, fy + 0.1, fz, 0.25) || blockAt(world, fx, fy + 0.1, fz, 0.3, null, T.height - 0.15)) {
+      c.moving = false;
+      if (c.jumpT > 0) c.jumpT = 0;
+      return;
+    }
+  }
+  p.pos.x = fx;
+  p.pos.z = fz;
+  p.pos.y = fy;
+  smoothNormal(fx, fz, 0.75, n);
   p.yaw = Math.atan2(n.x, n.z);
   // reached gentle ground (the top, or the bottom)? stand up
   if (n.y >= T.walkable + 0.04) {
     const up = vu > 0;
-    const hl2 = Math.hypot(n.x, n.z) || 1;
-    // step a little further onto the ledge so we don't slide back off
-    const to = { x: nx - (up ? (n.x / hl2) * 0.45 : 0), z: nz - (up ? (n.z / hl2) * 0.45 : 0) };
-    to.y = support(world, to.x, to.z, 1e9).h;
-    if (up) startMantle(p, to);
-    else {
-      p.climb = null;
-      enter(p, 'ground');
+    if (up) {
+      // step a little further onto the ledge so we don't slide back off (round any tree / block there)
+      const hl2 = Math.hypot(n.x, n.z) || 1;
+      const rx2 = n.z / hl2;
+      const rz2 = -n.x / hl2;
+      for (const side of [0, 0.45, -0.45, 0.9, -0.9]) {
+        const to = { x: fx - (n.x / hl2) * 0.45 + rx2 * side, z: fz - (n.z / hl2) * 0.45 + rz2 * side };
+        to.y = support(world, to.x, to.z, fy + T.step).h;
+        if (to.y > fy + T.step + 0.3 || blockAt(world, to.x, to.y + 0.02, to.z, 0.3) || trunkAt(world, to.x, to.y + 0.02, to.z, 0.3)) continue;
+        startMantle(p, to, { x: fx, y: fy, z: fz, nx: n.x / hl2, nz: n.z / hl2 });
+        return;
+      }
+      // nowhere to stand: just stand up where we are
     }
+    p.climb = null;
+    p.regrabT = 0.3;
+    enter(p, 'ground');
   }
+}
+
+// while climbing rock, a block's face comes up in front of us: switch onto it
+function grabBoxFrom(world, p, b) {
+  const dx = p.pos.x - b.x;
+  const dz = p.pos.z - b.z;
+  const lx = dx * b.cos - dz * b.sin;
+  const lz = dx * b.sin + dz * b.cos;
+  // the face we're in front of
+  const ox = Math.abs(lx) - b.hx;
+  const oz = Math.abs(lz) - b.hz;
+  if (ox < -0.05 && oz < -0.05) return false; // somehow inside it
+  const fx = ox >= oz ? Math.sign(lx) || 1 : 0;
+  const fz = fx ? 0 : Math.sign(lz) || 1;
+  const n = faceNormal(b, fx, fz);
+  if (n.x * p.climb.n.x + n.z * p.climb.n.z < 0.5) return false; // not facing us
+  if (p.pos.y >= b.y + b.hy - 0.4) return false;
+  const save = { ...p.pos };
+  p.climb = { kind: 'box', box: b, fx, fz, n, jumpT: 0, moving: false };
+  snapToFace(p);
+  if (blockAt(world, p.pos.x, p.pos.y + 0.1, p.pos.z, 0.3, b) || groundHeight(p.pos.x, p.pos.z) > p.pos.y + 0.6) {
+    Object.assign(p.pos, save);
+    p.climb = { kind: 'terrain', n: smoothNormal(p.pos.x, p.pos.z, 0.75, { x: 0, y: 0, z: 0 }), jumpT: 0, moving: false };
+    return false;
+  }
+  eased(p, save.x, save.y, save.z);
+  p.yaw = Math.atan2(n.x, n.z);
+  p.events.push({ type: 'grab' });
+  return true;
 }
 
 function climbBox(world, p, dt, vs, vu) {
   const c = p.climb;
-  const b = c.box;
-  // along the face: "right" when facing the wall
   const n = c.n;
-  const rx = n.z;
-  const rz = -n.x;
-  p.pos.x += rx * vs * dt;
-  p.pos.z += rz * vs * dt;
+  const ox = p.pos.x;
+  const oy = p.pos.y;
+  const oz = p.pos.z;
+  // along the face: "right" when facing the wall
+  p.pos.x += n.z * vs * dt;
+  p.pos.z += -n.x * vs * dt;
   p.pos.y += vu * dt;
-  snapToFace(p);
+  const over = snapToFace(p);
   c.moving = Math.abs(vs) + Math.abs(vu) > 0.05;
-  const top = b.y + b.hy;
-  // hands over the top edge: pull up
-  if (p.pos.y + T.height * 0.55 > top && vu > 0) {
-    const to = { x: p.pos.x - n.x * (T.radius + 0.45), z: p.pos.z - n.z * (T.radius + 0.45) };
-    to.y = top;
-    startMantle(p, to);
-    return;
+  // past the side edge: round the corner (or just stop at the edge)
+  if (over * vs > 0 && Math.abs(over) > 0.004 && c.jumpT <= 0 && wrapCorner(world, p, Math.sign(vs))) return;
+  // bumping into another block (or a tree)?
+  const other = blockAt(world, p.pos.x, p.pos.y + 0.1, p.pos.z, 0.3, c.box, T.height - 0.15);
+  if (other || trunkAt(world, p.pos.x, p.pos.y + 0.1, p.pos.z, 0.25)) {
+    if (!(other && vu > 0 && climbOnto(world, p, other))) {
+      p.pos.x = ox;
+      p.pos.y = oy;
+      p.pos.z = oz;
+      c.moving = false;
+      if (c.jumpT > 0) c.jumpT = 0;
+    }
   }
-  // feet back on the ground
-  const g = support(world, p.pos.x + n.x * 0.05, p.pos.z + n.z * 0.05, p.pos.y);
-  if (p.pos.y <= g.h + 0.02 && vu <= 0) {
+  const b = c.box;
+  const top = b.y + b.hy;
+  // hands over the top edge: pull up (if there's room to stand up there)
+  if (p.pos.y + T.height * 0.55 > top && vu > 0) {
+    const to = boxLedgeSpot(world, p, b);
+    if (to) {
+      startMantle(p, to, { x: p.pos.x - c.n.x * FACE_OFF, y: top, z: p.pos.z - c.n.z * FACE_OFF, nx: c.n.x, nz: c.n.z });
+      return;
+    }
+    // no room up there: maybe another block sits on top, flush with ours (battlements) - climb on up it
+    for (const o of world.boxes) {
+      if (o === b || Math.abs(o.y - o.hy - top) > 0.3) continue;
+      if (Math.abs(p.pos.x - o.x) > o.r + 1 || Math.abs(p.pos.z - o.z) > o.r + 1) continue;
+      if (climbOnto(world, p, o, 0.35)) return;
+    }
+    // otherwise hang on just below the top
+    p.pos.y = Math.min(p.pos.y, top - T.height * 0.55);
+    c.moving = false;
+  }
+  // feet back on the ground (only when climbing down: hanging still at the bottom is fine)
+  const g = support(world, p.pos.x + c.n.x * 0.05, p.pos.z + c.n.z * 0.05, p.pos.y);
+  if (p.pos.y <= g.h + 0.02 && vu < 0) {
     p.pos.y = g.h;
     p.climb = null;
+    p.regrabT = 0.3;
     enter(p, 'ground');
+    return;
   }
-  if (p.pos.y < b.y - b.hy) letGo(p, 0.4);
+  if (p.pos.y < g.h) p.pos.y = g.h;
+  // feet below the bottom of a raised block (a beam): step down onto what holds it up,
+  // or just hang from it until the hands reach its bottom edge
+  const bot = b.y - b.hy;
+  if (p.pos.y < bot - 0.05 && vu < 0 && climbDownOnto(world, p)) return;
+  const lowest = bot - T.height;
+  if (p.pos.y < lowest && vu < 0) {
+    p.pos.y = lowest;
+    c.moving = false;
+  }
 }
 
-function startMantle(p, to) {
-  p.mantle = { from: { ...p.pos }, to, t: 0 };
+// edge = where the hands go: the lip of the ledge { x, y, z, nx, nz }
+function startMantle(p, to, edge) {
+  p.mantle = { from: { ...p.pos }, to, t: 0, edge };
   p.climb = null;
   enter(p, 'mantle');
   p.events.push({ type: 'mantle' });
@@ -796,7 +1169,9 @@ function stepMantle(world, p, dt) {
   if (m.t >= 1) {
     p.mantle = null;
     p.vel.x = p.vel.y = p.vel.z = 0;
+    const oy = p.pos.y;
     p.pos.y = support(world, p.pos.x, p.pos.z, p.pos.y + T.step).h;
+    eased(p, p.pos.x, oy, p.pos.z);
     enter(p, 'ground');
   }
 }
@@ -804,7 +1179,9 @@ function stepMantle(world, p, dt) {
 // ---------------- swim ----------------
 function startSwim(p) {
   enter(p, 'swim');
+  const oy = p.pos.y;
   p.pos.y = SEA - 1.05;
+  if (Math.abs(oy - p.pos.y) < 1) eased(p, p.pos.x, oy, p.pos.z);
   p.vel.y = 0;
   p.vel.x *= 0.4;
   p.vel.z *= 0.4;
@@ -825,7 +1202,7 @@ function stepSwim(world, p, dt, wx, wz, mag) {
   const hit = collideObstacles(world, p, wx, wz);
   p.pos.y = SEA - 1.05;
   // swim into a cliff = grab it
-  if (mag > 0.3 && canGrab(p)) {
+  if (mag > 0.3 && inp.ay > 0.3 && canGrab(p)) {
     if (hit && hit.into > 0.55 && grabBox(p, hit)) return;
     if (wall && wall.into > 0.55) {
       const wn = smoothNormal(wall.tx, wall.tz, 0.75, { x: 0, y: 0, z: 0 });
@@ -835,7 +1212,9 @@ function stepSwim(world, p, dt, wx, wz, mag) {
   // shallow enough to stand?
   const g = support(world, p.pos.x, p.pos.z, SEA);
   if (SEA - g.h < T.swimDepth - 0.15) {
+    const oy = p.pos.y;
     p.pos.y = g.h;
+    eased(p, p.pos.x, oy, p.pos.z);
     p.vel.y = 0;
     enter(p, 'ground');
   }
@@ -850,6 +1229,8 @@ export function placePlayer(world, p, x, z) {
   p.climb = null;
   p.mantle = null;
   p.state = 'ground';
+  p.lift = p.pos.y - groundHeight(x, z);
+  p.smooth.x = p.smooth.y = p.smooth.z = 0;
   p.stamina = p.staminaMax;
   p.winded = false;
   p.health = T.health.max;

@@ -473,6 +473,16 @@ if (TEST) {
       Object.assign(prev, player.pos);
       rig.snap(player.pos);
     },
+    // run the game forward while paused (frame-by-frame photos of moves)
+    advance(sec) {
+      const n = Math.round(sec / DT);
+      for (let i = 0; i < n; i++) {
+        simStep();
+        hero.update(player, player.pos, DT);
+      }
+      Object.assign(prev, player.pos);
+      Object.assign(draw, player.pos);
+    },
     cam(px, py, pz, lx, ly, lz) {
       camOverride = px === undefined ? null : { pos: new Vector3(px, py, pz), look: new Vector3(lx, ly, lz) };
     },
