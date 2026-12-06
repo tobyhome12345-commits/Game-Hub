@@ -16,6 +16,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash2 } from '../core/noise.js';
 import { START, SPOTS } from '../core/terrain.js';
+import { SIGNS } from '../core/world.js';
 
 const C = (hex) => new Color(hex); // already linear
 const PAL = {
@@ -160,11 +161,6 @@ function barrel(b) {
 }
 
 // ---------- the signpost: a pole with arrow boards pointing at places ----------
-const SIGNS = [
-  { name: 'The Old Watch', spot: 'watch' },
-  { name: 'Mirror Lake', spot: 'lake' },
-  { name: 'The Needle', spot: 'needle' },
-];
 function signTexture() {
   const cv = document.createElement('canvas');
   cv.width = 512;

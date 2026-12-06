@@ -16,6 +16,15 @@ import { attachTrunks } from '../js/core/plants.js';
 import { createPlayer, stepPlayer, placePlayer, TUNING } from '../js/core/player.js';
 import { groundHeight, smoothNormal, START, SEA, cliffZ } from '../js/core/terrain.js';
 import { mulberry32 as rng } from '../js/core/noise.js';
+import { propPush, capTop } from '../js/core/colliders.js';
+
+const PO = { nx: 0, nz: 0 };
+// how deep a body at p is inside a wild thing (tree trunk, bush, rock, log, stump, campfire)
+function depthIn(t, p) {
+  if (t.stand) return p.pos.y < t.top - 0.1 ? propPush(t, p.pos.x, p.pos.z, p.pos.y + 0.15, TUNING.radius, PO) : 0;
+  if (t.round && p.pos.y > t.top - t.round) return capTop(t, p.pos.x, p.pos.z, TUNING.radius) - p.pos.y; // feet in its soft top
+  return p.pos.y < t.y + t.h && p.pos.y + TUNING.height > t.y ? propPush(t, p.pos.x, p.pos.z, p.pos.y, TUNING.radius, PO) : 0;
+}
 
 const world = createWorld();
 attachTrunks(world);
@@ -87,7 +96,8 @@ function watcher(p, tag) {
       if (Math.abs(ddx) > b.r + 1 || Math.abs(ddz) > b.r + 1) continue;
       const lx = ddx * b.cos - ddz * b.sin;
       const lz = ddx * b.sin + ddz * b.cos;
-      const inX = b.hx - Math.abs(lx);
+      const hx = b.roof ? b.roof.w * (1 - (p.pos.y + 0.1 - b.roof.y0) / b.roof.h) : b.hx; // the tent narrows
+      const inX = hx - Math.abs(lx);
       const inZ = b.hz - Math.abs(lz);
       if (inX > 0.05 && inZ > 0.05 && p.pos.y > b.y - b.hy + 0.05 && p.pos.y < b.y + b.hy - 0.1) {
         flag('inside', `${where} ${p.state} in ${b.kind}#${b.id} by ${r2(Math.min(inX, inZ))}`);
@@ -95,11 +105,9 @@ function watcher(p, tag) {
       }
     }
     for (const tr of world.trunks(p.pos.x, p.pos.z)) {
-      const d = Math.hypot(p.pos.x - tr.x, p.pos.z - tr.z);
-      const pen = tr.r + TUNING.radius - d;
-      const vertical = tr.stand ? p.pos.y < tr.top - 0.1 : p.pos.y < tr.y + tr.h && p.pos.y + TUNING.height > tr.y;
-      if (pen > 0.12 && vertical && p.state !== 'swim' && p.time > 0.1) {
-        flag('inside', `${where} ${p.state} in ${tr.stand ? 'rock/log' : 'tree'} by ${r2(pen)}`);
+      const pen = depthIn(tr, p);
+      if (pen > 0.12 && p.state !== 'swim' && p.time > 0.1) {
+        flag('inside', `${where} ${p.state} in ${tr.kind} by ${r2(pen)}` + (VERBOSE ? ` @${r2(tr.x)},${r2(tr.z)} me ${r2(p.pos.x)},${r2(p.pos.y)},${r2(p.pos.z)} top ${r2(tr.top)} ground ${r2(groundHeight(p.pos.x, p.pos.z))}` : ''));
         break;
       }
     }
@@ -263,25 +271,32 @@ for (let lx = -160; lx <= 200; lx += 12) {
   for (let i = 0; i < 60 * 6; i++) step({ ax: 0, ay: -1, camYaw: 0 });
 }
 
-// ---------- 4. walking along / over logs, rocks and stumps ----------
+// ---------- 4. walking into / over every kind of wild thing: logs, rocks, stumps, bushes, trees, the campfire ----------
 let propRuns = 0;
+const propKinds = {};
 {
   const seen = new Set();
-  for (let gx = -200; gx <= 200; gx += 20) {
-    for (let gz = -200; gz <= 200; gz += 20) {
-      for (const t of world.trunks(START.x + gx, START.z + gz)) {
-        if (!t.stand) continue;
+  const spots = [[world.camp.fire.x, world.camp.fire.z]];
+  for (let gx = -420; gx <= 420; gx += 15) for (let gz = -420; gz <= 420; gz += 15) spots.push([START.x + gx, START.z + gz]);
+  for (const [sx, sz] of spots) {
+    {
+      for (const t of [...world.trunks(sx, sz)]) {
         const key = `${Math.round(t.x * 10)},${Math.round(t.z * 10)}`;
-        if (seen.has(key) || propRuns > 400) continue;
+        if (seen.has(key) || (propKinds[t.kind] || 0) >= (t.kind === 'tree' ? 50 : 90)) continue;
         seen.add(key);
-        for (const ang of [0, 1.3, 2.6, 3.9, 5.2]) {
-          const x = t.x + Math.sin(ang) * 3;
-          const z = t.z + Math.cos(ang) * 3;
+        propKinds[t.kind] = (propKinds[t.kind] || 0) + 1;
+        for (let a = 0; a < 8; a++) {
+          const ang = (a / 8) * Math.PI * 2 + 0.2;
+          const dist = t.br + 1.6;
+          const x = t.x + Math.sin(ang) * dist;
+          const z = t.z + Math.cos(ang) * dist;
           if (groundHeight(x, z) < SEA + 0.2) continue;
+          // start on walkable ground with no cliff between us and it (this part tests the props)
+          if (smoothNormal(x, z, 0.75).y < 0.75 || Math.abs(groundHeight(x, z) - groundHeight(t.x, t.z)) > 1.6) continue;
           const yaw = Math.atan2(x - t.x, z - t.z); // facing the prop
           const p = fresh(x, z, yaw);
           propRuns++;
-          const step = watcher(p, `prop ${r2(t.x)},${r2(t.z)} r=${r2(t.r)} top+${r2(t.top - t.y)} from ${ang}`);
+          const step = watcher(p, `${t.kind} ${r2(t.x)},${r2(t.z)} size ${r2(t.br)} top+${r2(t.top - t.y)} from ${r2(ang)}`);
           for (let i = 0; i < 60 * 2.5; i++) step({ ax: 0, ay: 1, camYaw: yaw, sprint: i % 2 === 0 });
           for (let i = 0; i < 60 * 1; i++) step({ ax: 0, ay: 1, camYaw: yaw, jump: i === 5 });
         }
@@ -326,7 +341,7 @@ for (let r = 0; r < FUZZ_RUNS; r++) {
   }
 }
 
-console.log(`face climbs ${faceRuns}  corner runs ${cornerRuns}  cliff climbs ${cliffRuns}  prop walks ${propRuns}  fuzz ${FUZZ_RUNS}×${FUZZ_SECS}s`);
+console.log(`face climbs ${faceRuns}  corner runs ${cornerRuns}  cliff climbs ${cliffRuns}  prop walks ${propRuns} ${JSON.stringify(propKinds)}  fuzz ${FUZZ_RUNS}×${FUZZ_SECS}s`);
 console.log('face climb endings:', JSON.stringify(outcomes));
 console.log('cliff climb endings:', JSON.stringify(cliffEnds));
 console.log('PROBLEMS', JSON.stringify(problems));

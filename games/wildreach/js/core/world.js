@@ -8,8 +8,16 @@
 // =============================================================
 
 import { heightAt, groundHeight, START, SPOTS, cliffZ } from './terrain.js';
+import { cylCollider } from './colliders.js';
 
 const L = (lx, lz) => ({ x: START.x + lx, z: START.z + lz });
+
+// the camp signpost's arrow boards (top to bottom) and the places they point at
+export const SIGNS = [
+  { name: 'The Old Watch', spot: 'watch' },
+  { name: 'Mirror Lake', spot: 'lake' },
+  { name: 'The Needle', spot: 'needle' },
+];
 
 function block(list, { x, z, w, h, d, yaw = 0, sink = 0.5, y = null, kind = 'stone', climb = true }) {
   const hx = w / 2;
@@ -31,6 +39,7 @@ function block(list, { x, z, w, h, d, yaw = 0, sink = 0.5, y = null, kind = 'sto
 
 export function createWorld() {
   const boxes = [];
+  const props = []; // round solid things that aren't blocks (same shapes as the wild ones, see colliders.js)
 
   // ---- the Waystone: a ring of standing stones around a rune pillar ----
   const ws = L(SPOTS.waystone.x, SPOTS.waystone.z);
@@ -142,7 +151,10 @@ export function createWorld() {
     const c = Math.cos(cy);
     const s = Math.sin(cy);
     const at2 = (ox, oz) => ({ x: cp.x + ox * c + oz * s, z: cp.z - ox * s + oz * c });
-    block(boxes, { ...at2(0, -3.5), w: 2.2, h: 1.65, d: 2.8, yaw: cy, kind: 'tent', sink: 0.05, climb: false });
+    const tent = block(boxes, { ...at2(0, -3.5), w: 2.2, h: 1.65, d: 2.8, yaw: cy, kind: 'tent', sink: 0.05, climb: false });
+    // an A-frame: the canvas slopes from the ridge (along the tent) down to the ground on both sides,
+    // so its top is a steep roof (you slide off), not a flat table
+    tent.roof = { y0: tent.y - tent.hy + 0.05, h: 1.58, w: 1.07 };
     block(boxes, { ...at2(2.15, 0.45), w: 1.7, h: 0.45, d: 0.42, yaw: cy + Math.PI / 2 + 0.25, kind: 'bench', sink: 0.05 });
     block(boxes, { ...at2(-2.05, 0.95), w: 1.7, h: 0.45, d: 0.42, yaw: cy + Math.PI / 2 - 0.35, kind: 'bench', sink: 0.05 });
     const crate = block(boxes, { ...at2(2.55, -2.45), w: 0.8, h: 0.8, d: 0.8, yaw: cy + 0.2, kind: 'crate', sink: 0.03 });
@@ -150,9 +162,19 @@ export function createWorld() {
     block(boxes, { ...at2(3.35, -1.45), w: 0.6, h: 0.6, d: 0.6, yaw: cy - 0.3, kind: 'crate', sink: 0.03 });
     block(boxes, { ...at2(-2.45, -2.3), w: 0.7, h: 0.95, d: 0.7, yaw: cy, kind: 'barrel', sink: 0.03 });
     const sign = block(boxes, { ...at2(3.7, 2.7), w: 0.24, h: 2.7, d: 0.24, yaw: cy, kind: 'sign', sink: 0.3, climb: false });
+    // its arrow boards stick out at head height: each one is solid too (thin boxes)
+    const ground = sign.y - sign.hy + 0.3;
+    SIGNS.forEach((sg, i) => {
+      const t = L(SPOTS[sg.spot].x, SPOTS[sg.spot].z);
+      const ang = Math.atan2(-(t.z - sign.z), t.x - sign.x); // the board's +x points at the place
+      const y = ground + 2.18 - i * 0.27;
+      block(boxes, { x: sign.x + Math.cos(ang) * 0.53, z: sign.z - Math.sin(ang) * 0.53, w: 0.96, h: 0.24, d: 0.07, yaw: ang, y: y - 0.12, kind: 'board', climb: false });
+    });
     const f = at2(0, 0.25);
     camp.fire = { x: f.x, y: groundHeight(f.x, f.z), z: f.z };
     camp.sign = sign;
+    // the campfire: a ring of stones with burning logs. Solid, but not a place to stand
+    props.push(cylCollider('fire', f.x, camp.fire.y - 0.05, f.z, 0.8, 0.65, false, 0.42));
   }
 
   // ---- the five Sky Shards ----
@@ -179,6 +201,7 @@ export function createWorld() {
     spawn,
     tower,
     camp,
-    trunks: null, // set by the plants module (tree trunks you bump into)
+    props,
+    trunks: null, // set by the plants module: everything solid out in the wild near a spot (+ props)
   };
 }

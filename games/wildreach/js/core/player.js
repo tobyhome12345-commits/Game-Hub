@@ -21,6 +21,7 @@
 // =============================================================
 
 import { groundHeight, groundNormal, smoothNormal, SEA } from './terrain.js';
+import { propTop, propPush, crownRadius, capTop } from './colliders.js';
 
 export const TUNING = {
   radius: 0.35,
@@ -93,6 +94,8 @@ export function createPlayer(world, x, z) {
     climb: null, // { kind: 'terrain' | 'box', n: {x,y,z}, box, u, jumpT, moving }
     mantle: null, // { from, to, t }
     airTime: 0,
+    onProp: null, // the rock / log / stump you stand on (you follow it down its side)
+    under: null, // the block / rock / log under you last step (null = the land)
     lift: 0, // how high above the bare ground we stand (on a block or a rock)
     coyote: -9, // when we last walked off an edge
     jumpBuf: -9, // when jump was pressed just before landing
@@ -109,34 +112,63 @@ export function createPlayer(world, x, z) {
 // ---------------------------------------------------------------
 const nTmp2 = { x: 0, y: 1, z: 0 };
 const nTmp = { x: 0, y: 1, z: 0 };
-function support(world, x, z, feetY) {
+const UP = { x: 0, y: 1, z: 0 };
+const PAD = 0.25; // how far past your centre your feet reach onto a rock / log / stump
+const PO = { nx: 0, nz: 0 }; // scratch: the way out of a prop
+
+// the tent is an A-frame: its height at local lx (across the ridge), its half-width at height y
+const roofTop = (b, lx) => b.roof.y0 + b.roof.h * Math.max(0, 1 - Math.abs(lx) / b.roof.w);
+const roofHalf = (b, y) => b.roof.w * (1 - (y - b.roof.y0) / b.roof.h);
+function roofNormal(b, x, z) {
+  const lx = (x - b.x) * b.cos - (z - b.z) * b.sin;
+  const k = (Math.sign(lx) || 1) * (b.roof.h / b.roof.w);
+  const l = Math.hypot(k, 1);
+  return { x: (k * b.cos) / l, y: 1 / l, z: (-k * b.sin) / l };
+}
+
+// `on` = the rock / log you're standing on right now: you keep following it down its side
+function support(world, x, z, feetY, on = null) {
   let h = groundHeight(x, z);
   let box = null;
+  let prop = null;
   for (const b of world.boxes) {
     if (Math.abs(x - b.x) > b.r + 0.5 || Math.abs(z - b.z) > b.r + 0.5) continue;
-    const top = b.y + b.hy;
-    if (top > feetY + T.step || top <= h) continue;
+    let top = b.y + b.hy;
+    if (top <= h) continue;
     const dx = x - b.x;
     const dz = z - b.z;
     const lx = dx * b.cos - dz * b.sin;
     const lz = dx * b.sin + dz * b.cos;
+    if (b.roof) {
+      // the tent's canvas: only right under your centre (it's steep, you'll slide off it)
+      if (Math.abs(lz) > b.hz || Math.abs(lx) >= b.roof.w) continue;
+      top = roofTop(b, lx);
+      if (top > feetY + T.step || top <= h) continue;
+      h = top;
+      box = b;
+      continue;
+    }
+    if (top > feetY + T.step) continue;
     const pad = T.radius * 0.85; // your feet reach about as far as your body
     if (Math.abs(lx) <= b.hx + pad && Math.abs(lz) <= b.hz + pad) {
       h = top;
       box = b;
     }
   }
-  // tops of rocks, stumps and fallen logs
+  // tops of rocks (domes), logs and stumps: the highest bit right under your feet.
+  // Bushes and the campfire have a soft round top: you can land on it, then you slide off
   if (world.trunks) {
     for (const t of world.trunks(x, z)) {
-      if (!t.stand || t.top > feetY + T.step || t.top <= h) continue;
-      const dx = x - t.x;
-      const dz = z - t.z;
-      const rr = t.r + T.radius * 0.85; // your feet reach about as far as your body
-      if (dx * dx + dz * dz <= rr * rr) h = t.top;
+      if ((!t.stand && !t.round) || t.top <= h || (t !== on && t.top > feetY + T.step)) continue; // too tall to step onto from here
+      const top = t.stand ? propTop(t, x, z, PAD) : capTop(t, x, z, T.radius);
+      if (top > h && top <= feetY + T.step) {
+        h = top;
+        prop = t;
+        box = null;
+      }
     }
   }
-  return { h, box };
+  return { h, box, prop };
 }
 
 // a ruin block that a body (radius r, feet at y, `h` tall) at (x, z) would overlap (skip = ignore this one)
@@ -149,19 +181,30 @@ function blockAt(world, x, y, z, r, skip = null, h = T.height - 0.1) {
     if (y + h <= b.y - b.hy || y >= b.y + b.hy - 0.03) continue;
     const lx = dx * b.cos - dz * b.sin;
     const lz = dx * b.sin + dz * b.cos;
-    const ox = Math.max(0, Math.abs(lx) - b.hx);
+    let hx = b.hx;
+    let rr = r;
+    if (b.roof) {
+      hx = roofHalf(b, y + 0.1); // the tent narrows toward its ridge
+      if (hx <= 0) continue;
+      if (y > b.roof.y0 + 0.15) rr = Math.min(r, 0.05);
+    }
+    const ox = Math.max(0, Math.abs(lx) - hx);
     const oz = Math.max(0, Math.abs(lz) - b.hz);
-    if (ox * ox + oz * oz < r * r) return b;
+    if (ox * ox + oz * oz < rr * rr) return b;
   }
   return null;
 }
-// a tree trunk (or the side of a rock / log) that a body would overlap
+// a tree trunk, bush (or the side of a rock / log) that a body (radius r, feet at y) would overlap
 function trunkAt(world, x, y, z, r) {
   if (!world.trunks) return null;
   for (const t of world.trunks(x, z)) {
-    if (t.stand ? y >= t.top - 0.05 : y > t.y + t.h || y + T.height < t.y) continue;
-    const rr = t.r + r;
-    if ((x - t.x) ** 2 + (z - t.z) ** 2 < rr * rr) return t;
+    if (t.stand) {
+      if (y >= t.top - 0.05) continue;
+      if (propPush(t, x, z, y + 0.05, r, PO) > 0) return t;
+    } else {
+      if (y > t.y + t.h || y + T.height < t.y) continue;
+      if (propPush(t, x, z, y, r, PO) > 0) return t;
+    }
   }
   return null;
 }
@@ -233,19 +276,26 @@ function collideObstacles(world, p, mvx, mvz) {
     const bot = b.y - b.hy;
     const top = b.y + b.hy;
     if (feet >= top - 0.05 || feet + T.height <= bot) continue;
-    if (feet > top - T.step && p.state === 'ground') continue; // we'll step up onto it
+    let hx = b.hx;
+    let rb = r;
+    if (b.roof) {
+      // the tent: an A-frame that narrows toward the ridge. Up on the canvas only your feet count
+      hx = roofHalf(b, feet + 0.1);
+      if (hx <= 0) continue;
+      if (feet > b.roof.y0 + 0.15) rb = 0.05;
+    } else if (feet > top - T.step && p.state === 'ground') continue; // we'll step up onto it
     const lx = dx * b.cos - dz * b.sin;
     const lz = dx * b.sin + dz * b.cos;
-    const cx = clamp(lx, -b.hx, b.hx);
+    const cx = clamp(lx, -hx, hx);
     const cz = clamp(lz, -b.hz, b.hz);
     let ox = lx - cx;
     let oz = lz - cz;
     let d = Math.hypot(ox, oz);
-    if (d >= r) continue;
+    if (d >= rb) continue;
     let face;
     if (d < 1e-6) {
       // centre inside the block: leave by the nearest side
-      const px = b.hx - Math.abs(lx);
+      const px = hx - Math.abs(lx);
       const pz = b.hz - Math.abs(lz);
       if (px < pz) {
         ox = Math.sign(lx) || 1;
@@ -262,7 +312,7 @@ function collideObstacles(world, p, mvx, mvz) {
       oz /= d;
       face = { ox, oz };
     }
-    const push = r - d;
+    const push = rb - d;
     // back to world space
     const wx = face.ox * b.cos + face.oz * b.sin;
     const wz = -face.ox * b.sin + face.oz * b.cos;
@@ -278,26 +328,50 @@ function collideObstacles(world, p, mvx, mvz) {
     const flat = Math.abs(face.ox) < 1e-6 || Math.abs(face.oz) < 1e-6; // a side, not a corner
     if (!hit || into > hit.into) hit = { box: b, nx: wx, nz: wz, into, flat, lx: lx, lz: lz };
   }
-  // tree trunks (round, not climbable)
+  // things out in the wild (see colliders.js): tree trunks and big bushes block you; rocks, logs and
+  // stumps block you too unless you can step up onto them. Tree crowns only matter while you fly.
   if (world.trunks) {
-    for (const t of world.trunks(p.pos.x, p.pos.z)) {
-      if (feet > t.y + t.h || feet + T.height < t.y - 1) continue;
-      // rocks / logs: on top of it, or low enough to step up
-      if (t.stand && (feet >= t.top - 0.05 || (feet > t.top - T.step && p.state === 'ground'))) continue;
-      const dx = p.pos.x - t.x;
-      const dz = p.pos.z - t.z;
-      const d = Math.hypot(dx, dz);
-      const min = r + t.r;
-      if (d >= min || d < 1e-6) continue;
-      // walking into it never gets you deeper than one step; a deep overlap only happens when you
-      // drop in from above (into a tree), so slide out of that over a few steps instead of jumping
-      const push = Math.min(min - d, 0.16);
-      p.pos.x += (dx / d) * push;
-      p.pos.z += (dz / d) * push;
-      const vn = (p.vel.x * dx + p.vel.z * dz) / d;
-      if (vn < 0) {
-        p.vel.x -= (dx / d) * vn;
-        p.vel.z -= (dz / d) * vn;
+    const st = p.state;
+    const flying = st === 'glide' || (st === 'air' && p.vel.y < 0);
+    const near = world.trunks(p.pos.x, p.pos.z);
+    // pass 0: leafy crowns (soft), pass 1: everything hard (so the hard things always win)
+    for (let pass = flying ? 0 : 1; pass < 2; pass++) {
+      for (const t of near) {
+        let depth = 0;
+        if (pass === 0) {
+          if (t.crown0 === undefined || (st === 'air' && feet <= t.crown0 - 0.3)) continue;
+          let R = 0;
+          for (const k of [0.1, 0.9, 1.6]) R = Math.max(R, crownRadius(t, feet + k));
+          const dx = p.pos.x - t.x;
+          const dz = p.pos.z - t.z;
+          const d = Math.hypot(dx, dz);
+          if (R > 0 && d > 1e-6 && d < R + 0.25) {
+            depth = R + 0.25 - d;
+            PO.nx = dx / d;
+            PO.nz = dz / d;
+          }
+        } else if (t.stand) {
+          if (feet >= t.top - 0.05) continue; // on top of it
+          const low = t.top <= feet + T.step; // low enough to step up onto
+          if (low && st === 'ground') continue;
+          // a low one only stops your feet (you'll land on it); a tall one stops your whole body
+          depth = low ? propPush(t, p.pos.x, p.pos.z, feet + 0.05, PAD, PO) : propPush(t, p.pos.x, p.pos.z, feet - 0.1, r, PO);
+        } else {
+          if (feet > t.y + t.h || feet + T.height < t.y - 1) continue;
+          // (a bush's round top pushes you up and off it: standing on it, you're right on its surface)
+          depth = propPush(t, p.pos.x, p.pos.z, t.round ? feet + 0.02 : feet, r, PO);
+        }
+        if (depth <= 0) continue;
+        // walking into something never gets you deeper than one step; a deep overlap only happens when
+        // you drop in from above (into a tree crown), so slide out of that over a few steps
+        const push = Math.min(depth, 0.16);
+        p.pos.x += PO.nx * push;
+        p.pos.z += PO.nz * push;
+        const vn = p.vel.x * PO.nx + p.vel.z * PO.nz;
+        if (vn < 0) {
+          p.vel.x -= PO.nx * vn;
+          p.vel.z -= PO.nz * vn;
+        }
       }
     }
   }
@@ -311,7 +385,7 @@ function moveFlat(world, p, dx, dz, airborne = false) {
     if (Math.abs(dx) < 1e-7 && Math.abs(dz) < 1e-7) break;
     const nx = p.pos.x + dx;
     const nz = p.pos.z + dz;
-    const s = support(world, nx, nz, p.pos.y);
+    const s = support(world, nx, nz, p.pos.y, p.state === 'ground' ? p.onProp : null);
     const rise = s.h - p.pos.y;
     let blocked = false;
     let n = null;
@@ -562,6 +636,7 @@ function enter(p, state) {
   const from = p.state;
   p.state = state;
   if (state === 'ground') p.lift = p.pos.y - groundHeight(p.pos.x, p.pos.z);
+  else p.onProp = null;
   if (state === 'air') {
     p.airTime = 0;
     p.fallPeak = p.pos.y;
@@ -654,11 +729,25 @@ function faceToward(p, x, z, dt, rate = T.turn) {
   p.yaw += wrap(want - p.yaw) * Math.min(1, rate * dt);
 }
 
+// on a bush's soft top: a "too steep" slope that tips you off outward
+function offTop(t, p) {
+  let dx = p.pos.x - t.x;
+  let dz = p.pos.z - t.z;
+  let d = Math.hypot(dx, dz);
+  if (d < 0.05) {
+    dx = -Math.sin(p.yaw);
+    dz = -Math.cos(p.yaw);
+    d = 1;
+  }
+  return { x: (dx / d) * 0.8, y: 0.6, z: (dz / d) * 0.8 };
+}
+
 // ---------------- ground ----------------
 function stepGround(world, p, dt, wx, wz, mag) {
   const inp = p.input;
-  const sup = support(world, p.pos.x, p.pos.z, p.pos.y + 0.05);
-  const n = sup.box ? { x: 0, y: 1, z: 0 } : groundNormal(p.pos.x, p.pos.z, { x: 0, y: 1, z: 0 });
+  const sup = support(world, p.pos.x, p.pos.z, p.pos.y + 0.05, p.onProp);
+  // on a block, rock or log: flat (the tent roof: steep); on the land: the slope
+  const n = sup.box ? (sup.box.roof ? roofNormal(sup.box, p.pos.x, p.pos.z) : UP) : sup.prop ? (sup.prop.stand ? UP : offTop(sup.prop, p)) : groundNormal(p.pos.x, p.pos.z, { x: 0, y: 1, z: 0 });
   const steep = n.y < T.walkable;
 
   // deep water? start swimming
@@ -743,14 +832,16 @@ function stepGround(world, p, dt, wx, wz, mag) {
   }
 
   // stick to the ground (walking downhill), or start falling off a ledge
-  const s2 = support(world, p.pos.x, p.pos.z, p.pos.y + 0.05);
+  const s2 = support(world, p.pos.x, p.pos.z, p.pos.y + 0.05, p.onProp);
+  p.onProp = s2.prop;
   const drop = p.pos.y - s2.h;
   // how far down we may "stick" this step: off a block / rock edge, a little hop down is fine;
   // on bare ground, only as steep as you can walk (run off anything steeper and you fly);
   // sliding down a slope sticks unless it's a near-vertical cliff (then you fall)
   const hmove = Math.hypot(p.pos.x - x0, p.pos.z - z0);
   const offLedge = p.lift > 0.05 || s2.box;
-  const glue = offLedge ? 0.7 : steep ? (smoothNormal(p.pos.x, p.pos.z, 0.75, nTmp2).y > T.cliff ? hmove * 2.4 + 0.06 : 0.06) : hmove * 1.8 + 0.08;
+  // (sliding off a bush's soft top you slide down its side to the ground)
+  const glue = p.under && p.under.round ? 1.6 : offLedge ? 0.7 : steep ? (smoothNormal(p.pos.x, p.pos.z, 0.75, nTmp2).y > T.cliff ? hmove * 2.4 + 0.06 : 0.06) : hmove * 1.8 + 0.08;
   if (drop > glue) {
     p.vel.y = 0;
     enter(p, 'air');
@@ -759,9 +850,16 @@ function stepGround(world, p, dt, wx, wz, mag) {
   }
   // stepping up onto / down off a block or a rock is a sudden jump in height (the ground itself is
   // smooth): let the renderer ease just that jump
-  const lift = s2.h - groundHeight(p.pos.x, p.pos.z);
-  const jump = lift - p.lift;
-  p.lift = lift;
+  // what's under us: the land, a block, or a rock / log. Stepping from one onto another is a jump
+  // the renderer eases; on a block or rock, a drop steeper than a slope you could walk is eased too
+  // (following the bare land is never eased: it's smooth already)
+  const src = s2.box || s2.prop || null;
+  const dy = s2.h - p.pos.y;
+  let jump = 0;
+  if (src !== p.under) jump = dy;
+  else if (src) jump = dy - clamp(dy, -hmove * 1.2, hmove * 1.2);
+  p.under = src;
+  p.lift = s2.h - groundHeight(p.pos.x, p.pos.z);
   p.pos.y = s2.h;
   if (Math.abs(jump) > 0.06) eased(p, p.pos.x, p.pos.y - jump, p.pos.z);
   p.vel.y = 0;
@@ -850,7 +948,8 @@ function verticalAndLand(world, p, dt) {
     return;
   }
   const s = support(world, p.pos.x, p.pos.z, p.pos.y + Math.max(0.05, -p.vel.y * dt + 0.05));
-  if (p.pos.y <= s.h) {
+  // (a rock / log / bush top is only landed on from above, not while still jumping up past its edge)
+  if (p.pos.y <= s.h && !(s.prop && p.vel.y > 0)) {
     // bare rock this steep is a cliff face, not a floor: scrape down it instead of "landing"
     if (s.h - groundHeight(p.pos.x, p.pos.z) < 0.01) {
       const sn = smoothNormal(p.pos.x, p.pos.z, 0.75, nTmp2);
@@ -884,6 +983,8 @@ function verticalAndLand(world, p, dt) {
     p.vel.y = 0;
     const wasGlide = p.state === 'glide';
     enter(p, 'ground');
+    p.onProp = s.prop;
+    p.under = s.box || s.prop || null;
     p.events.push({ type: 'land', impact, glide: wasGlide });
     if (!wasGlide && impact > T.fall.safe) hurt(p, (impact - T.fall.safe) * T.fall.perMps, 'fall');
   }
@@ -1230,6 +1331,8 @@ export function placePlayer(world, p, x, z) {
   p.mantle = null;
   p.state = 'ground';
   p.lift = p.pos.y - groundHeight(x, z);
+  p.onProp = null;
+  p.under = null;
   p.smooth.x = p.smooth.y = p.smooth.z = 0;
   p.stamina = p.staminaMax;
   p.winded = false;

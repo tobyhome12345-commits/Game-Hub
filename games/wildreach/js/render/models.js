@@ -12,11 +12,10 @@ import {
   BufferGeometry, Float32BufferAttribute, CylinderGeometry, IcosahedronGeometry, ConeGeometry, SphereGeometry, OctahedronGeometry, Color, Vector3, Matrix4,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { simplex2, hash2 } from '../core/noise.js';
+import { simplex2, hash2, n3 } from '../core/noise.js';
 
 const C = (hex) => new Color(hex); // already linear
 const tmp = new Color();
-const n3 = (x, y, z, s) => simplex2(x + z * 0.71, y - z * 0.37, s) * 0.6 + simplex2(y * 1.3 + x * 0.4, z * 1.3, s + 7) * 0.4;
 
 // make non-indexed + paint with fn(p, n, out) -> out (a Color)
 function paint(geo, fn) {
@@ -516,5 +515,7 @@ export const SCATTER_RANGE = [240, 85, 300, 55, 150, 110, 55, 110, 130, 75];
 export const SCATTER_LOD = [[30, 110], [28, 999], [40, 130], [999, 999], [40, 999], [30, 999], [999, 999], [30, 999], [35, 999], [26, 999]];
 // wind: [from height (m), strength]
 export const SCATTER_SWAY = [[0.2, 0.03], [0.1, 0.09], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0.2, 0.08], [0.1, 0.025], [0.05, 0.12]];
+// walking through: [how far (m) it leans away from the hero, model height that bends fully] (0 = solid, doesn't bend)
+export const SCATTER_BEND = [[0.28, 1.0], [0.4, 0.55], [0, 1], [0, 1], [0, 1], [0, 1], [0, 1], [0.5, 1.2], [0.18, 0.35], [0.35, 0.5]];
 // which kinds cast shadows near the hero
 export const SCATTER_CAST = [true, false, true, false, true, true, false, false, false, false];

@@ -401,6 +401,10 @@ function frame(now) {
     input.clearPresses();
     if (mode === 'paused') {
       hero.update(player, draw, 0);
+      if (camOverride) {
+        camera.position.copy(camOverride.pos);
+        camera.lookAt(camOverride.look);
+      }
     } else if (camOverride) {
       camera.position.copy(camOverride.pos);
       camera.lookAt(camOverride.look);
@@ -410,9 +414,10 @@ function frame(now) {
   // world follows the camera
   const cp = camera.position;
   terrain.update(cp.x, cp.y, cp.z);
-  flora.update(cp, mode === 'play' ? draw : cp, time);
+  const inGame = mode === 'play' || mode === 'paused'; // (paused: the hero is still standing there)
+  flora.update(cp, inGame ? draw : cp, time);
   camp.update(time, renderer.domElement.height);
-  life.update(dt, time, mode === 'play' ? draw : cp, renderer.domElement.height);
+  life.update(dt, time, inGame ? draw : cp, renderer.domElement.height);
   sky.mesh.position.copy(cp);
   sky.uniforms.time.value = time;
   water.mesh.position.set(cp.x, 0, cp.z);

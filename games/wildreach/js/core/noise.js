@@ -124,6 +124,9 @@ export function ridged(x, z, seed, octaves = 5) {
   return sum;
 }
 
+// 3D-ish noise from two 2D layers (the rock and bush models use it, and the rock collider bakes it)
+export const n3 = (x, y, z, s) => simplex2(x + z * 0.71, y - z * 0.37, s) * 0.6 + simplex2(y * 1.3 + x * 0.4, z * 1.3, s + 7) * 0.4;
+
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export function smoothstep(e0, e1, v) {

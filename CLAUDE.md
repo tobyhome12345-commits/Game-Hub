@@ -62,8 +62,17 @@
     - Every tree / scatter model is built by code in `models.js`: one vertex-coloured geometry per LOD (0 close / 1 middle / 2 far). Leafy crowns use "puffy" normals (`fn.puff`) and position-noise colour so they don't look faceted.
     - Trees: instanced per (model, LOD), LOD distances `TREE_LOD` scaled by `q.scatter`; shadow-only copies near the hero on layer 1 (the sun's shadow camera has layer 1 enabled); dithered distance fade + camera dissolve.
     - Scatter (`SCATTER` in `plants.js`: bush, fern, rock, pebbles, log, stump, mushrooms, reeds, heather, flowers) comes in 64 m tiles from the worker (`[x, y, z, scale, rot, kind, variant]`); per-kind range / LOD / sway / shadow settings are the `SCATTER_*` arrays in `models.js`. Thin double-sided plants (`SCATTER_THIN`) and grass force `normal = vNormal` so their backs aren't black.
-    - Big rocks, stumps and logs are colliders you can stand on (`stand` + `top` in `plants.js`); trees only block.
     - Grass tufts take the ground colour (`colorAt`).
+    - Small plants (ferns, reeds, heather, flowers, small bushes) bend away from the hero in the vertex shader (`SCATTER_BEND` in `models.js`, `bend` option of `natureMaterial()`).
+  - **Collision (`js/core/colliders.js`, DOM-free):** `world.trunks(x, z)` returns every solid wild thing near a point (tree + scatter colliders from `plants.js`, plus `world.props`). Shapes:
+    - `dome` (every rock): a height map baked from the SAME icosahedron + `n3` noise as `models.js rock()`, so you stand on the real stone surface.
+    - `log`: a box along the trunk with a round top; standable along its whole length.
+    - `cyl`: stumps (standable), trees (trunk = real height; the crown only pushes you while gliding/falling into it), big bushes (`s ≥ BUSH_SOLID`) and the campfire (soft round top: you land, then slide off).
+    - Big bushes keep ≥ 1.2 m gaps and stay off trails, cliffs and steep ground (placement rule in `scatterInTile`; failing ones shrink to walk-through size).
+    - Camp: the tent has a sloped `roof` (you slide off), the 3 sign boards are blocks, the campfire is a prop.
+    - `player.js`: low standable props (top ≤ feet + step) are stepped onto; `p.onProp` keeps you on the rock you stand on, `p.under` (what you stand on) decides when a height jump is eased.
+    - The camera also pulls in for trunks and rocks (`inWild` in `camera.js`).
+    - Check shapes vs models with `node games/wildreach/tools/colcheck.mjs` (ALL SHAPES MATCH); `glitch.mjs` walks into every kind from 8 directions.
   - **Hero (`render/hero.js`):** ONE SkinnedMesh with bones (hips, torso, neck, head, shoulders/elbows, hips/knees, scarf); every part (body, hood, scarf, backpack, boots…) goes in through `add(geo, bone, colour, weights)` in `buildBody()`. The Windleaf glider is a separate mesh. Arms: positive `laz`/`raz` = swing OUT (the left arm uses `-laz` on z).
     - **Planted limbs (IK):** `solveLimb()` (two-bone IK + pole) runs after the normal pose and blends over it.
       - Climbing: each hand/foot has a hold on the wall (`LIMBS`, wall coords from `setWall()`; rock holds snap onto the real surface with `onRock()`). Diagonal pairs (left hand + right foot, right hand + left foot) step in turn when a hold falls behind; the body sits 0.25 m off the wall.

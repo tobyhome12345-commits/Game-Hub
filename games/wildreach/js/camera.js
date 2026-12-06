@@ -3,6 +3,7 @@
 // =============================================================
 
 import { groundHeight, SEA } from './core/terrain.js';
+import { propTop } from './core/colliders.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -28,6 +29,18 @@ export function createCameraRig(camera, world) {
       const lx = dx * b.cos - dz * b.sin;
       const lz = dx * b.sin + dz * b.cos;
       if (Math.abs(lx) < b.hx + 0.25 && Math.abs(lz) < b.hz + 0.25 && Math.abs(y - b.y) < b.hy + 0.25) return true;
+    }
+    return false;
+  }
+
+  // is this point inside a tree trunk, rock, log or stump? (leaves and bushes are fine: they dissolve)
+  function inWild(x, y, z) {
+    if (!world.trunks) return false;
+    for (const t of world.trunks(x, z)) {
+      if (t.kind === 'bush' || t.kind === 'fire') continue;
+      if (t.stand) {
+        if (y < t.top + 0.25 && y < propTop(t, x, z, 0.2) + 0.25) return true;
+      } else if (y > t.y && y < t.top + 0.2 && (x - t.x) ** 2 + (z - t.z) ** 2 < (t.r + 0.25) ** 2) return true;
     }
     return false;
   }
@@ -72,7 +85,7 @@ export function createCameraRig(camera, world) {
       const x = rig.target.x + dirX * t;
       const y = rig.target.y + dirY * t;
       const z = rig.target.z + dirZ * t;
-      if (y < groundHeight(x, z) + 0.45 || inBlock(x, y, z)) {
+      if (y < groundHeight(x, z) + 0.45 || inBlock(x, y, z) || inWild(x, y, z)) {
         d = Math.max(0.8, t - rig.dist / steps);
         break;
       }

@@ -21,11 +21,12 @@ import {
 import { TREE_TILE, GRASS_TILE, SCATTER } from '../core/plants.js';
 import { hash2 } from '../core/noise.js';
 import {
-  pine, oak, birch, SCATTER_MODELS, SCATTER_THIN, SCATTER_RANGE, SCATTER_LOD, SCATTER_SWAY, SCATTER_CAST,
+  pine, oak, birch, SCATTER_MODELS, SCATTER_THIN, SCATTER_RANGE, SCATTER_LOD, SCATTER_SWAY, SCATTER_CAST, SCATTER_BEND,
 } from './models.js';
 
 // one shared look for all nature: Lambert + wind sway + distance fade + a little glow
-function natureMaterial(u, { swayFrom = 1.6, sway = 0.022, fadeFar = 0, dissolve = 0, glow = 0.12, thin = false } = {}) {
+// bend = how far (m) plants lean away from the hero walking through them; bendH = model height that bends fully
+function natureMaterial(u, { swayFrom = 1.6, sway = 0.022, fadeFar = 0, dissolve = 0, glow = 0.12, thin = false, bend = 0, bendH = 1 } = {}) {
   const m = new MeshLambertMaterial({ vertexColors: true, side: thin ? DoubleSide : FrontSide });
   const own = {
     swayFrom: { value: swayFrom },
@@ -33,16 +34,19 @@ function natureMaterial(u, { swayFrom = 1.6, sway = 0.022, fadeFar = 0, dissolve
     fadeFar: { value: fadeFar },
     dissolve: { value: dissolve },
     glow: { value: glow },
+    bend: { value: bend },
+    bendH: { value: bendH },
   };
   m.userData.u = own;
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, own, { time: u.time, focus: u.focus });
+    Object.assign(s.uniforms, own, { time: u.time, focus: u.focus, playerPos: u.playerPos });
     s.vertexShader = s.vertexShader
       .replace(
         'void main() {',
         `uniform float time;
         uniform vec3 focus;
-        uniform float swayFrom, swayAmt, fadeFar;
+        uniform vec3 playerPos;
+        uniform float swayFrom, swayAmt, fadeFar, bend, bendH;
         varying float vFade;
         void main() {`,
       )
@@ -56,6 +60,22 @@ function natureMaterial(u, { swayFrom = 1.6, sway = 0.022, fadeFar = 0, dissolve
           transformed.x += sin(time * 1.3 + ip.x * 0.31 + ip.z * 0.17) * sway * gust;
           transformed.z += cos(time * 1.05 + ip.z * 0.27) * sway * 0.7 * gust;
           vFade = fadeFar > 0.0 ? 1.0 - smoothstep(fadeFar * 0.8, fadeFar, length(ip.xz - focus.xz)) : 1.0;
+          // walking through: leaves and stems lean away from the hero (worked out in the plant's own
+          // space, so it follows its turn and size)
+          if (bend > 0.0) {
+            mat3 im = mat3(instanceMatrix);
+            float s2 = dot(im[0], im[0]);
+            float sc = sqrt(s2);
+            vec3 lp = (transpose(im) * (playerPos - ip)) / s2;
+            vec2 d = transformed.xz - lp.xz;
+            float dl = length(d) + 0.0001;
+            float reach = 0.8 / sc;
+            float hf = clamp(position.y / bendH, 0.0, 1.0);
+            float near = (1.0 - smoothstep(reach * 0.3, reach, dl)) * (1.0 - smoothstep(1.0, 1.9, abs(playerPos.y - ip.y)));
+            float push = near * hf * bend / sc;
+            transformed.xz += d / dl * push;
+            transformed.y -= push * 0.45 * hf;
+          }
         }`,
       );
     s.fragmentShader = s.fragmentShader
@@ -78,7 +98,7 @@ function natureMaterial(u, { swayFrom = 1.6, sway = 0.022, fadeFar = 0, dissolve
     // thin leaves: light both sides the same (no dark backs)
     if (thin) s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  normal = normalize(vNormal);');
   };
-  m.customProgramCacheKey = () => `wr-nature-v1${thin ? 't' : ''}`;
+  m.customProgramCacheKey = () => `wr-nature-v2${thin ? 't' : ''}${bend > 0 ? 'b' : ''}`;
   return m;
 }
 
@@ -227,7 +247,8 @@ export function createFlora({ worker, detailMap }) {
   // ---------- scatter: bushes, ferns, rocks, logs, flowers… ----------
   const scatter = SCATTER.map((name, k) => {
     const [from, amt] = SCATTER_SWAY[k];
-    const mat = natureMaterial(u, { swayFrom: from, sway: amt, fadeFar: SCATTER_RANGE[k], glow: 0.08, thin: SCATTER_THIN[k] });
+    const [bend, bendH] = SCATTER_BEND[k];
+    const mat = natureMaterial(u, { swayFrom: from, sway: amt, fadeFar: SCATTER_RANGE[k], glow: 0.08, thin: SCATTER_THIN[k], bend, bendH });
     const tinted = name !== 'rock' && name !== 'pebbles'; // stones keep their own colours
     const lods = [0, 1, 2].map((lod) => {
       const m = instanced(SCATTER_MODELS[k](lod), mat, lod === 0 ? 1500 : 6000, { tint: tinted, receive: lod === 0 });

@@ -50,7 +50,8 @@ for (let r = 0; r < RUNS; r++) {
     for (const b of world.boxes) {
       const dx = px - b.x, dz = pz - b.z;
       const lx = dx * b.cos - dz * b.sin, lz = dx * b.sin + dz * b.cos;
-      const inX = b.hx - Math.abs(lx), inZ = b.hz - Math.abs(lz);
+      const hx = b.roof ? b.roof.w * (1 - (py + 0.1 - b.roof.y0) / b.roof.h) : b.hx; // the tent is an A-frame
+      const inX = hx - Math.abs(lx), inZ = b.hz - Math.abs(lz);
       if (inX > 0.12 && inZ > 0.12 && py > b.y - b.hy + 0.05 && py < b.y + b.hy - 0.1) { bump('inside a block', { r, t: +t.toFixed(2), st: p.state, kind: b.kind, inX: +inX.toFixed(2), inZ: +inZ.toFixed(2) }); break; }
     }
     // stuck: pushing hard but not moving for 6 s (not climbing-in-place, not winded)

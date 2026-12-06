@@ -18,7 +18,7 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash2, simplex2 } from '../core/noise.js';
 
 // camp props are boxes too, but camp.js draws those
-export const CAMP_KINDS = new Set(['tent', 'crate', 'barrel', 'bench', 'sign']);
+export const CAMP_KINDS = new Set(['tent', 'crate', 'barrel', 'bench', 'sign', 'board']);
 
 const C = (hex) => new Color(hex); // already linear
 const PAL = {
