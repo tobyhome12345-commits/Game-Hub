@@ -9,6 +9,7 @@ const _q = new Quaternion();
 const _t = new Vector3();
 const _d = new Vector3();
 const _pp = new Vector3();
+const _pa = new Vector3();
 const _du = new Vector3();
 const _df = new Vector3();
 const _w = new Vector3();
@@ -20,7 +21,9 @@ const _z = new Vector3();
 // so the point `b` below `lower` reaches `target` (world). `pole` = world direction the elbow /
 // knee should poke out to; bend = +1 for elbows (forearm swings forward), -1 for knees.
 // w blends from the current pose (0) to the IK pose (1).
-export function solveLimb(upper, lower, a, b, target, pole, bend, w) {
+// `alt` (optional) = a second pole used when the limb points almost straight along `pole`
+// (then `pole` says nothing about which way to bend, and the elbow / knee would flip).
+export function solveLimb(upper, lower, a, b, target, pole, bend, w, alt) {
   _inv.copy(upper.parent.matrixWorld).invert();
   _t.copy(target).applyMatrix4(_inv).sub(upper.position); // shoulder / hip -> target, in the parent's frame
   const len = _t.length();
@@ -29,6 +32,16 @@ export function solveLimb(upper, lower, a, b, target, pole, bend, w) {
   const L = Math.min((a + b) * 0.999, Math.max(Math.abs(a - b) + 0.02, len));
   _pp.copy(pole).transformDirection(_inv);
   _pp.addScaledVector(_d, -_pp.dot(_d));
+  const pl = _pp.length();
+  if (alt && pl < 0.45) {
+    _pa.copy(alt).transformDirection(_inv);
+    _pa.addScaledVector(_d, -_pa.dot(_d));
+    const al = _pa.length();
+    if (al > 1e-4) {
+      const k = Math.min(1, Math.max(0, (0.45 - pl) / 0.3));
+      _pp.addScaledVector(_pa, (k * k * (3 - 2 * k) * 0.45) / al);
+    }
+  }
   if (_pp.lengthSq() < 1e-8) _pp.set(0, 0, 1).addScaledVector(_d, -_d.z);
   _pp.normalize();
   const ca = Math.min(1, Math.max(-1, (a * a + L * L - b * b) / (2 * a * L)));
@@ -47,6 +60,32 @@ export function solveLimb(upper, lower, a, b, target, pole, bend, w) {
   _q.setFromRotationMatrix(_m);
   upper.quaternion.slerp(_q, w);
   lower.rotation.x += (bend * ang - lower.rotation.x) * w;
+}
+
+// Joints can only turn so fast: each bone's rotation may change by at most `max` radians per
+// call; whatever is left of a sudden jump becomes a quick swing instead of a pop.
+export function makeLimiter(bones) {
+  const prev = bones.map(() => new Quaternion());
+  let ok = false;
+  return {
+    apply(max) {
+      for (let i = 0; i < bones.length; i++) {
+        const q = bones[i].quaternion;
+        if (ok) {
+          const ang = prev[i].angleTo(q);
+          if (ang > max) {
+            _q.copy(q);
+            q.copy(prev[i]).slerp(_q, max / ang);
+          }
+        }
+        prev[i].copy(q);
+      }
+      ok = true;
+    },
+    reset() {
+      ok = false;
+    },
+  };
 }
 
 // ---------- feet ----------
@@ -72,4 +111,36 @@ export function flatAnkle(hp, kn, n, max = 0.9) {
 export function levelFoot(hp, kn, ft, n, w, extra) {
   const a = w > 0.001 ? flatAnkle(hp, kn, n) * FLAT.ok : 0;
   ft.rotation.set(a * w + extra, 0, 0);
+}
+
+// ---------- hands ----------
+const _hx = new Vector3();
+const _hy = new Vector3();
+const _hz = new Vector3();
+const _hm = new Matrix4();
+const _hq = new Quaternion();
+const _pq = new Quaternion();
+const _one = new Quaternion();
+
+// Turn a wrist so the palm faces `into` (world) with the fingers pointing along `fingers`
+// (world), blended by w, but never bending the wrist more than `max` radians. side = -1 left
+// hand, +1 right (the palm faces the body in the rest pose: +x for the left hand, -x for the right).
+// The arm's matrices must be up to date (call shoulder.updateMatrixWorld(true) after arm IK).
+export function orientHand(wr, side, into, fingers, w, max = 1.2) {
+  if (w < 0.002) return;
+  _hx.copy(into).multiplyScalar(-side).normalize();
+  _hy.copy(fingers).addScaledVector(_hx, -fingers.dot(_hx));
+  if (_hy.lengthSq() < 1e-6) return;
+  _hy.normalize().negate(); // the fingers point down the bone (-y)
+  _hz.crossVectors(_hx, _hy);
+  _hm.makeBasis(_hx, _hy, _hz);
+  _hq.setFromRotationMatrix(_hm);
+  wr.parent.matrixWorld.decompose(_kp, _pq, _ks);
+  _hq.premultiply(_pq.invert()); // world -> the forearm's frame
+  const ang = 2 * Math.acos(Math.min(1, Math.abs(_hq.w)));
+  if (ang > max) {
+    _pq.copy(_hq);
+    _hq.copy(_one).slerp(_pq, max / ang);
+  }
+  wr.quaternion.slerp(_hq, w);
 }

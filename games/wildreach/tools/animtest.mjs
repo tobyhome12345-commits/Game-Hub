@@ -93,7 +93,10 @@ function scenario(name, sec, input, opts = {}) {
           const fmt = (e) => `${f2(e.x)},${f2(e.y)},${f2(e.z)}`;
           r.snapBone = `${boneList[j].name} (${p.state}, t=${(i * DT).toFixed(2)}) ${fmt(e0)} -> ${fmt(e1)}`;
         }
-        if (d > 0.5) r.snaps++;
+        if (d > 0.5) {
+          r.snaps++;
+          if (VERBOSE && r.snaps <= 10) console.log(`    pop ${name} t=${(i * DT).toFixed(2)} ${boneList[j].name} ${f2(d)} rad (${p.state})`);
+        }
       }
     }
     boneList.forEach((b, j) => prevQ[j].copy(b.quaternion));
@@ -269,7 +272,7 @@ const sinkMax = Math.max(0, ...ALL.filter((r) => !r.stress).map((r) => r.sinkMax
 const sinkStress = Math.max(0, ...ALL.filter((r) => r.stress).map((r) => r.sinkMax));
 console.log(`feet in the ground (> 3 cm): ${sink} of ${footFrames} foot-frames, deepest ${f2(sinkMax)} m (stress tests ${f2(sinkStress)} m)${flag(sink <= footFrames * 0.01 && sinkMax < 0.12 && sinkStress < 0.3, 'sinking')}`);
 console.log(`idle feet floating (> 5 cm): ${float} frames${flag(float <= 3, 'floating')}`);
-console.log(`climb holds: median ${f2(med(allHolds))} m${flag(med(allHolds) < 0.03, 'hands / feet off their holds')}`);
+console.log(`climb holds: median ${f2(med(allHolds))} m, p90 ${f2(pct(allHolds, 0.9))} m${flag(med(allHolds) < 0.03 && pct(allHolds, 0.9) < 0.1, 'hands / feet off their holds')}`);
 console.log(`joint pops (> 0.5 rad in a frame): ${snaps}${flag(snaps <= 2, 'pops')}`);
 console.log(`NaN frames: ${bad}${flag(bad === 0, 'broken skeleton')}`);
 console.log(`hero.update: median ${med(allCost).toFixed(3)} ms, p99 ${pct(allCost, 0.99).toFixed(3)} ms${flag(med(allCost) < 0.2, 'too slow')}`);

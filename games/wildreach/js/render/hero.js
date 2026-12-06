@@ -11,7 +11,7 @@ import { Group, Vector3 } from 'three';
 import { SEA, groundHeight } from '../core/terrain.js';
 import { TUNING, footing } from '../core/player.js';
 import { buildBody, leafGlider } from './heroBody.js';
-import { solveLimb, levelFoot } from './heroIK.js';
+import { solveLimb, levelFoot, makeLimiter, orientHand } from './heroIK.js';
 import { Spring, Motion, makeBlink, makeBreath, rng } from './heroAnim.js';
 import { createGait } from './heroGait.js';
 
@@ -47,7 +47,7 @@ export function createHero(world) {
   const PACK_Y = B.pack.position.y;
 
   const glider = leafGlider();
-  glider.position.set(0, 2.04, 0);
+  glider.position.set(0, 1.94, 0); // the bar sits just within reach of the raised hands
   glider.scale.setScalar(0.001);
   glider.visible = false;
   root.add(glider);
@@ -57,8 +57,9 @@ export function createHero(world) {
   // lw / rw = wrist bend (palm-ward +), lf / rf = finger curl, lt / rt = toes up (+) / pointed (-),
   // flat = how much the feet lie flat on the ground, chestX = upper-back hunch (+ forward)
   // hipYaw = pelvis twist, shift = hips sideways over the planted foot
+  // headY = look left (+) / right, legZ = both legs swing sideways (dangling)
   const names = ['bob', 'lean', 'roll', 'twist', 'lx', 'rx', 'lk', 'rk', 'lax', 'rax', 'laz', 'raz', 'le', 're', 'headX', 'glide', 'scarf',
-    'lw', 'rw', 'lf', 'rf', 'lt', 'rt', 'flat', 'chestX', 'hipYaw', 'shift'];
+    'lw', 'rw', 'lf', 'rf', 'lt', 'rt', 'flat', 'chestX', 'hipYaw', 'shift', 'headY', 'legZ'];
   const REST = { lf: 0.45, rf: 0.45, lw: 0.1, rw: 0.1, flat: 1 }; // relaxed hands, feet flat
   for (const n of names) J[n] = REST[n] || 0;
   J.pitch = 0;
@@ -89,6 +90,8 @@ export function createHero(world) {
   let handT = 0; // hand-down landing
   let handW = 0;
   const handAt = new Vector3();
+  // arms and legs never turn faster than ~26 rad/s (a sudden new target becomes a quick swing)
+  const limbLimit = makeLimiter([B.shL, B.elL, B.wrL, B.shR, B.elR, B.wrR, B.hpL, B.knL, B.hpR, B.knR]);
   let br = { b: 0, effort: 0, pant: 0 };
   let phase = 0;
   let swimPhase = 0;
@@ -123,11 +126,19 @@ export function createHero(world) {
     L.cur = new Vector3(); // where the hand / foot is now (world)
     L.from = new Vector3(); // where its current step started
     L.pole = new Vector3(0, 0, 1); // which way the elbow / knee points (world)
+    L.alt = new Vector3(1, 0, 0); // ...when the limb lines up with `pole`
     L.step = 0; // 0 = holding on; otherwise how far through a step (0..1)
     L.dur = 0.2;
     L.air = false; // nothing to hold (feet below a beam)
+    L.lip = false; // a hand curled over the top edge
   }
   let ikArms = 0; // how much the planted-hands pose wins over the normal one
+  let ikGlide = 0; // hands on the glider bar
+  let wpLip = false; // (set by wallPoint)
+  const dangle = new Spring(26, 2.6); // feet hanging under a beam swing like a pendulum
+  const legSwing = new Spring(16, 2.4); // ...and under the glider
+  const _c = new Vector3();
+  const _f = new Vector3();
   let ikLegs = 0;
   let lastPair = 1;
   let wasLeap = false;
@@ -193,6 +204,7 @@ export function createHero(world) {
     }
     out.copy(wall.W).addScaledVector(wall.r, s).addScaledVector(wall.u, v);
     if (wall.kind === 'terrain') onRock(out, wall.n);
+    wpLip = lip;
     if (lip) {
       out.addScaledVector(wall.n, -0.08);
       out.y += 0.035;
@@ -206,10 +218,17 @@ export function createHero(world) {
     return out.set(0, L.arm ? -0.3 : -0.44, 0).applyMatrix4(lower.matrixWorld);
   }
 
+  // elbows point down, out and away from the wall; knees out, up and in. `alt` takes over when
+  // the limb lines up with the pole (a hand hanging straight down, a foot straight out sideways)
   function setPoles(n, r, u) {
     for (const L of LIMBS) {
-      if (L.arm) L.pole.set(0, 0, 0).addScaledVector(u, -0.9).addScaledVector(r, L.side * 0.45).addScaledVector(n, 0.35);
-      else L.pole.set(0, 0, 0).addScaledVector(r, L.side * 0.6).addScaledVector(n, -0.3).addScaledVector(u, 0.35);
+      if (L.arm) {
+        L.pole.set(0, 0, 0).addScaledVector(u, -0.9).addScaledVector(r, L.side * 0.45).addScaledVector(n, 0.35);
+        L.alt.set(0, 0, 0).addScaledVector(r, L.side).addScaledVector(n, 0.6);
+      } else {
+        L.pole.set(0, 0, 0).addScaledVector(r, L.side * 0.6).addScaledVector(n, -0.3).addScaledVector(u, 0.35);
+        L.alt.set(0, 0, 0).addScaledVector(n, -1).addScaledVector(u, 0.4);
+      }
     }
   }
 
@@ -222,7 +241,7 @@ export function createHero(world) {
         endPoint(L, L.from);
         L.cur.copy(L.from);
         L.step = 1e-3;
-        L.dur = L.arm ? 0.13 : 0.2;
+        L.dur = L.arm ? 0.22 : 0.26;
       }
       wasLeap = false;
     }
@@ -243,7 +262,7 @@ export function createHero(world) {
       for (const L of LIMBS) {
         L.from.copy(L.cur);
         L.step = 1e-3;
-        L.dur = L.arm ? 0.1 : 0.15;
+        L.dur = L.arm ? 0.14 : 0.18;
       }
     }
     const sp = Math.hypot(cv.s, cv.v);
@@ -276,7 +295,7 @@ export function createHero(world) {
       } else if (need[0] > 0 || need[1] > 0) pick = need[0] >= need[1] ? 0 : 1;
       if (pick >= 0) {
         lastPair = pick;
-        const dur = moving ? Math.min(0.22, Math.max(0.1, 0.3 / sp)) : 0.2;
+        const dur = moving ? Math.min(0.26, Math.max(0.15, 0.36 / sp)) : 0.22;
         for (const L of LIMBS) {
           if (L.pair !== pick || L.air) continue;
           if (!moving) {
@@ -290,11 +309,14 @@ export function createHero(world) {
         }
       }
     }
-    // move the stepping ones (and let dangling feet hang)
+    // move the stepping ones (and let dangling feet hang, swinging as we shuffle sideways)
+    const sw = dangle.step(Math.max(-0.35, Math.min(0.35, -cv.s * 0.22)) + Math.sin(time * 2.3) * 0.03, dt);
     for (const L of LIMBS) {
       L.air = wallPoint(L.s + ds * LEAD, L.v + dv * LEAD, L.arm, _a);
+      L.lip = L.arm && wpLip;
       if (L.air) {
         L.step = 0;
+        _a.addScaledVector(wall.r, sw).addScaledVector(wall.n, Math.abs(sw) * 0.3);
         L.cur.lerp(_a, 1 - Math.exp(-dt * 10));
         continue;
       }
@@ -375,8 +397,36 @@ export function createHero(world) {
       ikArms += (wa - ikArms) * k;
       ikLegs += (wl - ikLegs) * k;
     }
-    if (ikArms > 0.002) for (const L of LIMBS) if (L.arm) solveLimb(L.bone.sh, L.bone.el, 0.285, 0.3, L.cur, L.pole, 1, ikArms);
-    if (ikLegs > 0.002) for (const L of LIMBS) if (!L.arm) solveLimb(L.bone.hp, L.bone.kn, 0.445, 0.44, L.cur, L.pole, -1, ikLegs);
+    if (ikArms > 0.002) for (const L of LIMBS) if (L.arm) solveLimb(L.bone.sh, L.bone.el, 0.285, 0.3, L.cur, L.pole, 1, ikArms, L.alt);
+    if (ikLegs > 0.002) for (const L of LIMBS) if (!L.arm) solveLimb(L.bone.hp, L.bone.kn, 0.445, 0.44, L.cur, L.pole, -1, ikLegs, L.alt);
+    // palms flat on the wall, fingers up (or hooked over the top edge); worn-out arms tremble
+    if (ikArms > 0.002 && p.state === 'climb') {
+      const tired = p.staminaMax ? smooth(0.55, 1, 1 - p.stamina / p.staminaMax) : 0;
+      for (const L of LIMBS) {
+        if (!L.arm) continue;
+        if (tired > 0 && L.step === 0) L.bone.el.rotation.x += Math.sin(time * 43 + L.side * 1.7) * 0.05 * tired;
+        L.bone.sh.updateMatrixWorld(true);
+        if (L.lip) orientHand(L.bone.wr, L.side, _a.set(0, -1, 0), _b.copy(wall.n).negate(), ikArms);
+        else orientHand(L.bone.wr, L.side, _a.copy(wall.n).negate(), wall.u, ikArms * (L.step > 0 ? 0.6 : 1));
+      }
+    }
+    // gliding: both hands on the bar (they reach up as the leaf unfolds)
+    const gw = p.state === 'glide' ? 1 : 0;
+    ikGlide = snap ? gw : ikGlide + (gw - ikGlide) * (1 - Math.exp(-dt * 10));
+    const gk = ikGlide * Math.min(1, J.glide);
+    if (gk > 0.002 && glider.visible) {
+      glider.updateMatrixWorld(true);
+      _f.set(0, 0, -1).transformDirection(root.matrixWorld); // forward
+      for (const L of LIMBS) {
+        if (!L.arm) continue;
+        _a.set(L.side * 0.2, -0.035, 0.015).applyMatrix4(glider.matrixWorld);
+        _b.set(L.side, -0.35, 0.55).transformDirection(root.matrixWorld); // elbows out and back
+        _c.set(L.side, 0, 0).transformDirection(root.matrixWorld);
+        solveLimb(L.bone.sh, L.bone.el, 0.285, 0.3, _a, _b, 1, gk, _c);
+        L.bone.sh.updateMatrixWorld(true);
+        orientHand(L.bone.wr, L.side, _f, UP, gk);
+      }
+    }
   }
 
   function pose(p, dt) {
@@ -606,14 +656,21 @@ export function createHero(world) {
       }
       rate = 18;
     } else if (st === 'glide') {
+      // hanging from the bar (the hands are put on it after the pose): legs dangle and swing out
+      // in turns, lag back when we speed up; the body banks into turns and tips with speed
       T.lax = T.rax = 2.95;
       T.laz = 0.16;
       T.raz = -0.16;
       T.le = T.re = -0.12;
-      T.lx = 0.25 + Math.sin(time * 2.1) * 0.12;
-      T.rx = -0.05 + Math.sin(time * 2.1 + 1.4) * 0.12;
-      T.lk = T.rk = 0.35;
-      T.lean = -0.18;
+      const lagBack = Math.max(-0.35, Math.min(0.35, -acc.z * 0.05));
+      T.lx = 0.25 + Math.sin(time * 2.1) * 0.12 + lagBack;
+      T.rx = -0.05 + Math.sin(time * 2.1 + 1.4) * 0.12 + lagBack;
+      T.lk = 0.35 + Math.max(0, Math.sin(time * 2.1 + 0.6)) * 0.15;
+      T.rk = 0.35 + Math.max(0, Math.sin(time * 2.1 + 2.0)) * 0.15;
+      T.legZ = legSwing.step(Math.max(-0.45, Math.min(0.45, turn * 0.22)), dt);
+      T.lean = -0.08 - 0.1 * smooth(6, 13, sp);
+      T.headX = 0.15 + 0.1 * smooth(6, 13, sp); // look ahead, not at the ground
+      T.headY = Math.max(-0.4, Math.min(0.4, turn * 0.25)); // ...and into the turn
       T.roll = Math.max(-0.5, Math.min(0.5, -turn * 0.28));
       T.glide = 1;
       T.scarf = 1.3;
@@ -637,35 +694,71 @@ export function createHero(world) {
       T.le = T.re = -0.6;
       T.lx = T.rx = 0.55;
       T.lk = T.rk = 1.0;
-      // look where we're going; sway towards the hand that's holding on
+      // look where we're going (at the hand that's reaching); sway towards the hand that's holding on
       T.headX = 0.25 + Math.max(-0.5, Math.min(0.3, cv.v * 0.14));
       let busy = -1;
-      for (const L of LIMBS) if (L.step > 0) busy = L.pair;
+      let reach = null;
+      for (const L of LIMBS) {
+        if (L.step > 0) busy = L.pair;
+        if (L.arm && L.step > 0) reach = L;
+      }
+      if (reach) {
+        T.headY = reach.side < 0 ? 0.32 : -0.32;
+        T.headX += 0.12;
+      }
       T.roll = busy < 0 ? 0 : busy === 0 ? 0.05 : -0.05;
       T.twist = -T.roll * 0.8;
+      T.shift = busy < 0 ? 0 : busy === 0 ? 0.035 : -0.035;
       T.bob = 0.015 * Math.sin(time * 2.2);
       T.scarf = 0.2;
-      T.lf = T.rf = 0.95;
+      // fingers: open while reaching, gripping a hold, hooked over a top edge
+      const fing = (L) => (L.step > 0 ? 0.12 : L.lip ? 1.35 : 0.62);
+      T.lf = fing(LIMBS[0]);
+      T.rf = fing(LIMBS[1]);
       T.flat = 0;
       T.lt = T.rt = 0.15;
+      // worn out: the body sags away from the wall, head drops
+      const tired = p.staminaMax ? smooth(0.55, 1, 1 - p.stamina / p.staminaMax) : 0;
+      T.bob -= 0.06 * tired;
+      T.chestX += 0.15 * tired;
+      T.headX -= 0.25 * tired;
     } else if (st === 'swim') {
-      swimPhase += dt * (p.sprinting ? 7.5 : 4.5) * Math.min(1, 0.3 + sp / 2.7);
-      const s = Math.sin(swimPhase);
-      pitch = -1.25;
-      off.y = 0.08;
-      T.lax = 1.6 + s * 1.5;
-      T.rax = 1.6 - s * 1.5;
-      T.laz = 0.25;
-      T.raz = -0.25;
-      T.le = T.re = -0.4;
-      T.lx = Math.sin(swimPhase * 2) * 0.3;
-      T.rx = -Math.sin(swimPhase * 2) * 0.3;
-      T.lk = T.rk = 0.25;
-      T.headX = 0.9;
+      // still: tread water (upright, sculling arms, cycling legs). Moving: front crawl, rolling
+      // with each stroke, head turning to breathe, flutter kick
+      const mv = smooth(0.25, 1.2, sp);
+      swimPhase += dt * lerp(3.2, (p.sprinting ? 7.5 : 4.5) * Math.min(1, 0.3 + sp / 2.7), mv);
+      const a = swimPhase;
+      const sL = Math.sin(a);
+      const cL = Math.cos(a);
+      const recL = Math.max(0, cL); // left arm coming forward over the water
+      const recR = Math.max(0, -cL);
+      pitch = lerp(-0.1, -1.25, mv);
+      off.y = lerp(-0.3 + Math.sin(a * 2) * 0.035, 0.08 + Math.sin(a * 2) * 0.02, mv);
+      // crawl
+      const cr = {
+        lax: 1.6 + sL * 1.5, rax: 1.6 - sL * 1.5,
+        laz: 0.25 + 0.5 * recL, raz: -0.25 - 0.5 * recR,
+        le: -0.3 - 1.0 * recL, re: -0.3 - 1.0 * recR,
+        lx: Math.sin(a * 3) * 0.28, rx: -Math.sin(a * 3) * 0.28,
+        lk: 0.2 + 0.2 * Math.max(0, Math.sin(a * 3)), rk: 0.2 + 0.2 * Math.max(0, -Math.sin(a * 3)),
+      };
+      // tread water
+      const tr = {
+        lax: 0.45 + Math.sin(a) * 0.2, rax: 0.45 + Math.sin(a) * 0.2,
+        laz: 0.85 + Math.cos(a) * 0.25, raz: -0.85 - Math.cos(a) * 0.25,
+        le: -0.9 - Math.sin(a) * 0.3, re: -0.9 - Math.sin(a) * 0.3,
+        lx: 0.55 + Math.sin(a) * 0.4, rx: 0.55 - Math.sin(a) * 0.4,
+        lk: 0.9 + Math.cos(a) * 0.45, rk: 0.9 - Math.cos(a) * 0.45,
+      };
+      for (const k of Object.keys(cr)) T[k] = lerp(tr[k], cr[k], mv);
+      T.roll = 0.32 * sL * mv; // the body rolls with the stroke
+      T.headX = lerp(0.05, 0.9, mv);
+      T.headY = -0.8 * recR * recR * mv; // breathe to the right as that arm comes over
       T.scarf = 0.3;
-      T.lf = T.rf = 0.12;
+      T.lf = T.rf = lerp(0.3, 0.12, mv);
+      T.lw = T.rw = lerp(0.35 * Math.sin(a), 0.1, mv); // sculling hands
       T.flat = 0;
-      T.lt = T.rt = -0.6;
+      T.lt = T.rt = lerp(-0.2, -0.6, mv);
     } else if (st === 'down') {
       pitch = -1.45;
       off.y = 0.12;
@@ -691,8 +784,8 @@ export function createHero(world) {
     // the spine bends in two places: the twist is shared, the chest hunches and breathes
     torso.rotation.set(0, J.twist * 0.5, 0);
     chest.rotation.set(J.chestX - br.b * 0.022, J.twist * 0.5, 0);
-    legL.hp.rotation.set(J.lx, 0, 0);
-    legR.hp.rotation.set(J.rx, 0, 0);
+    legL.hp.rotation.set(J.lx, 0, J.legZ);
+    legR.hp.rotation.set(J.rx, 0, J.legZ);
     legL.kn.rotation.x = -J.lk; // knees bend backwards
     legR.kn.rotation.x = -J.rk;
     // positive laz / raz = arm swings OUT, away from the body
@@ -709,7 +802,7 @@ export function createHero(world) {
     armL.fg.rotation.set(0, 0, J.lf);
     armR.fg.rotation.set(0, 0, -J.rf);
     head.rotation.x = J.headX - J.lean * 0.5 - J.chestX * 0.6;
-    head.rotation.y = -(J.hipYaw + J.twist) * 0.8; // keep looking ahead while the body twists
+    head.rotation.y = -(J.hipYaw + J.twist) * 0.8 + J.headY; // keep looking ahead while the body twists
     neck.rotation.x = -br.b * 0.012;
     // blink (eyes squash up into the lash line), mouth drops open when puffing
     B.lids.scale.set(1, Math.max(0.06, 1 - shut * 0.94), 1 - shut * 0.4);
@@ -803,7 +896,7 @@ export function createHero(world) {
         vyaw += d * (1 - Math.exp(-dt * (p.state === 'climb' ? 14 : 20)));
       }
       root.position.set(pos.x + offE.x, pos.y + offE.y, pos.z + offE.z);
-      if (p.state === 'swim') root.position.y = Math.max(root.position.y, SEA - 1.0);
+      if (p.state === 'swim') root.position.y = Math.max(root.position.y, SEA - 1.1 + offE.y);
       root.rotation.y = vyaw;
       root.updateMatrixWorld(true);
       limbs(p, dt, snap);
@@ -823,8 +916,14 @@ export function createHero(world) {
         const gh = Math.max(pos.y - 0.4, Math.min(pos.y + 0.3, footing(world, hx, hz, pos.y + 0.05).h));
         handAt.set(hx, gh + 0.04, hz);
         _b.set(0.6, -0.2, 1).transformDirection(chest.matrixWorld);
-        solveLimb(armR.sh, armR.el, 0.285, 0.3, handAt, _b, 1, handW * 0.9);
+        _a.set(1, 0, 0.3).transformDirection(chest.matrixWorld);
+        solveLimb(armR.sh, armR.el, 0.285, 0.3, handAt, _b, 1, handW * 0.9, _a);
+        armR.sh.updateMatrixWorld(true);
+        _f.set(-Math.sin(vyaw), 0, -Math.cos(vyaw));
+        orientHand(armR.wr, 1, _a.set(0, -1, 0), _f, handW * 0.9); // palm flat on the ground
       }
+      if (snap) limbLimit.reset();
+      if (dt > 1e-5) limbLimit.apply(26 * dt);
       // springy bits: the backpack and hair bun lag behind as the body speeds up and slows down
       if (snap) {
         chestMo.reset();
