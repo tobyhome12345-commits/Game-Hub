@@ -103,7 +103,7 @@ shards.hideTaken(save.shards);
 const flora = createFlora({ worker, detailMap });
 scene.add(flora.group);
 
-const hero = createHero();
+const hero = createHero(world);
 scene.add(hero.root);
 const player = createPlayer(world, world.spawn.x, world.spawn.z);
 player.yaw = world.spawn.yaw;
@@ -491,6 +491,7 @@ if (TEST) {
       rig.yaw = yaw;
       Object.assign(prev, player.pos);
       rig.snap(player.pos);
+      hero.reset();
     },
     // run the game forward while paused (frame-by-frame photos of moves)
     advance(sec) {

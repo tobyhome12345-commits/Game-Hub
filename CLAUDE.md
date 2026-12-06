@@ -73,12 +73,19 @@
     - `player.js`: low standable props (top ≤ feet + step) are stepped onto; `p.onProp` keeps you on the rock you stand on, `p.under` (what you stand on) decides when a height jump is eased.
     - The camera also pulls in for trunks and rocks (`inWild` in `camera.js`).
     - Check shapes vs models with `node games/wildreach/tools/colcheck.mjs` (ALL SHAPES MATCH); `glitch.mjs` walks into every kind from 8 directions.
-  - **Hero (`render/hero.js`):** ONE SkinnedMesh with bones (hips, torso, neck, head, shoulders/elbows, hips/knees, scarf); every part (body, hood, scarf, backpack, boots…) goes in through `add(geo, bone, colour, weights)` in `buildBody()`. The Windleaf glider is a separate mesh. Arms: positive `laz`/`raz` = swing OUT (the left arm uses `-laz` on z).
-    - **Planted limbs (IK):** `solveLimb()` (two-bone IK + pole) runs after the normal pose and blends over it.
+  - **Hero** (`render/hero.js` poses + state logic; `heroBody.js` model; `heroIK.js` IK; `heroGait.js` feet; `heroAnim.js` springs/blink/breath; all DOM-free so `tools/animtest.mjs` runs them in Node). `createHero(world)`; call `hero.reset()` after any teleport/respawn.
+    - **Rig:** ONE SkinnedMesh, 26 bones: hips, torso, chest, neck, head, lids (blink), mouth (pant), bun, pack, scarf1/2, shoulder/elbow/wrist/fingers ×2, hip/knee/ankle ×2. Every part goes in through `add(geo, bone, colour, weights)` in `buildBody()`. The Windleaf glider is a separate mesh.
+    - **Conventions:** the body's front is -z. Positive x on hip/shoulder = limb forward; knee x = -bend, elbow x = -bend; ankle x > 0 = toes up; positive `laz`/`raz` = arms swing OUT. Negative hips x = lean forward.
+    - **Gait (`heroGait.js`):** feet are PLANTED on the ground (`footing()` from `player.js`, so rocks/logs/blocks count) or STEPPING to a landing spot, driven by a stride phase. `gaitShape(speed)` sets stride, duty, lift, toe/heel roll, width, hip height (walk → run → sprint). Heel-toe roll via `ankleAt()`. Idle = small shuffle steps when the feet drift; slide mode for `p.sliding`.
+      - The hips drop when a planted foot is out of reach (max 0.4, never folding a planted leg under 0.29 m); in a deep crouch the heel lifts (`DORSI`).
+      - Every leg joint is speed-limited (21 rad/s planted, 27 swinging), also across landings, so nothing pops.
+    - **Life:** blinking, breathing (bigger + mouth open after effort), backpack and bun springs (`Motion` = body acceleration), lean into speed-ups/slopes, winded hands-on-knees.
+    - **Jumps/landings:** running leap / standing tuck / walk-off; arm windmill on long falls, brace before impact. Landing by impact: knee dip → hand-down crouch (slow, imp > 9) → forward roll (imp > 10.5 and speed > 5).
+    - **Planted limbs (IK):** `solveLimb()` (two-bone IK + pole) runs after the normal pose and blends over it. Poles must never be parallel to the shoulder/hip → target line.
       - Climbing: each hand/foot has a hold on the wall (`LIMBS`, wall coords from `setWall()`; rock holds snap onto the real surface with `onRock()`). Diagonal pairs (left hand + right foot, right hand + left foot) step in turn when a hold falls behind; the body sits 0.25 m off the wall.
       - Mantle: hands press on `p.mantle.edge`, feet scrabble up then step onto the top.
-      - Slopes: on bare ground the feet go onto the ground under them and the hips sink (`groundFeet()`; not on blocks/props).
     - The drawn yaw and body offset are eased, so states and corners never snap. `__wr.hero.debug()` gives the holds vs. where the hands/feet really are.
+    - **Check:** `node games/wildreach/tools/animtest.mjs [--verbose]` (walk/run/sprint, stops, whip turns, slopes, jumps, drops, climbs, glide, swim, fuzz). Targets: planted-foot slide median < 0.3 m/s, feet > 3 cm in the ground on ≤ 1% of frames (deepest < 0.12 m; < 0.3 m in the stress tests), no floating idle feet, no NaN, `hero.update` < 0.2 ms. Joint pops (> 0.5 rad/frame) only remain in climbing (being fixed next).
   - **Ruins (`render/ruins.js`):** bevelled bricks over a mortar core, rough stones, fluted columns, all in ONE mesh with the terrain material. Blocks are listed in `world.js` (`world.boxes`).
   - **Camp (`render/camp.js`):** tent, benches, crates, barrel, signpost (`CAMP_KINDS`) + campfire flames / smoke / flickering light; `world.camp` holds its spot.
   - **Ruins/camp rule:** visuals may sit INSIDE a block's collision box, never stick out. Recheck with a vertex-inside-box scan after changes.

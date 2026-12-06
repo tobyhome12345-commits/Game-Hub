@@ -7,468 +7,44 @@
 //  joints toward it so changes are smooth.
 // =============================================================
 
-import {
-  Group, Mesh, MeshStandardMaterial, SphereGeometry, CylinderGeometry, BoxGeometry, TorusGeometry, BufferGeometry,
-  Float32BufferAttribute, Uint16BufferAttribute, DoubleSide, Color, Bone, Skeleton, SkinnedMesh, Vector3,
-  Matrix4, Quaternion,
-} from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { Group, Vector3 } from 'three';
 import { SEA, groundHeight } from '../core/terrain.js';
-import { TUNING } from '../core/player.js';
+import { TUNING, footing } from '../core/player.js';
+import { buildBody, leafGlider } from './heroBody.js';
+import { solveLimb, levelFoot } from './heroIK.js';
+import { Spring, Motion, makeBlink, makeBreath, rng } from './heroAnim.js';
+import { createGait } from './heroGait.js';
 
-const FACE_OFF = TUNING.radius + 0.01; // body centre distance from a block's face while climbing (as in player.js)
-
-const gliderMat = {
-  wood: new MeshStandardMaterial({ color: '#6b4a2e', roughness: 0.65 }),
-  cord: new MeshStandardMaterial({ color: '#1d1d24', roughness: 0.5 }),
-};
-function part(geo, material, x = 0, y = 0, z = 0) {
-  const m = new Mesh(geo, material);
-  m.position.set(x, y, z);
-  m.castShadow = true;
-  return m;
-}
-
-// the Windleaf: a big curved leaf held overhead
-function leafGlider() {
-  const g = new Group();
-  const NX = 28;
-  const NZ = 7;
-  const span = 1.45;
-  const pos = [];
-  const col = [];
-  const idx = [];
-  const green = new Color('#6fcf6a');
-  const edge = new Color('#3f9a55');
-  const vein = new Color('#f3d983');
-  const c = new Color();
-  for (let i = 0; i <= NX; i++) {
-    const u = (i / NX) * 2 - 1; // -1..1 across the span
-    const x = u * span;
-    const half = 0.62 * Math.pow(Math.max(0, 1 - u * u), 0.55); // leaf outline
-    for (let j = 0; j <= NZ; j++) {
-      const v = (j / NZ) * 2 - 1; // -1 (front) .. 1 (back)
-      const z = v * half + 0.12 * u * u; // tips sweep back a little
-      const y = 0.32 * (1 - u * u) - 0.06 * v * v; // arched canopy
-      pos.push(x, y, z);
-      // colour: midrib + angled veins in gold, darker edges
-      const rib = Math.abs(v) < 0.09 ? 1 : 0;
-      const vv = Math.abs(((Math.abs(u) * 3.2 + Math.abs(v) * 1.6) % 1) - 0.5) < 0.06 && Math.abs(v) < 0.85 ? 0.8 : 0;
-      c.copy(green).lerp(edge, Math.pow(Math.abs(v), 3) * 0.9);
-      c.lerp(vein, Math.max(rib, vv));
-      col.push(c.r, c.g, c.b);
-    }
-  }
-  for (let i = 0; i < NX; i++) {
-    for (let j = 0; j < NZ; j++) {
-      const a = i * (NZ + 1) + j;
-      const b = a + NZ + 1;
-      idx.push(a, b, a + 1, b, b + 1, a + 1);
-    }
-  }
-  const geo = new BufferGeometry();
-  geo.setAttribute('position', new Float32BufferAttribute(pos, 3));
-  geo.setAttribute('color', new Float32BufferAttribute(col, 3));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  const leaf = new Mesh(geo, new MeshStandardMaterial({ vertexColors: true, side: DoubleSide, roughness: 0.65 }));
-  leaf.castShadow = true;
-  leaf.position.y = 0.55;
-  g.add(leaf);
-  // the handle bar + two cords up to the leaf
-  const bar = part(new CylinderGeometry(0.02, 0.02, 0.62, 8).rotateZ(Math.PI / 2), gliderMat.wood);
-  g.add(bar);
-  for (const s of [-1, 1]) {
-    const cord = part(new CylinderGeometry(0.008, 0.008, 0.72, 4), gliderMat.cord, s * 0.31, 0.32, 0);
-    cord.rotation.z = s * -0.55;
-    g.add(cord);
-  }
-  return g;
-}
-
-// ---------------------------------------------------------------
-//  The body: ONE skinned mesh (one draw call). Every piece is
-//  built in the "rest pose" (arms and legs hanging straight) and
-//  glued to the bones; elbows and knees blend between two bones so
-//  they bend smoothly with no gaps.
-// ---------------------------------------------------------------
-const C = (hex) => new Color(hex); // three.js turns '#hex' into linear colour for us
-const COL = {
-  skin: C('#e6b08a'),
-  skinDark: C('#c98f6c'),
-  lips: C('#b0665a'),
-  eye: C('#2a1d17'),
-  brow: C('#4a2f1e'),
-  hair: C('#6a4329'),
-  hairDark: C('#4a2d1a'),
-  eyeWhite: C('#f1ece4'),
-  tunic: C('#2f8f83'),
-  tunicDark: C('#22685f'),
-  shirt: C('#e4d8bb'),
-  hood: C('#2f5f4b'),
-  scarf: C('#ec8436'),
-  scarfDark: C('#c8642a'),
-  pants: C('#4a4559'),
-  leather: C('#6b4a2e'),
-  leatherDark: C('#4a311d'),
-  sole: C('#2b231e'),
-  pack: C('#8d6b43'),
-  packDark: C('#6f5233'),
-  roll: C('#b5473d'),
-  metal: C('#c9a24a'),
-  tin: C('#9aa3a8'),
-};
 const smooth = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
+const lerp = (a, b, t) => a + (b - a) * t;
+const ROLL = 0.6; // forward roll length (s)
+const HAND = 0.5; // hand-down landing length (s)
 
-// a tube around the y axis: rings = [y, rx, rz, ox, oz], listed TOP to BOTTOM; seamless, optional caps
-function tube(rings, seg = 14, capTop = false, capBot = false) {
-  const pos = [];
-  const idx = [];
-  for (const [y, rx, rz, ox = 0, oz = 0] of rings) {
-    for (let j = 0; j < seg; j++) {
-      const a = (j / seg) * Math.PI * 2;
-      pos.push(ox + Math.sin(a) * rx, y, oz + Math.cos(a) * rz);
-    }
-  }
-  for (let i = 0; i < rings.length - 1; i++) {
-    for (let j = 0; j < seg; j++) {
-      const a = i * seg + j;
-      const b = i * seg + ((j + 1) % seg);
-      const c = (i + 1) * seg + j;
-      const d = (i + 1) * seg + ((j + 1) % seg);
-      idx.push(a, c, b, b, c, d);
-    }
-  }
-  const cap = (ri, up) => {
-    const [y, , , ox = 0, oz = 0] = rings[ri];
-    const ci = pos.length / 3;
-    pos.push(ox, y + (up ? 0.004 : -0.004), oz);
-    for (let j = 0; j < seg; j++) {
-      const a = ri * seg + j;
-      const b = ri * seg + ((j + 1) % seg);
-      if (up) idx.push(ci, a, b);
-      else idx.push(ci, b, a);
-    }
-  };
-  if (capTop) cap(0, true);
-  if (capBot) cap(rings.length - 1, false);
-  const g = new BufferGeometry();
-  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
-const ball = (rx, ry = rx, rz = rx, w = 12, h = 9) => new SphereGeometry(1, w, h).scale(rx, ry, rz);
-const rbox = (w, h, d, r) => new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2, h / 2, d / 2) * 0.99);
+const FACE_OFF = TUNING.radius + 0.01; // body centre distance from a block's face while climbing (as in player.js)
 
-function buildBody() {
-  // ---- bones (rest pose: no rotations) ----
-  const B = {};
-  const list = [];
-  const bone = (name, parent, x, y, z) => {
-    const b = new Bone();
-    b.name = name;
-    b.position.set(x, y, z);
-    if (parent) B[parent].add(b);
-    B[name] = b;
-    b.userData.i = list.length;
-    list.push(b);
-  };
-  bone('base', null, 0, 0, 0);
-  bone('hips', 'base', 0, 0.93, 0);
-  bone('torso', 'hips', 0, 0, 0);
-  bone('neck', 'torso', 0, 0.52, 0);
-  bone('head', 'neck', 0, 0.02, 0);
-  bone('shL', 'torso', -0.182, 0.45, 0);
-  bone('elL', 'shL', 0, -0.285, 0);
-  bone('shR', 'torso', 0.182, 0.45, 0);
-  bone('elR', 'shR', 0, -0.285, 0);
-  bone('hpL', 'hips', -0.092, 0, 0);
-  bone('knL', 'hpL', 0, -0.445, 0);
-  bone('hpR', 'hips', 0.092, 0, 0);
-  bone('knR', 'hpR', 0, -0.445, 0);
-  bone('scarf1', 'neck', 0.05, -0.025, 0.085);
-  bone('scarf2', 'scarf1', 0, 0, 0.2);
-  const I = (n) => B[n].userData.i;
-  const origin = (n) => {
-    const v = new Vector3();
-    for (let b = B[n]; b; b = b.parent && b.parent.isBone ? b.parent : null) v.add(b.position);
-    return v;
-  };
-
-  // ---- geometry soup ----
-  const pos = [];
-  const nor = [];
-  const col = [];
-  const si = [];
-  const sw = [];
-  const idx = [];
-  const tmp = new Color();
-  // add(geometry in the frame bone's space, frame bone, colour (Color or fn), weights fn(x,y,z) -> [[bone, w], ...])
-  function add(geo, frame, color, weights) {
-    const g = geo.index ? geo : geo;
-    if (!g.attributes.normal) g.computeVertexNormals();
-    const o = origin(frame);
-    const base = pos.length / 3;
-    const P = g.attributes.position;
-    const N = g.attributes.normal;
-    for (let i = 0; i < P.count; i++) {
-      const x = P.getX(i);
-      const y = P.getY(i);
-      const z = P.getZ(i);
-      pos.push(x + o.x, y + o.y, z + o.z);
-      nor.push(N.getX(i), N.getY(i), N.getZ(i));
-      const c = typeof color === 'function' ? color(x, y, z, tmp) : color;
-      // a touch of shading: undersides a little darker (fake ambient occlusion)
-      const ao = 0.86 + 0.14 * (N.getY(i) * 0.5 + 0.5);
-      col.push(c.r * ao, c.g * ao, c.b * ao);
-      const w = weights ? weights(x, y, z) : [[frame, 1]];
-      for (let k = 0; k < 4; k++) {
-        si.push(w[k] ? I(w[k][0]) : 0);
-        sw.push(w[k] ? w[k][1] : 0);
-      }
-    }
-    if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(base + g.index.getX(i));
-    else for (let i = 0; i < P.count; i++) idx.push(base + i);
-  }
-  const blend = (a, b, t) => (t <= 0.001 ? [[a, 1]] : t >= 0.999 ? [[b, 1]] : [[a, 1 - t], [b, t]]);
-
-  // ---- torso: tunic from the hem up to the neck ----
-  add(
-    tube([
-      [0.555, 0.05, 0.048, 0, 0.004],
-      [0.53, 0.085, 0.07, 0, 0.006],
-      [0.5, 0.145, 0.095, 0, 0.01],
-      [0.455, 0.172, 0.11, 0, 0.01],
-      [0.39, 0.178, 0.12, 0, 0.004],
-      [0.3, 0.17, 0.12, 0, 0.004],
-      [0.2, 0.158, 0.11, 0, 0.008],
-      [0.12, 0.152, 0.105, 0, 0.01],
-      [0.04, 0.16, 0.11, 0, 0.012],
-      [-0.04, 0.172, 0.12, 0, 0.012],
-      [-0.12, 0.186, 0.13, 0, 0.012],
-      [-0.175, 0.198, 0.138, 0, 0.012],
-      [-0.185, 0.18, 0.12, 0, 0.012],
-    ], 18, false, true),
-    'hips',
-    (x, y, z) => {
-      if (y < -0.15) return COL.tunicDark; // hem trim
-      if (y > 0.46 && z < -0.04 && Math.abs(x) < 0.06 + (y - 0.46) * 0.4) return COL.shirt; // v-neck
-      return COL.tunic;
-    },
-    (x, y) => blend('hips', 'torso', smooth(0.02, 0.16, y)),
-  );
-  // belt, buckle and a pouch
-  add(tube([[0.072, 0.162, 0.114, 0, 0.012], [0.07, 0.166, 0.118, 0, 0.012], [0.025, 0.168, 0.12, 0, 0.012], [0.022, 0.163, 0.115, 0, 0.012]], 18), 'hips', COL.leather, () => [['hips', 1]]);
-  add(rbox(0.05, 0.042, 0.014, 0.006).translate(0, 0.047, -0.108), 'hips', COL.metal, () => [['hips', 1]]);
-  add(rbox(0.085, 0.095, 0.05, 0.018).translate(0.16, -0.0, -0.045), 'hips', COL.leatherDark, () => [['hips', 1]]);
-  // hood resting on the shoulders, and the scarf
-  {
-    // the hood is down: a soft fold of cloth lying around the back and sides of the neck
-    // (open at the front, so it doesn't look like a ring)
-    const open = 0.55;
-    const hood = new TorusGeometry(0.1, 0.03, 8, 16, Math.PI + open * 2).rotateZ(-open).rotateX(Math.PI / 2);
-    const P = hood.attributes.position;
-    for (let i = 0; i < P.count; i++) {
-      const x = P.getX(i);
-      const y = P.getY(i);
-      const z = P.getZ(i);
-      // fuller and lower at the back, thinner toward the front tips
-      const back = Math.max(0, z) / 0.13;
-      const tip = Math.max(0, -z) / 0.06;
-      P.setXYZ(i, x * (1 + back * 0.12), y * (0.75 + back * 0.35) * (1 - tip * 0.4) - back * 0.035, z);
-    }
-    hood.computeVertexNormals();
-    add(hood.translate(0, 0.505, 0.012), 'torso', COL.hood, () => [['torso', 1]]);
-    // a cosy scarf, wrapped snug around the neck twice, with a little knot at the side
-    add(new TorusGeometry(0.053, 0.017, 8, 18).rotateX(Math.PI / 2 + 0.14).scale(1, 1.25, 1).translate(0, 0.552, 0.002), 'torso', COL.scarf, () => [['torso', 1]]);
-    add(new TorusGeometry(0.051, 0.014, 8, 18).rotateX(Math.PI / 2 - 0.1).scale(1, 1.2, 1).translate(0, 0.578, 0.004), 'torso', COL.scarfDark, () => [['torso', 1]]);
-    add(ball(0.02, 0.019, 0.017).translate(0.036, 0.545, -0.044), 'torso', COL.scarfDark, () => [['torso', 1]]);
-  }
-  // scarf tail (flaps in the wind: two bones)
-  add(
-    new BoxGeometry(0.075, 0.016, 0.4, 1, 1, 10).translate(0, 0, 0.2),
-    'scarf1',
-    (x, y, z) => (Math.floor(z * 10) % 3 === 2 ? COL.scarfDark : COL.scarf),
-    (x, y, z) => blend('scarf1', 'scarf2', smooth(0.16, 0.24, z)),
-  );
-
-  // ---- backpack ----
-  const T1 = () => [['torso', 1]];
-  add(rbox(0.28, 0.33, 0.15, 0.045).translate(0, 0.27, 0.195), 'torso', COL.pack, T1);
-  add(rbox(0.29, 0.12, 0.158, 0.035).translate(0, 0.39, 0.197), 'torso', COL.packDark, T1);
-  for (const sx of [-1, 1]) add(rbox(0.055, 0.13, 0.09, 0.02).translate(sx * 0.16, 0.2, 0.2), 'torso', COL.packDark, T1);
-  add(new CylinderGeometry(0.058, 0.058, 0.38, 14).rotateZ(Math.PI / 2).translate(0, 0.49, 0.175), 'torso', COL.roll, T1);
-  for (const sx of [-1, 1]) add(new TorusGeometry(0.061, 0.008, 5, 14).rotateY(Math.PI / 2).translate(sx * 0.11, 0.49, 0.175), 'torso', COL.leatherDark, T1);
-  add(new CylinderGeometry(0.03, 0.025, 0.05, 10).translate(0.13, 0.13, 0.285), 'torso', COL.tin, T1);
-  // shoulder straps
-  for (const sx of [-1, 1]) {
-    add(rbox(0.036, 0.25, 0.012, 0.005).rotateZ(sx * 0.06).translate(sx * 0.095, 0.33, -0.108), 'torso', COL.leatherDark, T1);
-    add(rbox(0.036, 0.012, 0.21, 0.005).translate(sx * 0.11, 0.497, 0.03), 'torso', COL.leatherDark, T1);
-  }
-
-  // ---- neck + head ----
-  add(tube([[0.13, 0.046, 0.048, 0, 0.006], [0.06, 0.047, 0.05, 0, 0.006], [-0.03, 0.052, 0.054, 0, 0.004]], 12), 'neck', COL.skin, (x, y) =>
-    blend('neck', 'head', smooth(0.02, 0.09, y)),
-  );
-  const H1 = () => [['head', 1]];
-  {
-    const skull = new SphereGeometry(1, 26, 20);
-    const P = skull.attributes.position;
-    for (let i = 0; i < P.count; i++) {
-      let x = P.getX(i);
-      let y = P.getY(i);
-      let z = P.getZ(i);
-      if (y < 0) x *= 1 - 0.3 * y * y; // narrower jaw
-      if (y < -0.4 && z < 0) z *= 0.94; // chin
-      if (z > 0) z *= 1.06; // back of the head
-      P.setXYZ(i, x * 0.093, y * 0.122, z * 0.106);
-    }
-    skull.computeVertexNormals();
-    add(skull.translate(0, 0.128, 0), 'head', COL.skin, H1);
-  }
-  for (const sx of [-1, 1]) {
-    add(ball(0.013, 0.028, 0.02, 8, 6).translate(sx * 0.091, 0.125, 0.012), 'head', COL.skinDark, H1); // ears
-    add(ball(0.0145, 0.0115, 0.007, 10, 6).translate(sx * 0.034, 0.142, -0.0955), 'head', COL.eyeWhite, H1); // eyes
-    add(ball(0.0078, 0.0085, 0.004, 8, 6).translate(sx * 0.033, 0.1415, -0.1005), 'head', COL.eye, H1);
-    add(ball(0.0024, 0.0024, 0.0015, 6, 4).translate(sx * 0.033 + 0.003, 0.145, -0.1043), 'head', COL.eyeWhite, H1); // sparkle
-    add(rbox(0.028, 0.003, 0.006, 0.0014).rotateZ(sx * -0.12).translate(sx * 0.0345, 0.1555, -0.097), 'head', COL.eye, H1); // lash line
-    add(rbox(0.032, 0.008, 0.01, 0.003).rotateZ(sx * -0.18).translate(sx * 0.036, 0.166, -0.098), 'head', COL.brow, H1); // brows
-    add(ball(0.013, 0.008, 0.008, 8, 6).translate(sx * 0.05, 0.11, -0.088), 'head', COL.skinDark, H1); // cheeks
-  }
-  add(ball(0.014, 0.02, 0.014, 8, 6).rotateX(0.35).translate(0, 0.118, -0.104), 'head', COL.skin, H1); // nose
-  add(rbox(0.032, 0.007, 0.008, 0.003).translate(0, 0.078, -0.097), 'head', COL.lips, H1); // mouth
-  {
-    // hair: a cap that comes down low at the back, to the ears at the sides, and a fringe at the front
-    const hair = new SphereGeometry(1, 28, 20);
-    const P = hair.attributes.position;
-    for (let i = 0; i < P.count; i++) {
-      const x = P.getX(i);
-      const y = P.getY(i);
-      const z = P.getZ(i);
-      const th = Math.atan2(x, -z); // 0 = front
-      const f = Math.abs(th) / Math.PI; // 0 front .. 1 back
-      // the fringe dips in little points
-      const fringe = f < 0.3 ? 0.06 * Math.max(0, Math.cos(th * 18)) * (1 - f / 0.3) : 0;
-      const lim = Math.PI * (0.38 + 0.4 * Math.pow(f, 1.1)) + fringe;
-      let ph = Math.acos(Math.max(-1, Math.min(1, y)));
-      ph = Math.min(ph, lim);
-      const r = (1 + 0.035 * Math.sin(th * 7 + ph * 9)) * (1 + 0.07 * Math.max(0, Math.cos(ph)));
-      P.setXYZ(i, Math.sin(ph) * Math.sin(th) * 0.104 * r, Math.cos(ph) * 0.132 * r, -Math.sin(ph) * Math.cos(th) * 0.118 * r);
-    }
-    hair.computeVertexNormals();
-    // streaks so it reads as hair, not a helmet
-    const hairCol = (x, y, z, out) => {
-      const th = Math.atan2(x, -(z - 0.006));
-      return out.copy(COL.hair).lerp(COL.hairDark, 0.5 + 0.5 * Math.sin(th * 23 + y * 40));
-    };
-    add(hair.translate(0, 0.134, 0.006), 'head', hairCol, H1);
-    add(ball(0.045, 0.042, 0.04).translate(0, 0.17, 0.112), 'head', COL.hair, H1); // little bun
-  }
-
-  // ---- arms ----
-  for (const [s, sh, el] of [[-1, 'shL', 'elL'], [1, 'shR', 'elR']]) {
-    add(ball(0.054, 0.056, 0.054), sh, COL.tunic, () => [[sh, 1]]); // shoulder
-    add(
-      tube([
-        [0.0, 0.053, 0.052],
-        [-0.06, 0.052, 0.051],
-        [-0.13, 0.048, 0.047],
-        [-0.2, 0.045, 0.044],
-        [-0.225, 0.05, 0.049],
-        [-0.255, 0.051, 0.05],
-        [-0.268, 0.043, 0.042],
-        [-0.29, 0.041, 0.04],
-        [-0.34, 0.043, 0.04, 0, -0.003],
-        [-0.42, 0.038, 0.034],
-        [-0.5, 0.03, 0.027],
-        [-0.535, 0.029, 0.026],
-      ], 12),
-      sh,
-      (x, y) => (y > -0.262 ? (y < -0.215 ? COL.tunicDark : COL.tunic) : COL.skin),
-      (x, y) => blend(sh, el, smooth(-0.255, -0.315, y)),
-    );
-    // leather bracer + elbow
-    add(tube([[-0.13, 0.044, 0.041], [-0.145, 0.045, 0.042], [-0.2, 0.039, 0.035], [-0.225, 0.033, 0.03], [-0.235, 0.031, 0.028]], 12), el, COL.leather, () => [[el, 1]]);
-    add(ball(0.041, 0.041, 0.039, 10, 8), el, COL.skin, () => [[el, 1]]);
-    // hand: palm, curled fingers and a thumb (palm faces the body)
-    add(ball(0.024, 0.052, 0.045, 10, 8).translate(s * -0.002, -0.292, 0), el, COL.skin, () => [[el, 1]]);
-    add(ball(0.021, 0.04, 0.042, 10, 8).rotateX(-0.25).translate(s * 0.002, -0.345, -0.006), el, COL.skin, () => [[el, 1]]);
-    add(ball(0.014, 0.032, 0.014, 8, 6).rotateX(0.5).translate(s * -0.006, -0.285, -0.043), el, COL.skin, () => [[el, 1]]);
-  }
-
-  // ---- legs ----
-  for (const [hp, kn] of [['hpL', 'knL'], ['hpR', 'knR']]) {
-    add(ball(0.088, 0.088, 0.088), hp, COL.pants, () => [[hp, 1]]); // hip
-    add(
-      tube([
-        [0.0, 0.09, 0.09],
-        [-0.08, 0.091, 0.092],
-        [-0.17, 0.085, 0.087],
-        [-0.28, 0.071, 0.074],
-        [-0.38, 0.06, 0.063, 0, -0.003],
-        [-0.445, 0.055, 0.058],
-        [-0.5, 0.056, 0.06, 0, 0.004],
-        [-0.58, 0.058, 0.064, 0, 0.008],
-        [-0.65, 0.052, 0.056, 0, 0.004],
-      ], 14),
-      hp,
-      COL.pants,
-      (x, y) => blend(hp, kn, smooth(-0.405, -0.485, y)),
-    );
-    add(ball(0.056, 0.056, 0.058), kn, COL.pants, () => [[kn, 1]]); // knee
-    // boot: folded cuff, shaft, foot and sole
-    add(
-      tube([
-        [-0.185, 0.062, 0.066, 0, 0.006],
-        [-0.215, 0.064, 0.068, 0, 0.006],
-        [-0.228, 0.056, 0.06, 0, 0.004],
-        [-0.3, 0.051, 0.054],
-        [-0.38, 0.049, 0.055, 0, -0.004],
-        [-0.425, 0.054, 0.068, 0, -0.012],
-      ], 14),
-      kn,
-      (x, y) => (y > -0.226 ? COL.leatherDark : COL.leather),
-      () => [[kn, 1]],
-    );
-    add(rbox(0.105, 0.075, 0.245, 0.034).translate(0, -0.44, -0.048), kn, COL.leather, () => [[kn, 1]]);
-    add(rbox(0.112, 0.022, 0.255, 0.01).translate(0, -0.474, -0.05), kn, COL.sole, () => [[kn, 1]]);
-  }
-
-  const g = new BufferGeometry();
-  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new Float32BufferAttribute(nor, 3));
-  g.setAttribute('color', new Float32BufferAttribute(col, 3));
-  g.setAttribute('skinIndex', new Uint16BufferAttribute(si, 4));
-  g.setAttribute('skinWeight', new Float32BufferAttribute(sw, 4));
-  g.setIndex(idx);
-  const mesh = new SkinnedMesh(g, new MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }));
-  mesh.add(B.base);
-  mesh.updateMatrixWorld(true);
-  mesh.bind(new Skeleton(list));
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
-  return { mesh, B };
-}
-
-export function createHero() {
+// world: the solid things the feet can stand on (blocks, rocks, logs…)
+export function createHero(world) {
   const root = new Group();
   root.name = 'hero';
   const { mesh, B } = buildBody();
   root.add(mesh);
   const hips = B.hips;
   const torso = B.torso;
+  const chest = B.chest;
+  const neck = B.neck;
   const head = B.head;
   const scarfTail = B.scarf1;
   const scarfTail2 = B.scarf2;
-  const armL = { sh: B.shL, el: B.elL };
-  const armR = { sh: B.shR, el: B.elR };
-  const legL = { hp: B.hpL, kn: B.knL };
-  const legR = { hp: B.hpR, kn: B.knR };
+  const armL = { sh: B.shL, el: B.elL, wr: B.wrL, fg: B.fgL };
+  const armR = { sh: B.shR, el: B.elR, wr: B.wrR, fg: B.fgR };
+  const legL = { hp: B.hpL, kn: B.knL, ft: B.ftL };
+  const legR = { hp: B.hpR, kn: B.knR, ft: B.ftR };
+  const SH_Y = B.shL.position.y;
+  const MOUTH_Y = B.mouth.position.y;
+  const PACK_Y = B.pack.position.y;
 
   const glider = leafGlider();
   glider.position.set(0, 2.04, 0);
@@ -478,9 +54,42 @@ export function createHero() {
 
   // ---------- animation ----------
   const J = {}; // current joint values
-  const names = ['bob', 'lean', 'roll', 'twist', 'lx', 'rx', 'lk', 'rk', 'lax', 'rax', 'laz', 'raz', 'le', 're', 'headX', 'glide', 'scarf'];
-  for (const n of names) J[n] = 0;
+  // lw / rw = wrist bend (palm-ward +), lf / rf = finger curl, lt / rt = toes up (+) / pointed (-),
+  // flat = how much the feet lie flat on the ground, chestX = upper-back hunch (+ forward)
+  // hipYaw = pelvis twist, shift = hips sideways over the planted foot
+  const names = ['bob', 'lean', 'roll', 'twist', 'lx', 'rx', 'lk', 'rk', 'lax', 'rax', 'laz', 'raz', 'le', 're', 'headX', 'glide', 'scarf',
+    'lw', 'rw', 'lf', 'rf', 'lt', 'rt', 'flat', 'chestX', 'hipYaw', 'shift'];
+  const REST = { lf: 0.45, rf: 0.45, lw: 0.1, rw: 0.1, flat: 1 }; // relaxed hands, feet flat
+  for (const n of names) J[n] = REST[n] || 0;
   J.pitch = 0;
+  // ---- life: springs, blinking, breathing ----
+  const rand = rng(7);
+  const blink = makeBlink(rand);
+  const breath = makeBreath();
+  const chestMo = new Motion(16);
+  const headMo = new Motion(16);
+  const packX = new Spring(150, 9); // backpack swings forward / back
+  const packZ = new Spring(150, 9); // ...side to side
+  const packY = new Spring(260, 12); // ...and bounces
+  const bunX = new Spring(260, 10);
+  const bunZ = new Spring(260, 10);
+  const _cw = new Vector3();
+  let shut = 0; // eyes: 0 open .. 1 shut
+  // ---- walking / running: feet that plant ----
+  const gait = createGait(world, B);
+  const bodyMo = new Motion(8); // how the whole body speeds up / turns (for leaning)
+  let acc = new Vector3();
+  let slope = 0; // ground rising (+) / falling ahead
+  let wade = 0; // how deep we're wading (0..1)
+  let airT = 0; // time in the air
+  let jumpKind = 'fall'; // 'run' | 'stand' | 'fall' (walked off an edge)
+  let jumpLead = -1; // which leg leads a running leap
+  let rollT = 0; // forward roll (0 = not rolling)
+  let rollPitch = 0;
+  let handT = 0; // hand-down landing
+  let handW = 0;
+  const handAt = new Vector3();
+  let br = { b: 0, effort: 0, pant: 0 };
   let phase = 0;
   let swimPhase = 0;
   let lastYaw = 0;
@@ -768,43 +377,11 @@ export function createHero() {
     }
     if (ikArms > 0.002) for (const L of LIMBS) if (L.arm) solveLimb(L.bone.sh, L.bone.el, 0.285, 0.3, L.cur, L.pole, 1, ikArms);
     if (ikLegs > 0.002) for (const L of LIMBS) if (!L.arm) solveLimb(L.bone.hp, L.bone.kn, 0.445, 0.44, L.cur, L.pole, -1, ikLegs);
-    groundFeet(p, dt, snap);
-  }
-
-  // on a slope, put each foot on the ground under it (the uphill knee bends, the hips sink a bit)
-  let ikGround = 0;
-  const footT = [new Vector3(), new Vector3()];
-  const footDh = [0, 0];
-  function groundFeet(p, dt, snap) {
-    const g0 = groundHeight(phys.x, phys.z);
-    const want = p.state === 'ground' && Math.abs(phys.y - g0) < 0.06 ? 1 : 0; // on bare ground (not a block or a log)
-    ikGround = snap ? want : ikGround + (want - ikGround) * (1 - Math.exp(-dt * 10));
-    if (ikGround < 0.01) return;
-    let low = 0;
-    for (let i = 0; i < 2; i++) {
-      endPoint(LIMBS[2 + i], footT[i]);
-      let dh = groundHeight(footT[i].x, footT[i].z) - g0;
-      if (dh < -0.3) dh = 0; // over a drop: let it hang over the edge
-      dh = Math.min(0.35, dh);
-      footDh[i] = dh;
-      low = Math.min(low, dh);
-    }
-    if (Math.abs(footDh[0]) + Math.abs(footDh[1]) < 0.01) return;
-    hips.position.y += Math.max(-0.25, low) * ikGround;
-    hips.updateMatrixWorld(true);
-    const fx = -Math.sin(vyaw);
-    const fz = -Math.cos(vyaw);
-    for (let i = 0; i < 2; i++) {
-      const L = LIMBS[2 + i];
-      footT[i].y += footDh[i];
-      _a.set(fx + Math.cos(vyaw) * L.side * 0.15, 0, fz - Math.sin(vyaw) * L.side * 0.15);
-      solveLimb(L.bone.hp, L.bone.kn, 0.445, 0.44, footT[i], _a, -1, ikGround);
-    }
   }
 
   function pose(p, dt) {
     const T = {};
-    for (const n of names) T[n] = 0;
+    for (const n of names) T[n] = REST[n] || 0;
     const sp = Math.hypot(p.vel.x, p.vel.z);
     const st = p.state;
     const dyaw = Math.atan2(Math.sin(p.yaw - lastYaw), Math.cos(p.yaw - lastYaw));
@@ -815,37 +392,113 @@ export function createHero() {
     let rate = 16; // how fast the joints chase the pose
     T.scarf = Math.min(1.2, sp / 6);
 
-    if (st === 'ground') {
-      const s = Math.min(1.5, sp / 5.4);
-      phase += (sp * dt) / 1.3 * Math.PI;
-      const sw = Math.sin(phase);
-      T.lx = sw * 0.72 * s;
-      T.rx = -sw * 0.72 * s;
-      T.lk = 0.12 + Math.max(0, Math.sin(phase + 1.7)) * 1.15 * s;
-      T.rk = 0.12 + Math.max(0, Math.sin(phase + 1.7 + Math.PI)) * 1.15 * s;
-      T.lax = -sw * 0.65 * s;
-      T.rax = sw * 0.65 * s;
-      T.laz = 0.12;
-      T.raz = -0.12;
-      T.le = -(0.25 + 0.55 * s);
-      T.re = -(0.25 + 0.55 * s);
-      T.bob = Math.abs(Math.cos(phase)) * 0.055 * s - 0.03 * s;
-      T.lean = -0.1 * s - (p.sprinting ? 0.12 : 0);
-      T.twist = sw * 0.12 * s;
-      T.roll = Math.max(-0.25, Math.min(0.25, -turn * 0.04 * s));
+    if (st === 'ground' && rollT > 0) {
+      // forward roll out of a fast, high landing: tuck into a ball and roll over the shoulders
+      const e = Math.min(1, rollT / ROLL);
+      const tuck = Math.sin(Math.PI * Math.min(1, e * 1.15));
+      T.lx = T.rx = 1.7 * tuck;
+      T.lk = T.rk = 0.3 + 1.9 * tuck;
+      T.lax = T.rax = 0.9 * tuck;
+      T.laz = 0.35;
+      T.raz = -0.35;
+      T.le = T.re = -0.4 - 1.4 * tuck;
+      T.chestX = 0.55 * tuck;
+      T.headX = 0.6 * tuck;
+      T.bob = -0.45 * tuck;
+      T.lf = T.rf = 1.1;
+      T.flat = 1 - tuck;
+      rate = 40;
+    } else if (st === 'ground') {
+      const g = gait.out;
+      const run = g.run;
+      const amp = g.amp;
+      const c = Math.cos(2 * Math.PI * g.phi);
+      // arms swing against the legs: the left arm comes forward as the right foot lands
+      const armA = (0.3 + 0.42 * run + 0.22 * g.fast) * amp;
+      T.lax = -armA * c;
+      T.rax = armA * c;
+      const elbow = 0.22 + (1.0 * run + 0.2 * g.fast) * amp;
+      T.le = -elbow - 0.35 * Math.max(0, -c) * run * amp; // running: the forward arm bends more
+      T.re = -elbow - 0.35 * Math.max(0, c) * run * amp;
+      T.laz = 0.1 + 0.06 * run;
+      T.raz = -0.1 - 0.06 * run;
+      // hips twist toward the forward leg, drop on the stepping side and shift over the planted
+      // foot; the shoulders twist the other way
+      T.hipYaw = -(0.12 + 0.08 * run) * amp * c;
+      T.twist = -T.hipYaw * 1.7;
+      T.roll = (0.06 - 0.025 * run) * (g.liftL - g.liftR);
+      T.shift = (0.022 - 0.014 * run) * (g.liftL - g.liftR);
+      T.bob = g.hipY - 0.93 + g.bob;
+      // lean into speed, into speeding up (back when braking), into turns, and up hills
+      const cl = (v, m) => Math.max(-m, Math.min(m, v));
+      T.lean = -(0.03 + 0.1 * run + 0.13 * g.fast) * amp - cl(acc.z * 0.012, 0.3) - slope * 0.35;
+      T.roll += cl(-acc.x * 0.016, 0.28);
+      T.chestX = 0.04 * run * amp;
+      T.scarf = Math.min(1.2, sp / 6);
+      // the normal-pose legs (only seen while the planted legs blend in / out)
+      T.lx = 0.55 * g.fL;
+      T.rx = 0.55 * g.fR;
+      T.lk = 0.2 + 0.9 * g.liftL;
+      T.rk = 0.2 + 0.9 * g.liftR;
+      T.lf = T.rf = 0.45 + 0.35 * run * amp; // loose fists when running
       // breathing when standing still
-      T.headX = 0.03 * Math.sin(time * 1.7) * (1 - Math.min(1, s * 3));
-      // landing: knees soak it up
+      T.headX = 0.03 * Math.sin(time * 1.7) * (1 - amp);
+      rate = 30;
+      if (g.mode === 'slide') {
+        // surfing down a too-steep slope: crouched, turned side-on, arms out for balance
+        T.bob = -0.2;
+        T.hipYaw = 0.5;
+        T.twist = -0.3;
+        T.lean = 0.12;
+        T.chestX = 0.15;
+        T.laz = 1.05;
+        T.raz = -0.95;
+        T.lax = 0.35;
+        T.rax = -0.25;
+        T.le = T.re = -0.35;
+        T.lf = T.rf = 0.2;
+        T.scarf = 1;
+      } else if (p.winded && amp < 0.3) {
+        // out of breath: bent over, hands on the knees
+        T.lean -= 0.5;
+        T.chestX += 0.22;
+        T.bob -= 0.11;
+        T.lax = T.rax = 0.8;
+        T.laz = 0.22;
+        T.raz = -0.22;
+        T.le = T.re = -0.25;
+        T.lf = T.rf = 0.8;
+        T.headX += 0.5;
+      }
+      if (wade > 0.01) {
+        // wading: arms lift out of the water
+        T.laz += 0.35 * wade;
+        T.raz -= 0.35 * wade;
+        T.le -= 0.4 * wade;
+        T.re -= 0.4 * wade;
+      }
+      // landing: knees soak it up (the planted legs bend as the hips drop)
       if (land > 0.01) {
-        T.bob -= land * 0.17;
-        T.lk += land * 0.95;
-        T.rk += land * 0.95;
-        T.lx += land * 0.5;
-        T.rx += land * 0.5;
-        T.lean -= land * 0.28;
+        T.bob -= land * 0.2;
+        T.lean -= land * 0.3;
+        T.chestX += land * 0.15;
         T.le -= land * 0.3;
         T.re -= land * 0.3;
-        rate = 26;
+        T.lax += land * 0.4;
+        T.rax += land * 0.25;
+        T.laz += land * 0.3;
+        T.raz -= land * 0.3;
+        rate = 30;
+      }
+      if (handT > 0) {
+        // a hard landing: one hand goes down to the ground
+        const k = Math.sin(Math.PI * Math.min(1, handT / HAND));
+        // (a deep crouch, bent forward, so the hand can reach)
+        T.lean -= 0.9 * k;
+        T.chestX += 0.45 * k;
+        T.bob -= 0.5 * k;
+        T.laz += 0.5 * k;
+        T.lax -= 0.3 * k;
       }
     } else if (st === 'mantle') {
       // one knee comes up, the body tips forward over the edge, then stands up
@@ -862,20 +515,96 @@ export function createHero() {
       T.lean = -0.42 * tuck - 0.08;
       T.headX = 0.25 * tuck;
       T.scarf = 0.5;
+      T.lf = T.rf = 0.9;
+      T.flat = 0.4;
       rate = 26;
     } else if (st === 'air') {
-      const fall = Math.min(1, Math.max(0, -p.vel.y / 14));
-      T.lx = 0.55 - fall * 0.3;
-      T.rx = -0.35 + fall * 0.2;
-      T.lk = 0.9 - fall * 0.5;
-      T.rk = 0.3;
-      T.lax = -0.5 - fall * 1.6 + Math.sin(time * 14) * fall * 0.4;
-      T.rax = -0.5 - fall * 1.6 - Math.sin(time * 14) * fall * 0.4;
-      T.laz = 0.5 + fall * 0.4;
-      T.raz = -0.5 - fall * 0.4;
-      T.le = T.re = -0.5;
+      const vy = p.vel.y;
+      const t = airT;
+      const above = phys.y - groundHeight(phys.x, phys.z);
+      const tImp = vy < -0.5 ? above / -vy : 9; // seconds until we hit the ground
+      const brace = 1 - smooth(0.12, 0.42, tImp); // get the legs under us just before impact
+      const apex = 1 - Math.min(1, Math.abs(vy) / 4); // 1 at the top of the jump
+      const long = smooth(0.7, 1.1, t) * smooth(2, 4, above); // a long fall: flail!
       T.lean = -0.08;
       T.scarf = 1;
+      T.lf = T.rf = 0.25;
+      T.lw = T.rw = -0.15;
+      T.flat = 0;
+      T.lt = T.rt = -0.3;
+      T.laz = 0.35;
+      T.raz = -0.35;
+      T.le = T.re = -0.45;
+      if (jumpKind === 'run') {
+        // a running leap: the lead knee drives up, the back leg trails, arms opposite; the legs
+        // come together as we come down
+        const up = smooth(-2, 2, vy);
+        const lead = jumpLead;
+        const lx = lerp(0.45, 1.05, up);
+        const tx = lerp(0.3, -0.45, up);
+        T.lx = lead < 0 ? lx : tx;
+        T.rx = lead < 0 ? tx : lx;
+        T.lk = lead < 0 ? lerp(0.8, 1.3, up) : lerp(0.6, 0.45, up);
+        T.rk = lead < 0 ? lerp(0.6, 0.45, up) : lerp(0.8, 1.3, up);
+        T.lax = lead < 0 ? -0.6 * up : 0.9 * up;
+        T.rax = lead < 0 ? 0.9 * up : -0.6 * up;
+        T.le = T.re = -0.9;
+        T.lean = -0.15;
+      } else if (jumpKind === 'stand') {
+        // a standing jump: arms swing up, knees tuck at the top
+        const rise = smooth(0, 3, vy);
+        T.lax = T.rax = 0.4 + 1.1 * rise;
+        T.laz = 0.3;
+        T.raz = -0.3;
+        T.le = T.re = -0.3 - 0.4 * apex;
+        T.lx = T.rx = 0.25 + 0.65 * apex;
+        T.lk = T.rk = 0.35 + 1.0 * apex;
+        T.lt = T.rt = -0.45 * rise;
+      } else {
+        // walked off an edge: legs a little bent, arms out for balance
+        T.lx = 0.35;
+        T.rx = 0.1;
+        T.lk = 0.6;
+        T.rk = 0.35;
+        T.lax = 0.3;
+        T.rax = 0.15;
+        T.laz = 0.7;
+        T.raz = -0.7;
+      }
+      if (long > 0.01) {
+        // windmilling arms and cycling legs
+        const w = time * 8.5;
+        const k = long * (1 - brace);
+        T.lax = lerp(T.lax, -0.5 + 1.4 * Math.sin(w), k);
+        T.rax = lerp(T.rax, -0.5 + 1.4 * Math.sin(w + Math.PI), k);
+        T.laz = lerp(T.laz, 0.9, k);
+        T.raz = lerp(T.raz, -0.9, k);
+        T.le = lerp(T.le, -0.3, k);
+        T.re = lerp(T.re, -0.3, k);
+        T.lx = lerp(T.lx, 0.5 + 0.5 * Math.sin(w * 0.8), k);
+        T.rx = lerp(T.rx, 0.5 - 0.5 * Math.sin(w * 0.8), k);
+        T.lk = lerp(T.lk, 0.9 + 0.6 * Math.cos(w * 0.8), k);
+        T.rk = lerp(T.rk, 0.9 - 0.6 * Math.cos(w * 0.8), k);
+        T.lf = T.rf = lerp(0.25, 0.05, k);
+        T.headX = -0.2 * k;
+      }
+      if (brace > 0.01) {
+        // about to land: feet under us, knees soft, arms out
+        T.lx = lerp(T.lx, 0.3, brace);
+        T.rx = lerp(T.rx, 0.12, brace);
+        T.lk = lerp(T.lk, 0.4, brace);
+        T.rk = lerp(T.rk, 0.3, brace);
+        T.lax = lerp(T.lax, 0.45, brace);
+        T.rax = lerp(T.rax, 0.35, brace);
+        T.laz = lerp(T.laz, 0.6, brace);
+        T.raz = lerp(T.raz, -0.6, brace);
+        T.le = lerp(T.le, -0.5, brace);
+        T.re = lerp(T.re, -0.5, brace);
+        T.lt = lerp(T.lt, 0.1, brace);
+        T.rt = lerp(T.rt, 0.1, brace);
+        T.lean = lerp(T.lean, -0.12, brace);
+      }
+      rate = 18;
     } else if (st === 'glide') {
       T.lax = T.rax = 2.95;
       T.laz = 0.16;
@@ -888,6 +617,10 @@ export function createHero() {
       T.roll = Math.max(-0.5, Math.min(0.5, -turn * 0.28));
       T.glide = 1;
       T.scarf = 1.3;
+      T.lf = T.rf = 1.35;
+      T.lw = T.rw = -0.25;
+      T.flat = 0;
+      T.lt = T.rt = -0.45;
     } else if (st === 'climb' && p.climb) {
       const n = wall.n;
       // lie along the wall: upright on a cliff, flatter on a gentler slope
@@ -912,6 +645,9 @@ export function createHero() {
       T.twist = -T.roll * 0.8;
       T.bob = 0.015 * Math.sin(time * 2.2);
       T.scarf = 0.2;
+      T.lf = T.rf = 0.95;
+      T.flat = 0;
+      T.lt = T.rt = 0.15;
     } else if (st === 'swim') {
       swimPhase += dt * (p.sprinting ? 7.5 : 4.5) * Math.min(1, 0.3 + sp / 2.7);
       const s = Math.sin(swimPhase);
@@ -927,6 +663,9 @@ export function createHero() {
       T.lk = T.rk = 0.25;
       T.headX = 0.9;
       T.scarf = 0.3;
+      T.lf = T.rf = 0.12;
+      T.flat = 0;
+      T.lt = T.rt = -0.6;
     } else if (st === 'down') {
       pitch = -1.45;
       off.y = 0.12;
@@ -934,17 +673,24 @@ export function createHero() {
       T.laz = 0.9;
       T.raz = -0.9;
       T.lk = T.rk = 0.2;
+      T.lf = T.rf = 0.6;
+      T.flat = 0;
+      T.lt = T.rt = -0.3;
     }
     // ease every joint toward its target
+    // (and never faster than 22 rad/s, so big pose changes like landing from a fall never pop)
     const k = 1 - Math.exp(-dt * rate);
-    for (const nme of names) J[nme] += (T[nme] - J[nme]) * k;
+    const cap = 22 * dt;
+    for (const nme of names) J[nme] += Math.max(-cap, Math.min(cap, (T[nme] - J[nme]) * k));
     J.pitch += (pitch - J.pitch) * (1 - Math.exp(-dt * 10));
   }
 
   function apply() {
-    hips.position.y = 0.93 + J.bob;
-    hips.rotation.set(J.lean + J.pitch, 0, J.roll);
-    torso.rotation.y = J.twist;
+    hips.position.set(J.shift, 0.93 + J.bob, 0);
+    hips.rotation.set(J.lean + J.pitch + rollPitch, J.hipYaw, J.roll);
+    // the spine bends in two places: the twist is shared, the chest hunches and breathes
+    torso.rotation.set(0, J.twist * 0.5, 0);
+    chest.rotation.set(J.chestX - br.b * 0.022, J.twist * 0.5, 0);
     legL.hp.rotation.set(J.lx, 0, 0);
     legR.hp.rotation.set(J.rx, 0, 0);
     legL.kn.rotation.x = -J.lk; // knees bend backwards
@@ -954,7 +700,22 @@ export function createHero() {
     armR.sh.rotation.set(J.rax, 0, J.raz);
     armL.el.rotation.x = -J.le; // elbows bend forwards
     armR.el.rotation.x = -J.re;
-    head.rotation.x = J.headX - J.lean * 0.5;
+    // shoulders rise a touch as we breathe in
+    armL.sh.position.y = armR.sh.position.y = SH_Y + br.b * 0.006;
+    // wrists bend palm-ward (+) and fingers curl toward the palm: the palm faces the body,
+    // so for the left hand that's +z rotation, for the right -z
+    armL.wr.rotation.set(0, 0, J.lw);
+    armR.wr.rotation.set(0, 0, -J.rw);
+    armL.fg.rotation.set(0, 0, J.lf);
+    armR.fg.rotation.set(0, 0, -J.rf);
+    head.rotation.x = J.headX - J.lean * 0.5 - J.chestX * 0.6;
+    head.rotation.y = -(J.hipYaw + J.twist) * 0.8; // keep looking ahead while the body twists
+    neck.rotation.x = -br.b * 0.012;
+    // blink (eyes squash up into the lash line), mouth drops open when puffing
+    B.lids.scale.set(1, Math.max(0.06, 1 - shut * 0.94), 1 - shut * 0.4);
+    const open = Math.max(0, br.pant * (0.55 + 0.45 * br.b));
+    B.mouth.position.y = MOUTH_Y - open * 0.01;
+    B.mouth.scale.x = 1 - open * 0.25;
     // scarf: blown back by speed, fluttering
     scarfTail.rotation.x = 1.35 - J.scarf * 0.75 + Math.sin(time * 11) * 0.1 * J.scarf + Math.sin(time * 1.3) * 0.04;
     scarfTail2.rotation.x = 0.3 - J.scarf * 0.15 + Math.sin(time * 14 + 1) * 0.28 * J.scarf;
@@ -968,6 +729,12 @@ export function createHero() {
 
   return {
     root,
+    bones: B, // for tests
+    gait,
+    // we were moved (teleport / respawn): don't ease from the old spot
+    reset() {
+      fresh = true;
+    },
     // pos = smoothed position to draw at (physics position + its easing offset)
     update(p, pos, dt) {
       time += dt;
@@ -975,12 +742,39 @@ export function createHero() {
       const snap = fresh || last.distanceToSquared(pos) > 9; // teleported
       last.set(pos.x, pos.y, pos.z);
       fresh = false;
-      // landing squash
+      const sp = Math.hypot(p.vel.x, p.vel.z);
+      // taking off: what kind of jump?
+      if (p.state === 'air' && lastState !== 'air') {
+        airT = 0;
+        if (lastState === 'ground' && p.vel.y > 2.5) {
+          jumpKind = sp > 2.5 ? 'run' : 'stand';
+          jumpLead = gait.out.fL > gait.out.fR ? -1 : 1; // the leg swinging forward leads
+        } else jumpKind = 'fall';
+      }
+      if (p.state === 'air') airT += dt;
+      // landing: a knee dip, a deep crouch, a hand down, or (fast and high) a forward roll
       if (p.state === 'air' || p.state === 'glide') airVy = p.vel.y;
       if (p.state === 'ground' && (lastState === 'air' || lastState === 'glide') && !snap) {
-        land = Math.max(land, Math.min(1, Math.max(0, (-airVy - 2.5) / 11)));
+        const imp = -airVy;
+        land = Math.max(land, Math.min(1, Math.max(0, (imp - 2.5) / 11)));
+        if (lastState === 'air' && imp > 10.5 && sp > 5) rollT = 1e-3;
+        else if (imp > 9 && sp < 3.5) handT = 1e-3; // (running on, you just dip and keep going)
       }
       land *= Math.exp(-dt * 6);
+      if (rollT > 0) rollT = p.state === 'ground' && rollT + dt < ROLL ? rollT + dt : 0;
+      if (handT > 0) handT = p.state === 'ground' && handT + dt < HAND ? handT + dt : 0;
+      const re = Math.min(1, rollT / ROLL);
+      rollPitch = rollT > 0 ? -2 * Math.PI * re * re * re * (re * (re * 6 - 15) + 10) : 0;
+      // how the body speeds up / turns (for leaning), the slope ahead, wading
+      acc = bodyMo.update(phys, vyaw, dt);
+      if (sp > 0.3) {
+        const ux = p.vel.x / sp;
+        const uz = p.vel.z / sp;
+        slope = Math.max(-0.8, Math.min(0.8, (groundHeight(phys.x + ux * 0.6, phys.z + uz * 0.6) - groundHeight(phys.x - ux * 0.6, phys.z - uz * 0.6)) / 1.2));
+      } else slope *= Math.exp(-dt * 4);
+      wade = p.state === 'ground' ? smooth(0.15, 0.6, SEA - phys.y) : 0;
+      // where the feet go
+      gait.plan(p, phys, vyaw, dt, snap, p.state === 'ground' && rollT <= 0, lastState !== 'ground', wade);
       // climbing speed along the wall
       if (p.state === 'climb' && p.climb) {
         setWall(p);
@@ -993,6 +787,11 @@ export function createHero() {
         } else cv.s = cv.v = 0;
       }
       lastPhys.copy(phys);
+      // eyes, breath
+      shut = blink(dt, p.state === 'down');
+      const tired = p.staminaMax ? 1 - p.stamina / p.staminaMax : 0;
+      const exert = p.winded ? 1 : p.state === 'climb' ? 0.55 : p.state === 'swim' && sp > 2 ? 0.5 : p.sprinting && sp > 6 ? 0.75 : sp > 3 ? 0.3 : 0;
+      br = breath(dt, Math.min(1, Math.max(tired * 1.1, exert)));
       pose(p, dt);
       apply();
       if (snap) {
@@ -1008,6 +807,37 @@ export function createHero() {
       root.rotation.y = vyaw;
       root.updateMatrixWorld(true);
       limbs(p, dt, snap);
+      // feet: lie flat on the ground (or point / flex in the air, on walls, swimming)...
+      levelFoot(legL.hp, legL.kn, legL.ft, UP, J.flat, J.lt);
+      levelFoot(legR.hp, legR.kn, legR.ft, UP, J.flat, J.rt);
+      // ...and on the ground, bend the legs to the planted feet
+      gait.solve(hips, dt, snap);
+      // a hard landing: the right hand reaches down to the ground
+      handW = handT > 0 ? Math.sin(Math.PI * Math.min(1, handT / HAND)) : 0;
+      if (handW > 0.01) {
+        // in front of the right foot, on whatever ground is there
+        const fx = -Math.sin(vyaw);
+        const fz = -Math.cos(vyaw);
+        const hx = pos.x + fx * 0.5 + Math.cos(vyaw) * 0.2;
+        const hz = pos.z + fz * 0.5 - Math.sin(vyaw) * 0.2;
+        const gh = Math.max(pos.y - 0.4, Math.min(pos.y + 0.3, footing(world, hx, hz, pos.y + 0.05).h));
+        handAt.set(hx, gh + 0.04, hz);
+        _b.set(0.6, -0.2, 1).transformDirection(chest.matrixWorld);
+        solveLimb(armR.sh, armR.el, 0.285, 0.3, handAt, _b, 1, handW * 0.9);
+      }
+      // springy bits: the backpack and hair bun lag behind as the body speeds up and slows down
+      if (snap) {
+        chestMo.reset();
+        headMo.reset();
+      }
+      const ca = chestMo.update(_cw.setFromMatrixPosition(chest.matrixWorld), vyaw, dt);
+      const cl = (v, m) => Math.max(-m, Math.min(m, v));
+      B.pack.rotation.x = packX.step(cl(-ca.z * 0.006, 0.25), dt);
+      B.pack.rotation.z = packZ.step(cl(-ca.x * 0.006, 0.2), dt);
+      B.pack.position.y = PACK_Y + packY.step(cl(-ca.y * 0.0011, 0.025), dt);
+      const ha = headMo.update(_cw.setFromMatrixPosition(head.matrixWorld), vyaw, dt);
+      B.bun.rotation.x = bunX.step(cl(ha.y * 0.004 - ha.z * 0.002, 0.3), dt);
+      B.bun.rotation.z = bunZ.step(cl(-ha.x * 0.003, 0.3), dt);
       lastState = p.state;
     },
     // for tests: where the hands and feet are, and how much they're planted
@@ -1022,50 +852,4 @@ export function createHero() {
       };
     },
   };
-}
-
-// ---------- two-bone IK ----------
-const _inv = new Matrix4();
-const _m = new Matrix4();
-const _q = new Quaternion();
-const _t = new Vector3();
-const _d = new Vector3();
-const _pp = new Vector3();
-const _du = new Vector3();
-const _df = new Vector3();
-const _w = new Vector3();
-const _x = new Vector3();
-const _y = new Vector3();
-const _z = new Vector3();
-
-// Turn `upper` (a bone that hangs straight down in the rest pose) and bend `lower` about its x axis
-// so the point `b` below `lower` reaches `target` (world). `pole` = world direction the elbow /
-// knee should poke out to; bend = +1 for elbows (forearm swings forward), -1 for knees.
-// w blends from the current pose (0) to the IK pose (1).
-function solveLimb(upper, lower, a, b, target, pole, bend, w) {
-  _inv.copy(upper.parent.matrixWorld).invert();
-  _t.copy(target).applyMatrix4(_inv).sub(upper.position); // shoulder / hip -> target, in the parent's frame
-  const len = _t.length();
-  if (len < 1e-5) return;
-  _d.copy(_t).divideScalar(len);
-  const L = Math.min((a + b) * 0.999, Math.max(Math.abs(a - b) + 0.02, len));
-  _pp.copy(pole).transformDirection(_inv);
-  _pp.addScaledVector(_d, -_pp.dot(_d));
-  if (_pp.lengthSq() < 1e-8) _pp.set(0, 0, 1).addScaledVector(_d, -_d.z);
-  _pp.normalize();
-  const ca = Math.min(1, Math.max(-1, (a * a + L * L - b * b) / (2 * a * L)));
-  _du.copy(_d).multiplyScalar(ca).addScaledVector(_pp, Math.sqrt(1 - ca * ca)); // upper bone direction
-  _df.copy(_d).multiplyScalar(L).addScaledVector(_du, -a).normalize(); // lower bone direction
-  const ang = Math.acos(Math.min(1, Math.max(-1, _df.dot(_du))));
-  _w.copy(_df).addScaledVector(_du, -_df.dot(_du));
-  if (_w.lengthSq() < 1e-10) _w.copy(_pp).negate();
-  _w.normalize();
-  _y.copy(_du).negate();
-  if (bend > 0) _z.copy(_w).negate();
-  else _z.copy(_w);
-  _x.crossVectors(_y, _z);
-  _m.makeBasis(_x, _y, _z);
-  _q.setFromRotationMatrix(_m);
-  upper.quaternion.slerp(_q, w);
-  lower.rotation.x += (bend * ang - lower.rotation.x) * w;
 }

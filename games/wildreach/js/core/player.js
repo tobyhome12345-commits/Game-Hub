@@ -103,6 +103,8 @@ export function createPlayer(world, x, z) {
     fallPeak: y,
     lastSafe: { x, y, z },
     events: [],
+    sprinting: false,
+    sliding: false, // sliding down a too-steep slope (for the animation)
     input: { ax: 0, ay: 0, camYaw: 0, sprint: false, jump: false, drop: false },
   };
 }
@@ -124,6 +126,11 @@ function roofNormal(b, x, z) {
   const k = (Math.sign(lx) || 1) * (b.roof.h / b.roof.w);
   const l = Math.hypot(k, 1);
   return { x: (k * b.cos) / l, y: 1 / l, z: (-k * b.sin) / l };
+}
+
+// for the hero's feet: what you'd stand on at (x, z) near height feetY → { h, box, prop } (both null = bare ground)
+export function footing(world, x, z, feetY) {
+  return support(world, x, z, feetY);
 }
 
 // `on` = the rock / log you're standing on right now: you keep following it down its side
@@ -636,7 +643,10 @@ function enter(p, state) {
   const from = p.state;
   p.state = state;
   if (state === 'ground') p.lift = p.pos.y - groundHeight(p.pos.x, p.pos.z);
-  else p.onProp = null;
+  else {
+    p.onProp = null;
+    p.sliding = false;
+  }
   if (state === 'air') {
     p.airTime = 0;
     p.fallPeak = p.pos.y;
@@ -761,6 +771,7 @@ function stepGround(world, p, dt, wx, wz, mag) {
   if (!sprinting) regen(p, dt);
   const speed = (sprinting ? T.sprint : T.run) * mag;
   p.sprinting = sprinting;
+  p.sliding = steep; // (the hero leans into a surf-stance slide)
 
   // accelerate toward where we want to go
   let tx = wx * speed;
