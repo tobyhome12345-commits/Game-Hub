@@ -28,6 +28,18 @@ Wildreach is a big game, so it's being built a chapter at a time.
 - Coyote time (jump just after running off an edge) and jump buffering (press jump just before landing).
 - New glitch-hunting bot: `tools/glitch.mjs`.
 
+## ✅ Chapter 1⅞: A hero that moves like a real person (done)
+- Solid bushes, rocks you can stand on, logs, stumps, the camp and tree trunks all have proper collision.
+- A detailed rig: feet that stay planted and roll heel to toe, real jumps and landings (even a forward
+  roll), climbing hand-over-hand, gripping the glider bar, treading water and front crawl.
+- Little life details: blinking, breathing, a bouncy backpack, bun and scarf, idle fidgets, looking at
+  Sky Shards, a cheer when you grab one, and a proper knock-out + get-up.
+- Real-body rules: running arms swing like a runner's and never go through the body, wrists only bend
+  as far as real ones, feet pivot when you turn, legs never cross, ankles and hips stay in their real range,
+  the hips turn into a run straight away, and climbing knees only turn out as far as the wall needs.
+- Body-check bot: `tools/animtest.mjs` (sliding feet, sinking, pops, arms in the body, hip / ankle / wrist
+  ranges, crossed legs).
+
 ## 🔜 Ideas for the next chapters (in rough order)
 1. **World map** + markers, and fast travel between Waystones you've attuned.
 2. **Day and night**: sunsets, stars, glowing plants at night.
