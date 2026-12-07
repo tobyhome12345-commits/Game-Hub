@@ -108,10 +108,14 @@ export function flatAnkle(hp, kn, n, max = 0.9) {
   return Math.max(-max, Math.min(max, Math.atan2(_n.z, _n.y)));
 }
 
+// how far a real ankle bends: toes up (toward the shin) / pointed (radians)
+export const ANKLE_UP = 0.5;
+export const ANKLE_DOWN = 0.95;
+
 // Turn the ankle: flat on the surface (blended by w), plus `extra` (toes up + / pointed -)
 export function levelFoot(hp, kn, ft, n, w, extra) {
   const a = w > 0.001 ? flatAnkle(hp, kn, n) * FLAT.ok : 0;
-  ft.rotation.set(a * w + extra, 0, 0);
+  ft.rotation.set(Math.max(-ANKLE_DOWN, Math.min(ANKLE_UP, a * w + extra)), 0, 0);
 }
 
 // ---------- hands ----------

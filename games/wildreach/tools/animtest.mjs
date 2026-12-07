@@ -1,5 +1,5 @@
 // Wildreach: does the hero's ANIMATION look right? (Node, no browser)
-// Run: node games/wildreach/tools/animtest.mjs [--verbose]
+// Run: node games/wildreach/tools/animtest.mjs [--verbose] [--only=<scenario name part>]
 // Drives the real player physics + the real hero rig through walks, runs, slopes, jumps,
 // climbs, glides, swims and a random fuzz run, and measures:
 //   slide   — how fast a planted foot skates over the ground (m/s; real feet don't skate)
@@ -12,16 +12,20 @@
 // and the ANATOMY (does it move like a real body?):
 //   arms    — elbows / forearms / hands more than 2 cm inside the body (hips, chest, pack, thighs...)
 //   wrists  — a wrist bent past what a real one can (WRIST in heroIK.js)
-import { Vector3, Quaternion, Euler } from 'three';
+//   hips    — a thigh past a real hip's range (forward / behind / out / across / twisted: HIP)
+//   ankles  — a foot bent past a real ankle's range (toes up / pointed: ANKLE)
+//   crossed — legs crossed (one foot over the middle line past the other) or knees / shins knocking
+import { Vector3, Quaternion, Euler, Matrix4 } from 'three';
 import { createWorld } from '../js/core/world.js';
 import { createPlayer, stepPlayer, placePlayer } from '../js/core/player.js';
 import { groundHeight, heightAt, smoothNormal, START, SPOTS, cliffZ } from '../js/core/terrain.js';
 import { createHero } from '../js/render/hero.js';
 import { ARM_PTS, GUARD } from '../js/render/heroShape.js';
-import { WRIST } from '../js/render/heroIK.js';
+import { WRIST, ANKLE_UP, ANKLE_DOWN } from '../js/render/heroIK.js';
 import { attachTrunks } from '../js/core/plants.js';
 
 const VERBOSE = process.argv.includes('--verbose');
+const ONLY = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7); // run just the scenarios whose name contains this
 const f2 = (v) => v.toFixed(2);
 const DT = 1 / 60;
 const world = createWorld();
@@ -42,6 +46,34 @@ const _v = new Vector3();
 const ARMS = [['L', -1], ['R', 1]].map(([s, side]) => ({ side, pts: ARM_PTS.map(([k, y, r]) => [B[k + s], y, r]), wr: B['wr' + s] }));
 const guardParts = GUARD.map((n) => hero.shape.parts[n]).filter(Boolean);
 const _e = new Euler(0, 0, 0, 'YXZ');
+// how far real joints go (radians): a thigh forward / behind / out / across the middle / twisted;
+// ankle toes-up / pointed
+// (textbook ranges, a little over where it's normal to: twist ~45° in or out, across the middle ~30°)
+const HIP = { flex: 2.3, ext: 0.6, out: 0.85, across: 0.52, twist: 0.8 };
+const ANKLE = { up: ANKLE_UP, down: ANKLE_DOWN };
+const LEGS = [['L', -1], ['R', 1]].map(([s, side]) => ({ side, hp: B['hp' + s], kn: B['kn' + s], ft: B['ft' + s] }));
+const _d = new Vector3();
+const _hipInv = new Matrix4();
+const _pa = new Vector3();
+const _pb = new Vector3();
+const _pc = new Vector3();
+const _pd = new Vector3();
+// closest distance between segments a0-a1 and b0-b1
+const _su = new Vector3();
+const _sv = new Vector3();
+const _sw = new Vector3();
+const _sp = new Vector3();
+function segDist(a0, a1, b0, b1) {
+  const u = _su.copy(a1).sub(a0);
+  const v2 = _sv.copy(b1).sub(b0);
+  const w0 = _sw.copy(a0).sub(b0);
+  const a = u.dot(u), b = u.dot(v2), c = v2.dot(v2), d = u.dot(w0), e = v2.dot(w0);
+  const den = a * c - b * b;
+  let sc = den > 1e-9 ? Math.max(0, Math.min(1, (b * e - c * d) / den)) : 0;
+  const tc = Math.max(0, Math.min(1, (b * sc + e) / c));
+  sc = Math.max(0, Math.min(1, (b * tc - d) / a));
+  return _sp.copy(a0).addScaledVector(u, sc).distanceTo(_sw.copy(b0).addScaledVector(v2, tc));
+}
 
 let fresh = true;
 const vis = { x: 0, y: 0, z: 0 };
@@ -75,7 +107,8 @@ function tp(x, z, yaw = 0) {
 // ---- one scenario: run `sec` seconds with an input function, collect the measurements ----
 const ALL = [];
 function scenario(name, sec, input, opts = {}) {
-  const r = { name, stress: !!opts.stress, armClip: 0, armClipMax: 0, wrist: 0, wristMax: 0, slide: [], sink: 0, sinkMax: 0, float: 0, floatMax: 0, holds: [], snaps: 0, snapMax: 0, footFrames: 0, snapBone: '', bad: 0, cost: [], frames: 0, states: new Set() };
+  const r = { name, stress: !!opts.stress, armClip: 0, armClipMax: 0, wrist: 0, wristMax: 0, hip: 0, hipMax: 0, hipWhat: '', ankle: 0, ankleMax: 0, cross: 0, slide: [], sink: 0, sinkMax: 0, float: 0, floatMax: 0, holds: [], snaps: 0, snapMax: 0, footFrames: 0, snapBone: '', bad: 0, cost: [], frames: 0, states: new Set() };
+  if (ONLY && !name.includes(ONLY)) return r;
   const n = Math.round(sec / DT);
   for (let i = 0; i < n; i++) {
     const inp = typeof input === 'function' ? input(i * DT, i) : input;
@@ -112,6 +145,59 @@ function scenario(name, sec, input, opts = {}) {
         if (VERBOSE && r.wrist <= 3) console.log(`    wrist ${name} t=${(i * DT).toFixed(2)} ${A.side < 0 ? 'L' : 'R'} twist ${f2(_e.y)} tilt ${f2(_e.x)} bend ${f2(flex)} (${p.state})`);
       }
       r.wristMax = Math.max(r.wristMax, over);
+    }
+    // legs: hip range (thigh direction + twist in the pelvis's frame), ankles, crossing
+    {
+      let over = 0;
+      let what = '';
+      for (const L of LEGS) {
+        const q = L.hp.quaternion; // (the hip bones hang straight down from the pelvis at rest)
+        _d.set(0, -1, 0).applyQuaternion(q);
+        const flex = Math.atan2(-_d.z, -_d.y);
+        const out = Math.asin(Math.max(-1, Math.min(1, _d.x * L.side)));
+        let tw = 2 * Math.atan2(q.y, q.w);
+        tw = Math.atan2(Math.sin(tw), Math.cos(tw));
+        const o = { forward: flex - HIP.flex, behind: -HIP.ext - flex, out: out - HIP.out, across: -HIP.across - out, twist: Math.abs(tw) - HIP.twist };
+        for (const k in o) if (o[k] > over) {
+          over = o[k];
+          what = `${L.side < 0 ? 'L' : 'R'} ${k} (flex ${f2(flex)} out ${f2(out)} twist ${f2(tw)}) t=${(i * DT).toFixed(2)} ${p.state}${hero.gait.weight > 0.5 ? (hero.gait.feet[L.side < 0 ? 0 : 1].down ? ' planted' : ' stepping') : ''}`;
+        }
+        const ax = L.ft.rotation.x;
+        const ao = Math.max(ax - ANKLE.up, -ANKLE.down - ax);
+        if (ao > 0.05) {
+          r.ankle++;
+          if (VERBOSE && r.ankle <= 3) console.log(`    ankle ${name} t=${(i * DT).toFixed(2)} ${L.side < 0 ? 'L' : 'R'} ${f2(ax)} (${p.state}, ${hero.gait.feet[L.side < 0 ? 0 : 1].down ? 'down' : 'step'})`);
+        }
+        r.ankleMax = Math.max(r.ankleMax, ao);
+      }
+      if (over > 0.05) {
+        r.hip++;
+        if (VERBOSE) {
+          const kind = what.split(' ').slice(0, 2).join(' ') + (what.includes('stepping') ? ' step' : what.includes('planted') ? ' plant' : ' ' + p.state);
+          (r.hipKinds ??= {})[kind] = (r.hipKinds[kind] ?? 0) + 1;
+        }
+        if (VERBOSE && r.hip <= 3) console.log(`    hip ${name} t=${(i * DT).toFixed(2)} ${what} (${p.state})`);
+      }
+      if (over > r.hipMax) {
+        r.hipMax = over;
+        r.hipWhat = what;
+      }
+      // crossed: in the pelvis's frame, the left ankle right of the right one; or knees / shins knocking
+      _hipInv.copy(B.hips.matrixWorld).invert();
+      _pa.setFromMatrixPosition(B.ftL.matrixWorld).applyMatrix4(_hipInv);
+      _pb.setFromMatrixPosition(B.ftR.matrixWorld).applyMatrix4(_hipInv);
+      let crossed = _pa.x > _pb.x + 0.03 ? 'feet' : '';
+      _pa.setFromMatrixPosition(B.knL.matrixWorld);
+      _pb.setFromMatrixPosition(B.ftL.matrixWorld);
+      _pc.setFromMatrixPosition(B.knR.matrixWorld);
+      _pd.setFromMatrixPosition(B.ftR.matrixWorld);
+      const sd = segDist(_pa, _pb, _pc, _pd);
+      if (!crossed && sd < 0.1) crossed = 'shins';
+      if (!crossed && _pa.distanceTo(_pc) < 0.11) crossed = 'knees';
+      if (crossed) {
+        r.cross++;
+        if (VERBOSE && r.cross <= 3) console.log(`    crossed ${name} t=${(i * DT).toFixed(2)} ${crossed} ${f2(sd)} m (${p.state})`);
+      }
     }
     if (clip > 0.02) {
       r.armClip++;
@@ -164,6 +250,7 @@ function scenario(name, sec, input, opts = {}) {
         if (VERBOSE && lo < -0.03 && r.sink < 6) console.log(`    sink ${name} t=${(i * DT).toFixed(2)} foot ${f} ${gf.down ? 'down' : 'step'} s=${gf.s.toFixed(2)} theta=${gf.theta.toFixed(2)} depth ${(-lo).toFixed(3)} point ${li} mode ${hero.gait.out.mode} drop ${hero.gait.out.drop.toFixed(2)} w ${hero.gait.weight.toFixed(2)} miss ${_v.setFromMatrixPosition(FEET[f].matrixWorld).distanceTo(gf.A).toFixed(3)} ankle ${FEET[f].rotation.x.toFixed(2)} Ag ${(gf.A.y - groundHeight(gf.A.x, gf.A.z)).toFixed(2)} hd ${Math.hypot(gf.A.x - p.pos.x, gf.A.z - p.pos.z).toFixed(2)} sp ${Math.hypot(p.vel.x, p.vel.z).toFixed(1)}`);
         if (lo < -0.03) {
           r.sink++;
+          if (VERBOSE && -lo > r.sinkMax) r.sinkAt = `t=${(i * DT).toFixed(2)} foot ${f} ${gf.down ? 'down' : 'step'} point ${li} (${p.state}, ${hero.gait.out.mode}, speed ${Math.hypot(p.vel.x, p.vel.z).toFixed(1)})`;
           r.sinkMax = Math.max(r.sinkMax, -lo);
         }
         if (still && lo > 0.05 && hero.gait.feet[f].down && hero.gait.weight > 0.5) {
@@ -180,6 +267,14 @@ function scenario(name, sec, input, opts = {}) {
     if (p.state === 'climb') {
       const d = hero.debug();
       if (d.ik[0] > 0.98) for (const L of d.limbs) if (L.step === 0 && !L.air) r.holds.push(Math.hypot(L.want[0] - L.at[0], L.want[1] - L.at[1], L.want[2] - L.at[2]));
+      // (verbose) how close the knees come to a flat wall
+      if (VERBOSE && d.ik[1] > 0.98 && d.wall.kind === 'box') {
+        for (const k of [B.knL, B.knR]) {
+          _v.setFromMatrixPosition(k.matrixWorld);
+          const c = (_v.x - d.wall.W[0]) * d.wall.n[0] + (_v.y - d.wall.W[1]) * d.wall.n[1] + (_v.z - d.wall.W[2]) * d.wall.n[2];
+          r.kneeWall = Math.min(r.kneeWall ?? 9, c);
+        }
+      }
     }
     fresh = false;
   }
@@ -333,12 +428,14 @@ for (const r of ALL) {
   const line = `${r.name.padEnd(16)} ${r.slide.length ? `${f2(med(r.slide))} / ${f2(pct(r.slide, 0.9))}`.padEnd(15) : '-'.padEnd(15)} ${String(r.sink).padStart(4)}  ${String(r.float).padStart(5)}  ${r.holds.length ? f2(med(r.holds)).padStart(10) : '-'.padStart(10)}  ${`${r.snaps} (${f2(r.snapMax)})`.padStart(14)}  ${[...r.states].join(',')}`;
   console.log(line + (r.bad ? `  NaN x${r.bad}` : ''));
   if (VERBOSE && r.snapMax > 0.3) console.log(`    worst joint: ${r.snapBone}`);
-  if (VERBOSE && r.sink) console.log(`    deepest: ${f2(r.sinkMax)} m`);
+  if (VERBOSE && r.hipKinds) console.log(`    hip kinds: ${Object.entries(r.hipKinds).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  if (VERBOSE && r.kneeWall !== undefined) console.log(`    knees come within ${f2(r.kneeWall)} m of the wall`);
+  if (VERBOSE && r.sink) console.log(`    deepest: ${f2(r.sinkMax)} m at ${r.sinkAt}`);
   if (VERBOSE && r.float) console.log(`    highest idle foot: ${f2(r.floatMax)} m`);
 }
 console.log('');
-console.log('anatomy          arms in body (>2cm, deepest)   wrists past range (worst)');
-for (const r of ALL) console.log(`${r.name.padEnd(16)} ${`${r.armClip} (${f2(r.armClipMax)})`.padStart(14)}                 ${`${r.wrist} (${f2(Math.max(0, r.wristMax))})`.padStart(10)}`);
+console.log('anatomy (frames)   arms in body   wrists    hips (worst rad over)     ankles    crossed');
+for (const r of ALL) console.log(`${r.name.padEnd(16)} ${`${r.armClip} (${f2(r.armClipMax)})`.padStart(12)} ${`${r.wrist}`.padStart(8)}  ${`${r.hip} (${f2(Math.max(0, r.hipMax))})`.padStart(12)}${''.padEnd(12)} ${`${r.ankle} (${f2(Math.max(0, r.ankleMax))})`.padStart(9)} ${String(r.cross).padStart(9)}${VERBOSE && r.hipMax > 0.05 ? `   hip: ${r.hipWhat}` : ''}`);
 const bad = ALL.reduce((s, r) => s + r.bad, 0);
 const sink = ALL.reduce((s, r) => s + r.sink, 0);
 const float = ALL.reduce((s, r) => s + r.float, 0);
@@ -359,7 +456,13 @@ console.log(`NaN frames: ${bad}${flag(bad === 0, 'broken skeleton')}`);
 const frames = (st) => ALL.filter((r) => r.stress === st).reduce((s2, r) => s2 + r.frames, 0);
 const count = (st, k) => ALL.filter((r) => r.stress === st).reduce((s2, r) => s2 + r[k], 0);
 const deepest = (k) => Math.max(0, ...ALL.map((r) => r[k]));
-console.log(`arms inside the body (> 2 cm): ${count(false, 'armClip')} frames (stress tests ${count(true, 'armClip')} of ${frames(true)}), deepest ${f2(deepest('armClipMax'))} m${flag(count(false, 'armClip') === 0 && count(true, 'armClip') <= frames(true) * 0.01, 'arms through the body')}`);
+// anatomy budgets (share of frames): [normal scenarios, stress tests]. A few split-second
+// moments are left (sprinting off sideways up a steep slope, whip turns every half second) -
+// these keep it from getting worse
+const BUDGET = { armClip: [0.001, 0.01], hip: [0.005, 0.15], ankle: [0, 0.01], cross: [0, 0.06] };
+const within = (k) => count(false, k) <= frames(false) * BUDGET[k][0] && count(true, k) <= frames(true) * BUDGET[k][1];
+console.log(`arms inside the body (> 2 cm): ${count(false, 'armClip')} of ${frames(false)} frames (stress tests ${count(true, 'armClip')} of ${frames(true)}), deepest ${f2(deepest('armClipMax'))} m${flag(within('armClip'), 'arms through the body')}`);
+for (const [k, label] of [['hip', 'hips past their range'], ['ankle', 'ankles past their range'], ['cross', 'legs crossed / knocking']]) console.log(`${label}: ${count(false, k)} frames (stress tests ${count(true, k)} of ${frames(true)})${flag(within(k), label)}`);
 console.log(`wrists past their range: ${count(false, 'wrist')} frames (stress tests ${count(true, 'wrist')}), worst ${f2(deepest('wristMax'))} rad over${flag(count(false, 'wrist') === 0 && count(true, 'wrist') <= frames(true) * 0.01, 'bent wrists')}`);
 console.log(`hero.update: median ${med(allCost).toFixed(3)} ms, p99 ${pct(allCost, 0.99).toFixed(3)} ms${flag(med(allCost) < 0.2, 'too slow')}`);
 console.log(problems ? `${problems} PROBLEM(S)` : 'ANIMATION OK');

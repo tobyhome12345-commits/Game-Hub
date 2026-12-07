@@ -11,17 +11,25 @@
 // =============================================================
 
 import { Vector3, Quaternion } from 'three';
-import { groundNormal } from '../core/terrain.js';
+import { groundNormal, groundHeight } from '../core/terrain.js';
 import { footing } from '../core/player.js';
-import { solveLimb, flatAnkle, FLAT } from './heroIK.js';
+import { solveLimb, flatAnkle, FLAT, ANKLE_UP, ANKLE_DOWN } from './heroIK.js';
 
 const THIGH = 0.445; // hip -> knee
 const SHIN = 0.41; // knee -> ankle
 const REACH = (THIGH + SHIN) * 0.985;
 const ANKLE = 0.075; // ankle height above the sole
 const HEEL = 0.07; // sole behind the ankle
-const DORSI = 0.8; // how far the ankle bends toes-up before the heel has to lift
+const DORSI = 0.45; // how far the ankle bends toes-up before the heel has to lift (a real ankle: ~25°)
 const TOE = 0.165; // sole in front of the ankle
+const BALL = 0.12; // the ball of the foot, in front of the ankle (what a foot pivots on)
+const PIVOT = 0.42; // a planted foot this far (rad) off the way the body faces turns to follow...
+const PIVOT_RATE = 12; // ...up to this fast (rad/s), on the ball of the foot with the heel up
+const BEHIND = 0.5; // a planted ankle this far (m) behind the hips lifts (a real thigh only goes ~35° back)
+const CLEAR = 0.12; // a stepping foot lands / swings at least this far (m) on its own side of the other foot
+const SWING_MAX = 0.45; // no step takes longer than this (s), however slowly we're moving
+const SWING_MIN = 0.1; // ...or less than this, even if the rhythm jumps
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const smooth = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -63,12 +71,16 @@ export function createGait(world, B) {
     TN: new Vector3(0, 1, 0),
     A: new Vector3(), // the ankle target this frame
     downT: 0, // how long it's been down
+    piv: 0, // 0..1 pivoting on the ball of the foot
+    push: 0, // how far a stepping foot is pushed out round the standing leg (m)
+    resume: false, // picked up part-way through a step (landing from a running jump)
     lift: 0, // 0..1 arc of the step (for the hips / arms)
     ankle0: 0, // the ankle's bend when it lifted off
     Ts: new Vector3(), // the landing spot, smoothed (a sudden stop or turn moves it gently)
     q: [new Quaternion(), new Quaternion(), new Quaternion()], // hip, knee, ankle last frame
   }));
   let limitOk = false; // have last frame's leg rotations to compare with
+  let grade = 0; // slope of the ground along the way we're going
   const _q = new Quaternion();
   const vs = new Vector3(0, 0, -1); // the way we're heading, smoothed (so sharp turns don't jerk the stepping foot)
   const out = { phi: 0, amp: 0, run: 0, fast: 0, bob: 0, liftL: 0, liftR: 0, fL: 0, fR: 0, mode: 'idle', drop: 0, hipY: 0.915 };
@@ -82,15 +94,16 @@ export function createGait(world, B) {
   const vh = new Vector3();
   const _a = new Vector3();
   const _c = new Vector3();
+  const _d = new Vector3();
   const _b = new Vector3();
   const _n = { x: 0, y: 1, z: 0 };
   let yawNow = 0;
   let feetY = 0;
 
   // what's under (x, z): sets out.y and the normal
-  function ground(x, z, outP, outN) {
-    const s = footing(world, x, z, feetY + 0.05);
-    const h = Math.max(feetY - 0.45, Math.min(feetY + 0.45, s.h));
+  function ground(x, z, outP, outN, ref = feetY) {
+    const s = footing(world, x, z, ref + 0.05);
+    const h = Math.max(ref - 0.45, Math.min(ref + 0.45, s.h));
     outP.set(x, h, z);
     if (!s.box && !s.prop) {
       groundNormal(x, z, _n);
@@ -178,6 +191,9 @@ export function createGait(world, B) {
       const sp = Math.hypot(p.vel.x, p.vel.z);
       gaitShape(sp, G);
       G.lift += 0.16 * wade;
+      // up or down a steep hill: shorter, quicker strides (a foot far behind / ahead would be
+      // well below / above the hips there)
+      G.S /= 1 + 1.4 * Math.abs(grade);
       // blend the planted legs in / out
       const wasOff = w < 0.02;
       w = snap ? (on ? 1 : 0) : Math.max(0, Math.min(1, w + (on ? 20 : -10) * dt));
@@ -187,14 +203,32 @@ export function createGait(world, B) {
         out.liftL = out.liftR = 0;
         return out;
       }
-      if (snap || fresh || wasOff) {
+      const landed = snap || fresh || wasOff;
+      if (landed) {
         plantHere(phys, vyaw, snap);
         // pick up the stride where the feet are: the front foot has just landed
         if (sp > 0.5) {
           const ahead = (f) => (f.A.x - phys.x) * p.vel.x + (f.A.z - phys.z) * p.vel.z;
           const front = ahead(feet[0]) > ahead(feet[1]) ? feet[0] : feet[1];
-          out.phi = (1.04 - (front.side < 0 ? 0 : 0.5)) % 1;
+          // (how far through its stance that foot already is: landing with it under or behind the
+          // hips, it's nearly time to push off again)
+          const D0 = G.duty * G.S;
+          const st = Math.min(0.9, Math.max(0.04, (D0 * (0.5 + 0.14 * G.run) - ahead(front) / sp) / D0));
+          out.phi = (1 + st * G.duty - (front.side < 0 ? 0 : 0.5)) % 1;
           mode = 'gait';
+          // ...and a running landing: the back foot is mid-swing, so it carries on from where it
+          // is in the air (not slammed onto the ground and lifted again)
+          const back = front === feet[0] ? feet[1] : feet[0];
+          const qb = (out.phi + (back.side < 0 ? 0 : 0.5)) % 1;
+          if (!snap && qb >= G.duty) {
+            liftOff(back, 0.2);
+            back.from.setFromMatrixPosition(back.ft.matrixWorld);
+            back.fromTheta = 0;
+            // (already part-way through its swing: it carries on from there, not from the start,
+            // so it doesn't hang back while the body runs on)
+            back.s = Math.min(0.8, (qb - G.duty) / (1 - G.duty));
+            back.resume = true;
+          }
         }
       }
       // a foot hopelessly far away (we were moved): put it back under us
@@ -210,19 +244,25 @@ export function createGait(world, B) {
       else vh.copy(fwd);
       if (snap) vs.copy(vh);
       else vs.lerp(vh, 1 - Math.exp(-dt * 9)).normalize();
+      // how steeply the bare ground rises (+) or falls (-) the way we're going, per metre
+      grade = Math.max(-1, Math.min(1, (groundHeight(phys.x + vs.x * 0.5, phys.z + vs.z * 0.5) - groundHeight(phys.x - vs.x * 0.5, phys.z - vs.z * 0.5)) / 1));
       // walking or standing?
       const was = mode;
       if (p.sliding) mode = 'slide';
       else if (mode !== 'gait' && sp > 0.5) mode = 'gait';
       else if (mode !== 'idle' && sp < 0.3) mode = 'idle';
       if (mode === 'gait' && was !== 'gait') {
-        // start with the foot that's further behind
+        // start with the foot that's further behind - or one that's ended up on the wrong side
+        // for the way we're setting off (starting a run round to the side: the first step brings
+        // that foot back over, instead of the other one stepping out round it)
         let back = feet[0];
-        let worst = Infinity;
+        let worst = -Infinity;
         for (const f of feet) {
           const ahead = (f.A.x - phys.x) * vh.x + (f.A.z - phys.z) * vh.z;
-          if (ahead < worst) {
-            worst = ahead;
+          const lat = ((f.A.x - phys.x) * -vh.z + (f.A.z - phys.z) * vh.x) * f.side;
+          const need = -ahead + 3 * Math.max(0, 0.05 - lat);
+          if (need > worst) {
+            worst = need;
             back = f;
           }
         }
@@ -245,6 +285,9 @@ export function createGait(world, B) {
       const T = G.S / Math.max(sp, 0.3); // seconds per stride
       if (mode === 'gait') out.phi = (out.phi + (sp * dt) / G.S) % 1;
       const D = G.duty * G.S; // how far the body goes while a foot is down
+      // where in that the foot lands: half ahead / half behind walking; running, a bit more ahead
+      // (a short-legged sprinter pushing off far behind would over-stretch the hip)
+      const Dk = D * (0.5 + 0.14 * G.run);
 
       for (const f of feet) {
         const q = (out.phi + (f.side < 0 ? 0 : 0.5)) % 1;
@@ -257,6 +300,20 @@ export function createGait(world, B) {
           f.theta *= Math.exp(-dt * 10);
         } else if (f.down) {
           f.downT += dt;
+          // a planted foot can't stay pointing the old way while the body turns: past PIVOT it
+          // turns too, on the ball of the foot (the heel comes up a little), like a real pivot
+          const dy = wrap(vyaw + f.side * 0.08 - f.yaw);
+          let piv = 0;
+          if (Math.abs(dy) > PIVOT) {
+            const turn = Math.sign(dy) * Math.min(Math.abs(dy) - PIVOT, PIVOT_RATE * dt);
+            const bx = f.P.x - Math.sin(f.yaw) * BALL;
+            const bz = f.P.z - Math.cos(f.yaw) * BALL;
+            f.yaw += turn;
+            f.P.x = bx + Math.sin(f.yaw) * BALL;
+            f.P.z = bz + Math.cos(f.yaw) * BALL;
+            piv = 1;
+          }
+          f.piv += (piv - f.piv) * (1 - Math.exp(-dt * (piv ? 25 : 8)));
           if (mode === 'gait') {
             if (q >= G.duty) liftOff(f, (1 - G.duty) * T);
             else {
@@ -277,25 +334,63 @@ export function createGait(world, B) {
               if (err > 0.13 && err >= oerr) liftOff(f, 0.26);
             }
           }
+          if (f.down && f.piv > 0.01) f.theta = Math.min(f.theta, -0.2 * f.piv);
+          // step before it hurts: a planted foot that's ended up on the wrong side of the other one,
+          // still twisted after pivoting, or so far behind that the thigh would be past a real hip's
+          // range, takes a quick step while the other foot holds the weight
+          const o = feet[f.side < 0 ? 1 : 0];
+          let comfy = true;
+          if (f.down && !landed && o.down && o.downT > 0.06 && mode !== 'slide') {
+            const lat = ((f.P.x - o.P.x) * right.x + (f.P.z - o.P.z) * right.z) * f.side;
+            const behind = -((f.A.x - phys.x) * fwd.x + (f.A.z - phys.z) * fwd.z);
+            const under = ((f.A.x - phys.x) * right.x + (f.A.z - phys.z) * right.z) * f.side; // (< 0: past the middle)
+            comfy = lat > -0.02 && under > -0.12 && Math.abs(wrap(vyaw + f.side * 0.08 - f.yaw)) < 0.75 && behind < BEHIND;
+          }
           // a foot the leg can't reach any more has to step
-          if (f.down && (f.over || _a.setFromMatrixPosition(f.hp.matrixWorld).distanceTo(f.A) > REACH * 1.12)) liftOff(f, 0.2);
+          // (not on the frame we land: the hips are still where they were in the air)
+          if (f.down && !landed && (!comfy || f.over || _a.setFromMatrixPosition(f.hp.matrixWorld).distanceTo(f.A) > REACH * 1.12)) {
+            liftOff(f, 0.2);
+            // ...and the stride's rhythm picks up from this foot (otherwise its swing would stall
+            // until the phase caught up, hanging back while the body runs on) - unless that would
+            // lift the other foot too, or jump a swinging one forward
+            if (mode === 'gait' && q < G.duty) {
+              const phi = (G.duty - (f.side < 0 ? 0 : 0.5) + 1.001) % 1;
+              const o = feet[f.side < 0 ? 1 : 0];
+              if (o.down && (phi + (o.side < 0 ? 0 : 0.5)) % 1 < G.duty) out.phi = phi;
+            }
+          }
           f.over = false;
         }
         if (!f.down) {
           // stepping: aim for where the body will be when we land
           if (mode === 'gait') {
             const sq = q >= G.duty ? (q - G.duty) / (1 - G.duty) : 1;
-            f.s = q >= G.duty ? Math.max(f.s, sq) : f.s + dt / f.dur;
+            // (following the stride, but never slower than SWING_MAX: braking hard or turning
+            // round mustn't leave a foot hanging in the air)
+            // (and never faster than SWING_MIN, whatever the rhythm does: no foot teleports)
+            f.s = Math.min(f.s + dt / SWING_MIN, q >= G.duty ? Math.max(f.s + dt / SWING_MAX, sq) : f.s + dt / f.dur);
             const rem = Math.max(0, (1 - f.s) * (1 - G.duty) * T);
             for (const k of [1, 0.6, 0.3, 0]) {
+              // (up or down a hill the ground ahead is meant to be higher / lower: only a real
+              // ledge on top of the slope makes the step shorter)
+              const ref = feetY + grade * (sp * rem + Dk) * k;
               ground(
-                phys.x + vs.x * (sp * rem + D * 0.5) * k + right.x * f.side * G.width,
-                phys.z + vs.z * (sp * rem + D * 0.5) * k + right.z * f.side * G.width,
+                phys.x + vs.x * (sp * rem + Dk) * k + right.x * f.side * G.width,
+                phys.z + vs.z * (sp * rem + Dk) * k + right.z * f.side * G.width,
                 f.T,
                 f.TN,
+                ref,
               );
-              if (f.T.y < feetY + 0.35) break;
+              if (f.T.y < ref + 0.35) break;
             }
+            // land on our own side of the other foot (never crossing over)
+            const o = feet[f.side < 0 ? 1 : 0];
+            const R = o.down ? o.P : o.Ts;
+            const lat = ((f.T.x - R.x) * right.x + (f.T.z - R.z) * right.z) * f.side;
+            if (lat < CLEAR) ground(f.T.x + right.x * f.side * (CLEAR - lat), f.T.z + right.z * f.side * (CLEAR - lat), f.T, f.TN, f.T.y);
+            // ...and on our own side of the body (moving sideways in a turn: no crossover steps)
+            const own = ((f.T.x - phys.x) * right.x + (f.T.z - phys.z) * right.z) * f.side;
+            if (own < 0.05) ground(f.T.x + right.x * f.side * (0.05 - own), f.T.z + right.z * f.side * (0.05 - own), f.T, f.TN, f.T.y);
           } else {
             f.s += dt / f.dur;
             idleSpot(f, phys, f.T, f.TN);
@@ -308,14 +403,42 @@ export function createGait(world, B) {
             f.T.copy(f.Ts);
             land(f, vyaw + f.side * 0.08);
             f.theta = mode === 'gait' ? G.toesUp : 0;
+            // landed before the stride said so (a quick step): the rhythm restarts from this foot
+            if (mode === 'gait' && q >= G.duty) out.phi = (1.001 - (f.side < 0 ? 0 : 0.5)) % 1;
           } else {
             const s = f.s;
             const e = s * s * (3 - 2 * s);
             ankleAt(f.Ts, f.TN, vyaw + f.side * 0.08, mode === 'gait' ? G.toesUp : 0, _a);
+            if (f.resume) {
+              // (picked up mid-swing: move the path's start so it passes through where the foot is)
+              f.resume = false;
+              const k = 1 / Math.max(0.2, 1 - e);
+              f.from.set(_a.x + (f.from.x - _a.x) * k, _a.y + (f.from.y - _a.y) * k, _a.z + (f.from.z - _a.z) * k);
+            }
             f.theta = lerp(f.fromTheta, mode === 'gait' ? G.toesUp : 0, smooth(0, 0.8, s)) + 0.18 * Math.sin(Math.PI * s);
             const lift = mode === 'gait' ? G.lift : 0.07 + 0.12 * wade;
             f.lift = Math.sin(Math.PI * Math.pow(s, 0.8));
-            f.A.set(lerp(f.from.x, _a.x, e), lerp(f.from.y, _a.y, e) + lift * f.lift, lerp(f.from.z, _a.z, e));
+            // running: the heel kicks up behind straight after toe-off (the knee folds, so the
+            // thigh can already swing forward instead of trailing out straight behind)
+            const kick = mode === 'gait' ? G.run * (0.1 + 0.12 * G.fast) * Math.sin(Math.PI * Math.min(1, s / 0.55)) : 0;
+            f.A.set(lerp(f.from.x, _a.x, e), lerp(f.from.y, _a.y, e) + lift * f.lift + kick, lerp(f.from.z, _a.z, e));
+            // (sideways it gets there sooner: a foot that starts out on the wrong side - after a
+            // sharp turn - hurries back under its own hip instead of swinging across the body)
+            const side = ((_a.x - f.from.x) * right.x + (_a.z - f.from.z) * right.z) * (1 - (1 - s) * (1 - s) * (1 - s) - e);
+            f.A.x += right.x * side;
+            f.A.z += right.z * side;
+            // ...swinging round the standing leg, not through it
+            // (eased in and out, and only so far: a foot that starts well over on the wrong side
+            // after a turn comes round gradually)
+            const o = feet[f.side < 0 ? 1 : 0];
+            let want = 0;
+            if (o.down) {
+              const lat = ((f.A.x - o.P.x) * right.x + (f.A.z - o.P.z) * right.z) * f.side;
+              want = Math.min(0.15, Math.max(0, CLEAR - lat)) * Math.sin(Math.PI * s);
+            }
+            f.push += (want - f.push) * (1 - Math.exp(-dt * 20));
+            f.A.x += right.x * f.side * f.push;
+            f.A.z += right.z * f.side * f.push;
             // never through the ground on the way
             const gy = footing(world, f.A.x, f.A.z, feetY + 0.05).h;
             const th = f.theta;
@@ -396,13 +519,15 @@ export function createGait(world, B) {
         _a.setFromMatrixPosition(f.hp.matrixWorld);
         const hd = Math.hypot(f.A.x - _a.x, f.A.z - _a.z);
         if (hd < 0.28) f.A.y = Math.min(f.A.y, _a.y - Math.sqrt(0.0784 - hd * hd));
-        let yaw = f.yaw;
-        if (!f.down) yaw += Math.atan2(Math.sin(yawNow + f.side * 0.08 - f.yaw), Math.cos(yawNow + f.side * 0.08 - f.yaw)) * f.s;
+        // (a planted knee points halfway between its foot and the way the hips face - a real knee
+        // tracks over the foot, but the thigh turns with the hips; a swinging knee follows the hips)
+        const half = f.yaw + wrap(yawNow + f.side * 0.08 - f.yaw) * 0.5;
+        const yaw = f.down ? half : half + wrap(yawNow + f.side * 0.08 - half) * smooth(0, 0.3, f.s);
         const Fx = -Math.sin(yaw);
         const Fz = -Math.cos(yaw);
         _b.copy(f.A).sub(_a).normalize();
         const df = _b.x * Fx + _b.z * Fz;
-        const k = 0.3 - _b.y;
+        const k = Math.max(0.2, 0.3 - _b.y); // (a foot up high in front: still forward, never back)
         // knee = a little out to the side + up by how far the foot reaches forward + forward
         _b.set(-Fz * f.side * 0.12 + Fx * k, df, Fx * f.side * 0.12 + Fz * k);
         solveLimb(f.hp, f.kn, THIGH, SHIN, f.A, _b, -1, w);
@@ -410,29 +535,53 @@ export function createGait(world, B) {
         // towards the shin), so in a deep crouch the heel comes up and we stand on the toes
         let th = f.theta;
         if (f.down) {
-          for (let it = 0; it < 2; it++) {
+          for (let it = 0; it < 4; it++) {
             const flat = flatAnkle(f.hp, f.kn, f.N, 2.5);
             if (flat + th <= DORSI + 0.01) break;
-            th = Math.max(-1.1, DORSI - flat);
+            th = Math.max(-1.4, DORSI - flat);
             ankleAt(f.P, f.N, f.yaw, th, _c);
             solveLimb(f.hp, f.kn, THIGH, SHIN, _c, _b, -1, w);
           }
+          // even right up on the toes the ankle can't bend that far (the body has run away from
+          // this foot): it has to leave the ground next frame
+          if (flatAnkle(f.hp, f.kn, f.N, 2.5) + th > ANKLE_UP + 0.03) f.over = true;
         }
-        const a = (f.down ? flatAnkle(f.hp, f.kn, f.N, 1.4) : flatAnkle(f.hp, f.kn, UP, 1.2) * FLAT.ok) + th;
+        const a = (f.down ? flatAnkle(f.hp, f.kn, f.N, 2.5) : flatAnkle(f.hp, f.kn, UP, 1.2) * FLAT.ok) + th;
         let want = a;
         if (!f.down && mode === 'gait') {
           const loose = lerp(f.ankle0, 0.05, smooth(0, 0.45, f.s)); // relaxed, following the shin
           want = lerp(loose, a, smooth(0.55, 1, f.s)); // ...then set for the heel strike
         }
         f.ft.rotation.x += (want - f.ft.rotation.x) * w;
-        // safety net: no leg joint turns faster than a real one can (21 rad/s), so whatever is
+        f.ft.rotation.x = Math.max(-ANKLE_DOWN, Math.min(ANKLE_UP, f.ft.rotation.x)); // (a real ankle's range)
+        // a swinging foot whose toe or heel would dip into the ground (the leg passing at an awkward
+        // angle, e.g. right after toe-off): tip the foot to clear it, and if the ankle can't bend
+        // that far, lift the leg a little
+        if (!f.down && w > 0.3) {
+          for (let it = 0; it < 2; it++) {
+            f.hp.updateMatrixWorld(true);
+            _c.set(0, -ANKLE, -TOE).applyMatrix4(f.ft.matrixWorld);
+            _d.set(0, -ANKLE, HEEL).applyMatrix4(f.ft.matrixWorld);
+            const dToe = footing(world, _c.x, _c.z, feetY + 0.3).h - _c.y;
+            const dHeel = footing(world, _d.x, _d.z, feetY + 0.3).h - _d.y;
+            if (dToe <= 0.005 && dHeel <= 0.005) break;
+            if (it === 0) {
+              if (dToe > dHeel) f.ft.rotation.x = Math.min(ANKLE_UP, f.ft.rotation.x + Math.asin(Math.min(1, dToe / 0.18)));
+              else f.ft.rotation.x = Math.max(-ANKLE_DOWN, f.ft.rotation.x - Math.asin(Math.min(1, dHeel / 0.1)));
+            } else {
+              f.A.y += Math.max(dToe, dHeel);
+              solveLimb(f.hp, f.kn, THIGH, SHIN, f.A, _b, -1, w);
+            }
+          }
+        }
+        // safety net: no leg joint turns faster than a real one can (25 rad/s), so whatever is
         // left of a sudden change becomes a quick swing, never a pop
         const bones = [f.hp, f.kn, f.ft];
         for (let i = 0; i < 3; i++) {
           const q = bones[i].quaternion;
           if (limitOk && !snap && dt > 0) {
             const ang = f.q[i].angleTo(q);
-            const max = (f.down ? 21 : 27) * dt;
+            const max = (f.down ? 25 : 27) * dt;
             if (ang > max) {
               _q.copy(q);
               q.copy(f.q[i]).slerp(_q, max / ang);

@@ -16,6 +16,7 @@ import { Spring, Motion, makeBlink, makeBreath, rng } from './heroAnim.js';
 import { createGait } from './heroGait.js';
 import { createShape } from './heroShape.js';
 
+const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const smooth = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -171,8 +172,8 @@ export function createHero(world) {
   const LIMBS = [
     { arm: true, side: -1, pair: 0, s: -0.28, v: 1.84, bone: armL },
     { arm: true, side: 1, pair: 1, s: 0.28, v: 1.74, bone: armR },
-    { arm: false, side: -1, pair: 1, s: -0.19, v: 0.36, bone: legL },
-    { arm: false, side: 1, pair: 0, s: 0.19, v: 0.22, bone: legR },
+    { arm: false, side: -1, pair: 1, s: -0.17, v: 0.22, bone: legL },
+    { arm: false, side: 1, pair: 0, s: 0.17, v: 0.2, bone: legR },
   ];
   for (const L of LIMBS) {
     L.cur = new Vector3(); // where the hand / foot is now (world)
@@ -183,6 +184,7 @@ export function createHero(world) {
     L.dur = 0.2;
     L.air = false; // nothing to hold (feet below a beam)
     L.lip = false; // a hand curled over the top edge
+    L.kneePole = new Vector3(); // (legs) the knee's direction while climbing, from kneeOut()
   }
   let ikArms = 0; // how much the planted-hands pose wins over the normal one
   let ikGlide = 0; // hands on the glider bar
@@ -286,10 +288,41 @@ export function createHero(world) {
         L.pole.set(0, 0, 0).addScaledVector(u, -0.9).addScaledVector(r, L.side * 0.45).addScaledVector(n, 0.35);
         L.alt.set(0, 0, 0).addScaledVector(r, L.side).addScaledVector(n, 0.6);
       } else {
-        L.pole.set(0, 0, 0).addScaledVector(r, L.side * 0.6).addScaledVector(n, -0.3).addScaledVector(u, 0.35);
+        L.pole.set(0, 0, 0).addScaledVector(r, L.side * 0.25).addScaledVector(n, -0.5);
         L.alt.set(0, 0, 0).addScaledVector(n, -1).addScaledVector(u, 0.4);
       }
     }
+  }
+
+  // Climbing knees point at the wall, like a real climber's, and only swing out (turning the
+  // thigh) as far as they must to stay clear of it - a high foot needs the knee well out, a low
+  // one hardly at all. Works out the knee's circle around the hip -> foot line and picks the
+  // smallest swing out that keeps the knee KNEE_GAP off the wall. Returns the pole to use.
+  const KNEE_GAP = 0.05;
+  function kneeOut(L, dt, snap) {
+    if (L.arm || (lastState !== 'climb' && lastState !== 'mantle')) return L.pole;
+    _d.setFromMatrixPosition(L.bone.hp.matrixWorld); // hip
+    _e.copy(L.cur).sub(_d); // hip -> foot
+    const dist = Math.min(0.88, Math.max(0.1, _e.length()));
+    _e.normalize();
+    const x = (0.445 * 0.445 - 0.44 * 0.44 + dist * dist) / (2 * dist);
+    const rad = Math.sqrt(Math.max(0, 0.445 * 0.445 - x * x));
+    // the knee's circle: centre _d + _e·x, radius rad, in the plane across _e
+    const n = wall.n;
+    _c.copy(wall.r).multiplyScalar(L.side * 0.2).addScaledVector(n, -1).addScaledVector(wall.u, 0.25); // at the wall (a touch out, a touch up)
+    _c.addScaledVector(_e, -_c.dot(_e));
+    if (_c.lengthSq() < 1e-4) return L.pole;
+    _c.normalize();
+    _f.crossVectors(_e, _c); // ...the other way round the circle: make it the outward one
+    if (_f.dot(wall.r) * L.side < 0) _f.negate();
+    const base = (_d.x - wall.W.x) * n.x + (_d.y - wall.W.y) * n.y + (_d.z - wall.W.z) * n.z + x * _e.dot(n);
+    const A = rad * _c.dot(n);
+    const Bn = rad * _f.dot(n);
+    let th = 0;
+    while (th < 1.5 && base + A * Math.cos(th) + Bn * Math.sin(th) < KNEE_GAP) th += 0.05;
+    // (eased: out quickly when the wall is in the way, back in gently)
+    L.kneeTh = snap || L.kneeTh === undefined ? th : L.kneeTh + (th - L.kneeTh) * (1 - Math.exp(-dt * (th > L.kneeTh ? 30 : 6)));
+    return L.kneePole.copy(_c).multiplyScalar(Math.cos(L.kneeTh)).addScaledVector(_f, Math.sin(L.kneeTh));
   }
 
   function climbLimbs(p, dt, start) {
@@ -330,6 +363,7 @@ export function createHero(world) {
     const ds = moving ? cv.s / sp : 0;
     const dv = moving ? cv.v / sp : 0;
     const LEAD = 0.15; // a new hold is this far ahead of the relaxed spot
+    const FEET_GAP = 0.2; // footholds stay at least this far apart, each on its own side
     // anyone stepping right now?
     let busy = -1;
     for (const L of LIMBS) if (L.step > 0 && !L.air) busy = L.pair;
@@ -372,7 +406,15 @@ export function createHero(world) {
     // move the stepping ones (and let dangling feet hang, swinging as we shuffle sideways)
     const sw = dangle.step(Math.max(-0.35, Math.min(0.35, -cv.s * 0.22)) + Math.sin(time * 2.3) * 0.03, dt);
     for (const L of LIMBS) {
-      L.air = wallPoint(L.s + ds * LEAD, L.v + dv * LEAD, L.arm, _a);
+      let hs = L.s + ds * LEAD;
+      if (!L.arm) {
+        // (a foot never steps past the other one: shuffling sideways the trailing foot comes in
+        // next to the leading one, like a real traverse - no crossed shins)
+        const O = LIMBS[L.side < 0 ? 3 : 2];
+        const os = (O.cur.x - wall.W.x) * wall.r.x + (O.cur.y - wall.W.y) * wall.r.y + (O.cur.z - wall.W.z) * wall.r.z;
+        if ((hs - os) * L.side < FEET_GAP) hs = os + L.side * FEET_GAP;
+      }
+      L.air = wallPoint(hs, L.v + dv * LEAD, L.arm, _a);
       L.lip = L.arm && wpLip;
       if (L.air) {
         L.step = 0;
@@ -490,7 +532,7 @@ export function createHero(world) {
       solveLimb(L.bone.sh, L.bone.el, 0.285, 0.3, L.cur, L.pole, 1, ikArms, L.alt);
       holdArm(L.side, ikArms);
     }
-    if (ikLegs > 0.002) for (const L of LIMBS) if (!L.arm) solveLimb(L.bone.hp, L.bone.kn, 0.445, 0.44, L.cur, L.pole, -1, ikLegs, L.alt);
+    if (ikLegs > 0.002) for (const L of LIMBS) if (!L.arm) solveLimb(L.bone.hp, L.bone.kn, 0.445, 0.44, L.cur, kneeOut(L, dt, snap), -1, ikLegs, L.alt);
     // palms flat on the wall, fingers up (or hooked over the top edge); worn-out arms tremble
     if (ikArms > 0.002 && p.state === 'climb') {
       const tired = p.staminaMax ? smooth(0.55, 1, 1 - p.stamina / p.staminaMax) : 0;
@@ -886,10 +928,10 @@ export function createHero(world) {
       const n = wall.n;
       // lie along the wall: upright on a cliff, flatter on a gentler slope
       pitch = Math.min(0, Math.acos(Math.min(1, Math.max(-1, n.y))) - Math.PI / 2);
-      // hips parallel to the wall, a hand's width out from it
+      // hips parallel to the wall, out from it far enough for the knees to stay clear of it
       _a.copy(wall.W).addScaledVector(wall.u, 0.93);
       if (wall.kind === 'terrain') onRock(_a, n);
-      _a.addScaledVector(n, 0.25);
+      _a.addScaledVector(n, 0.4);
       off.set(_a.x - phys.x, _a.y - 0.93 - phys.y, _a.z - phys.z);
       // the normal pose underneath (only seen while blending in / out)
       T.lax = T.rax = 2.3;
@@ -915,6 +957,7 @@ export function createHero(world) {
       T.shift = busy < 0 ? 0 : busy === 0 ? 0.035 : -0.035;
       T.bob = 0.015 * Math.sin(time * 2.2);
       T.scarf = 0.2;
+      T.chestX = -0.15; // hips out from the wall (room for the knees), chest leaning in
       // fingers: open while reaching, gripping a hold, hooked over a top edge
       const fing = (L) => (L.step > 0 ? 0.12 : L.lip ? 1.35 : 0.62);
       T.lf = fing(LIMBS[0]);
@@ -986,12 +1029,17 @@ export function createHero(world) {
 
   function apply() {
     hips.position.set(J.shift, 0.93 + J.bob, 0);
-    hips.rotation.set(J.lean + J.pitch + rollPitch, J.hipYaw, J.roll);
+    // (a deep forward lean - a hard-landing crouch - tips the pelvis only so far, ~30°; the
+    // lower back bends the rest, so the thighs never fold further than a real hip goes)
+    const pelvis = Math.max(-0.5, J.lean);
+    hips.rotation.set(pelvis + J.pitch + rollPitch, J.hipYaw, J.roll);
     // the spine bends in two places: the twist is shared, the chest hunches and breathes
-    torso.rotation.set(0, J.twist * 0.5, 0);
+    torso.rotation.set(J.lean - pelvis, J.twist * 0.5, 0);
     chest.rotation.set(J.chestX - br.b * 0.022, J.twist * 0.5, 0);
-    legL.hp.rotation.set(J.lx, 0, J.legZ);
-    legR.hp.rotation.set(J.rx, 0, J.legZ);
+    // (legs swinging sideways together - under the glider: the leading leg swings out, the
+    // other one only follows a little, so it doesn't cross the body)
+    legL.hp.rotation.set(J.lx, 0, J.legZ > 0 ? J.legZ * 0.35 : J.legZ);
+    legR.hp.rotation.set(J.rx, 0, J.legZ < 0 ? J.legZ * 0.35 : J.legZ);
     legL.kn.rotation.x = -J.lk; // knees bend backwards
     legR.kn.rotation.x = -J.rk;
     // laz > 0 / raz < 0 = arm swings OUT, away from the body; lr / rr turn the upper arm in
@@ -1046,6 +1094,7 @@ export function createHero(world) {
       const snap = fresh || last.distanceToSquared(pos) > 9; // teleported
       last.set(pos.x, pos.y, pos.z);
       fresh = false;
+      if (snap) vyaw = p.yaw; // (before the feet are planted, so they face the new way too)
       const sp = Math.hypot(p.vel.x, p.vel.z);
       // taking off: what kind of jump?
       if (p.state === 'air' && lastState !== 'air') {
@@ -1130,7 +1179,15 @@ export function createHero(world) {
         vyaw = p.yaw;
       } else {
         offE.lerp(off, 1 - Math.exp(-dt * 12));
-        const d = Math.atan2(Math.sin(p.yaw - vyaw), Math.cos(p.yaw - vyaw));
+        // (running off round to the side, the hips turn into the run at once - the way the legs
+        // are already going - instead of trailing behind the facing while the legs cross under)
+        let aim = p.yaw;
+        const vsp = Math.hypot(p.vel.x, p.vel.z);
+        if (p.state === 'ground' && !p.sliding && vsp > 1.5) {
+          const lead = wrapA(Math.atan2(-p.vel.x, -p.vel.z) - p.yaw);
+          aim += Math.max(-0.9, Math.min(0.9, lead)) * Math.min(1, (vsp - 1.5) / 2.5);
+        }
+        const d = wrapA(aim - vyaw);
         vyaw += d * (1 - Math.exp(-dt * (p.state === 'climb' ? 14 : 20)));
       }
       root.position.set(pos.x + offE.x, pos.y + offE.y, pos.z + offE.z);
@@ -1280,6 +1337,7 @@ export function createHero(world) {
       root.updateMatrixWorld(true);
       return {
         ik: [ikArms, ikLegs],
+        wall: { n: wall.n.toArray(), W: wall.W.toArray(), kind: wall.kind, sMin: wall.sMin, sMax: wall.sMax },
         limbs: LIMBS.map((L) => {
           endPoint(L, _a);
           return { want: L.cur.toArray(), at: _a.toArray(), step: L.step, air: L.air };
