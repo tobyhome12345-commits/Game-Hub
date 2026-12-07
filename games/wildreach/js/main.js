@@ -265,6 +265,30 @@ function respawn() {
   rig.pitch = 0.28;
   Object.assign(prev, player.pos);
   rig.snap(player.pos);
+  hero.event({ type: 'respawn' }); // wake up and get back on our feet
+}
+
+// something worth a glance: the nearest Sky Shard (15 m) or else the Waystone (10 m)
+const poiAt = { x: 0, y: 0, z: 0 };
+function pointOfInterest(p) {
+  let best = 15;
+  let found = false;
+  for (const it of shards.items) {
+    if (it.taken || save.shards.includes(it.shard.id)) continue;
+    const s = it.shard;
+    const d = Math.hypot(s.x - p.x, s.z - p.z);
+    if (d < best && d > 1.2) {
+      best = d;
+      Object.assign(poiAt, { x: s.x, y: s.y, z: s.z });
+      found = true;
+    }
+  }
+  const w = world.waystone;
+  if (!found && Math.hypot(w.x - p.x, w.z - p.z) < 10) {
+    Object.assign(poiAt, { x: w.x, y: w.y + w.hy * 0.6, z: w.z });
+    found = true;
+  }
+  return found ? poiAt : null;
 }
 
 // ---------- events from the player sim ----------
@@ -292,6 +316,7 @@ function checkPickups() {
       save.shards.push(s.id);
       const n = save.shards.length;
       audio.chime(n === 5);
+      hero.event({ type: 'shard', all: n === 5 }); // hold it up high!
       if (n === 5) {
         save.staminaMax = TUNING.stamina.max + 30;
         player.staminaMax = save.staminaMax;
@@ -389,6 +414,7 @@ function frame(now) {
     draw.x = prev.x + (vis.x - prev.x) * a;
     draw.y = prev.y + (vis.y - prev.y) * a;
     draw.z = prev.z + (vis.z - prev.z) * a;
+    hero.look(rig.yaw, rig.pitch, pointOfInterest(draw));
     hero.update(player, draw, dt);
     if (camOverride) {
       camera.position.copy(camOverride.pos);
@@ -476,6 +502,7 @@ if (TEST) {
     },
     ready: () => terrain.ready() && flora.ready(),
     start: () => startGame(),
+    respawn: () => respawn(),
     pause,
     resume,
     quality: (q) => {

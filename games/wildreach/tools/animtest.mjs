@@ -129,7 +129,7 @@ function scenario(name, sec, input, opts = {}) {
           r.sink++;
           r.sinkMax = Math.max(r.sinkMax, -lo);
         }
-        if (still && lo > 0.05 && hero.gait.feet[f].down) {
+        if (still && lo > 0.05 && hero.gait.feet[f].down && hero.gait.weight > 0.5) {
           r.float++;
           r.floatMax = Math.max(r.floatMax, lo);
         }
@@ -226,7 +226,39 @@ scenario('7 m drop', 3, { ax: 0, ay: 0 });
 // 8) swim
 tp(START.x + SPOTS.lake.x - 10, START.z + SPOTS.lake.z);
 scenario('swim', 8, (t) => ({ ax: 1, ay: 0, camYaw: 0, sprint: t > 4 }));
-// 9) fuzz: random inputs from the start
+// 9) life: idle fidgets (the camera looking around), Sky Shard cheers, knocked out + waking up
+tp(S.x, S.z);
+scenario('fidgets', 30, (t) => {
+  hero.look(Math.sin(t * 0.3) * 1.5, 0.3 + Math.sin(t * 0.5) * 0.4, null);
+  return { ax: 0, ay: 0 };
+});
+tp(S.x, S.z);
+scenario('shard cheer', 6, (t, i) => {
+  if (i === 10) hero.event({ type: 'shard' });
+  if (i === 200) hero.event({ type: 'shard', all: true });
+  return { ax: 0, ay: t > 2 && t < 3 ? 1 : 0 };
+});
+{
+  tp(S.x + 20, S.z + 20);
+  p.pos.y += 40;
+  p.state = 'air';
+  p.fallPeak = p.pos.y;
+  let down = -1;
+  const states = [];
+  scenario('ko + get up', 8, (t, i) => {
+    if (p.state === 'down' && down < 0) down = i;
+    // like the game: lie there 1.3 s, wake up at the spawn
+    if (down >= 0 && i === down + 78) {
+      placePlayer(world, p, S.x, S.z);
+      hero.event({ type: 'respawn' });
+    }
+    if (!states.includes(p.state)) states.push(p.state);
+    return { ax: 0, ay: 0 };
+  });
+  if (down < 0) console.log('  (ko + get up: never got knocked out!)');
+}
+hero.look(0, 0.3, null);
+// 10) fuzz: random inputs from the start
 {
   let seed = 3;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);

@@ -14,6 +14,7 @@ import { buildBody, leafGlider } from './heroBody.js';
 import { solveLimb, levelFoot, makeLimiter, orientHand } from './heroIK.js';
 import { Spring, Motion, makeBlink, makeBreath, rng } from './heroAnim.js';
 import { createGait } from './heroGait.js';
+import { createShape } from './heroShape.js';
 
 const smooth = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -23,6 +24,24 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const ROLL = 0.6; // forward roll length (s)
 const HAND = 0.5; // hand-down landing length (s)
 
+// knocked out / getting up: whole-body poses (joint targets), blended one into the next.
+// The body's height comes from the ground itself (see `lie` in update), not from these.
+const KO_KEYS = ['lx', 'rx', 'lk', 'rk', 'lax', 'rax', 'laz', 'raz', 'le', 're', 'lt', 'rt', 'lf', 'rf', 'lw', 'rw', 'headX', 'headY', 'chestX', 'flat', 'bob', 'lean', 'twist', 'hipYaw', 'shift', 'roll', 'legZ'];
+const KO_POSE = (o) => Object.fromEntries(KO_KEYS.map((k) => [k, o[k] ?? 0]));
+// down on the knees (the legs gave way)
+const KNEEL = KO_POSE({ lx: 0.12, rx: 0.12, lk: 1.75, rk: 1.75, lt: -0.5, rt: -0.5, lax: 0.45, rax: 0.35, laz: 0.2, raz: -0.2, le: -0.35, re: -0.35, lf: 0.5, rf: 0.5, headX: -0.5, chestX: -0.25 });
+// face down, head turned to the side, one arm up by the head
+const LIE = KO_POSE({ lx: 0.06, rx: 0.1, lk: 0.25, rk: 0.35, lt: -0.95, rt: -0.85, lax: 3.05, rax: -0.12, laz: 0.4, raz: -0.3, le: -0.1, re: -0.15, lf: 0.55, rf: 0.45, lw: 0.1, rw: 0.15, headY: 1.0 });
+// hands and knees (toes tucked under, ready to push back)
+const FOURS = KO_POSE({ lx: 1.55, rx: 1.55, lk: 1.95, rk: 1.95, lt: 0.2, rt: 0.2, lax: 1.7, rax: 1.7, laz: 0.1, raz: -0.1, le: -0.08, re: -0.08, lf: 0.12, rf: 0.12, headX: 0.7, chestX: -0.15 });
+// crouched on the balls of the feet, hands on the knees
+const SQUAT = KO_POSE({ lx: 1.75, rx: 1.75, lk: 2.25, rk: 2.25, lt: 0.5, rt: 0.5, lax: 0.75, rax: 0.75, laz: 0.2, raz: -0.2, le: -0.45, re: -0.45, lf: 0.55, rf: 0.55, headX: 0.35, chestX: -0.2 });
+const P_KNEEL = -0.12;
+const P_FOURS = -1.55;
+const P_SQUAT = -0.55;
+const P_LIE = -Math.PI / 2 + 0.04;
+const GU_GAIT = 1.85; // getting up: the feet take over from here
+
 const FACE_OFF = TUNING.radius + 0.01; // body centre distance from a block's face while climbing (as in player.js)
 
 // world: the solid things the feet can stand on (blocks, rocks, logs…)
@@ -31,6 +50,7 @@ export function createHero(world) {
   root.name = 'hero';
   const { mesh, B } = buildBody();
   root.add(mesh);
+  const shape = createShape(mesh); // how thick each body part really is
   const hips = B.hips;
   const torso = B.torso;
   const chest = B.chest;
@@ -55,7 +75,7 @@ export function createHero(world) {
   // ---------- animation ----------
   const J = {}; // current joint values
   // lw / rw = wrist bend (palm-ward +), lf / rf = finger curl, lt / rt = toes up (+) / pointed (-),
-  // flat = how much the feet lie flat on the ground, chestX = upper-back hunch (+ forward)
+  // flat = how much the feet lie flat on the ground, chestX = upper back tilt (+ back, - hunched forward); headX = + look up, - look down
   // hipYaw = pelvis twist, shift = hips sideways over the planted foot
   // headY = look left (+) / right, legZ = both legs swing sideways (dangling)
   const names = ['bob', 'lean', 'roll', 'twist', 'lx', 'rx', 'lk', 'rk', 'lax', 'rax', 'laz', 'raz', 'le', 're', 'headX', 'glide', 'scarf',
@@ -76,6 +96,32 @@ export function createHero(world) {
   const bunZ = new Spring(260, 10);
   const _cw = new Vector3();
   let shut = 0; // eyes: 0 open .. 1 shut
+  // ---- life: looking around, fidgets, little moments ----
+  const look = { yaw: 0, pitch: 0.3, poi: null, set: false }; // where the camera looks / something interesting
+  const poi = new Vector3();
+  const FIDGETS = { shift: 2.2, strap: 1.5, stretch: 2.1, sky: 2.6, scarf: 1.4, around: 2.4 };
+  const FIDGET_NAMES = Object.keys(FIDGETS);
+  let idleT = 0; // how long we've stood still
+  let idleWait = 4 + rand() * 2;
+  let fidget = null; // the fidget playing now
+  let fidgetT = 0;
+  let lastFidget = '';
+  let yawn = 0;
+  let cheerT = 0; // holding a fresh Sky Shard up
+  let cheerAll = false;
+  let getUpT = 0; // getting up after waking at the Waystone
+  const GETUP = 2.4;
+  // lying on the ground: how much the ground decides the body's height (0..1), how far down we
+  // moved the hips, the slope under us (rise along the facing) and the ground plane there
+  let lieW = 0;
+  let lieD = 0;
+  let lieSlope = 0;
+  const gp = { x: 0, z: 0, h: 0, gx: 0, gz: 0 };
+  const gnd = (x, z) => gp.h + (x - gp.x) * gp.gx + (z - gp.z) * gp.gz;
+  let downT = 0; // time since being knocked down
+  const scarfX = new Spring(60, 5); // the scarf tails trail behind as we speed up / turn
+  const scarfZ = new Spring(60, 5);
+  const env = (k, a = 0.18, b = 0.82) => smooth(0, a, k) * (1 - smooth(b, 1, k)); // fade in, hold, fade out
   // ---- walking / running: feet that plant ----
   const gait = createGait(world, B);
   const bodyMo = new Motion(8); // how the whole body speeds up / turns (for leaning)
@@ -376,6 +422,34 @@ export function createHero(world) {
     return { a: t < 0.6 ? 1 : Math.max(0, 1 - (t - 0.6) / 0.3), l: t < 0.65 ? 1 : Math.max(0, 1 - (t - 0.65) / 0.3) };
   }
 
+  // reach a hand to a point on the chest (chest coords: x right, y up, -z front)
+  // the ground under a lying body: a plane through the ground at `c` (flat on a block / rock top).
+  // Returns how steeply the ground rises along the facing (radians)
+  function groundPlane(c, yaw) {
+    gp.x = c.x;
+    gp.z = c.z;
+    const g0 = groundHeight(c.x, c.z);
+    const top = footing(world, c.x, c.z, c.y + 0.3).h;
+    if (top > g0 + 0.05) {
+      gp.h = top;
+      gp.gx = gp.gz = 0;
+      return 0;
+    }
+    gp.h = g0;
+    gp.gx = (groundHeight(c.x + 0.6, c.z) - groundHeight(c.x - 0.6, c.z)) / 1.2;
+    gp.gz = (groundHeight(c.x, c.z + 0.6) - groundHeight(c.x, c.z - 0.6)) / 1.2;
+    return Math.atan(-Math.sin(yaw) * gp.gx - Math.cos(yaw) * gp.gz);
+  }
+
+  function chestIK(arm, side, x, y, z, w) {
+    if (w < 0.01) return;
+    chest.updateMatrixWorld(true);
+    _a.set(x, y, z).applyMatrix4(chest.matrixWorld);
+    _b.set(side * 0.7, -1, 0.3).transformDirection(chest.matrixWorld);
+    _c.set(side, 0, 0).transformDirection(chest.matrixWorld);
+    solveLimb(arm.sh, arm.el, 0.285, 0.3, _a, _b, 1, w, _c);
+  }
+
   function limbs(p, dt, snap) {
     let wa = 0;
     let wl = 0;
@@ -452,8 +526,8 @@ export function createHero(world) {
       T.laz = 0.35;
       T.raz = -0.35;
       T.le = T.re = -0.4 - 1.4 * tuck;
-      T.chestX = 0.55 * tuck;
-      T.headX = 0.6 * tuck;
+      T.chestX = -0.55 * tuck; // curled up, chin to the chest
+      T.headX = -0.6 * tuck;
       T.bob = -0.45 * tuck;
       T.lf = T.rf = 1.1;
       T.flat = 1 - tuck;
@@ -483,7 +557,7 @@ export function createHero(world) {
       const cl = (v, m) => Math.max(-m, Math.min(m, v));
       T.lean = -(0.03 + 0.1 * run + 0.13 * g.fast) * amp - cl(acc.z * 0.012, 0.3) - slope * 0.35;
       T.roll += cl(-acc.x * 0.016, 0.28);
-      T.chestX = 0.04 * run * amp;
+      T.chestX = -0.04 * run * amp;
       T.scarf = Math.min(1.2, sp / 6);
       // the normal-pose legs (only seen while the planted legs blend in / out)
       T.lx = 0.55 * g.fL;
@@ -500,7 +574,7 @@ export function createHero(world) {
         T.hipYaw = 0.5;
         T.twist = -0.3;
         T.lean = 0.12;
-        T.chestX = 0.15;
+        T.chestX = -0.15;
         T.laz = 1.05;
         T.raz = -0.95;
         T.lax = 0.35;
@@ -511,7 +585,7 @@ export function createHero(world) {
       } else if (p.winded && amp < 0.3) {
         // out of breath: bent over, hands on the knees
         T.lean -= 0.5;
-        T.chestX += 0.22;
+        T.chestX -= 0.22;
         T.bob -= 0.11;
         T.lax = T.rax = 0.8;
         T.laz = 0.22;
@@ -531,7 +605,7 @@ export function createHero(world) {
       if (land > 0.01) {
         T.bob -= land * 0.2;
         T.lean -= land * 0.3;
-        T.chestX += land * 0.15;
+        T.chestX -= land * 0.15;
         T.le -= land * 0.3;
         T.re -= land * 0.3;
         T.lax += land * 0.4;
@@ -545,10 +619,100 @@ export function createHero(world) {
         const k = Math.sin(Math.PI * Math.min(1, handT / HAND));
         // (a deep crouch, bent forward, so the hand can reach)
         T.lean -= 0.9 * k;
-        T.chestX += 0.45 * k;
+        T.chestX -= 0.45 * k;
         T.bob -= 0.5 * k;
         T.laz += 0.5 * k;
         T.lax -= 0.3 * k;
+      }
+      // waking up at the Waystone: lie there a moment, push up onto hands and knees, rock back
+      // onto the feet (hands on the knees), stand up and shake it off
+      if (getUpT > 0) {
+        const t = getUpT;
+        const a = smooth(0.45, 0.95, t);
+        const b = smooth(1.0, 1.4, t);
+        const c = smooth(1.45, 1.95, t);
+        for (const k of KO_KEYS) {
+          const g = lerp(lerp(LIE[k], FOURS[k], a), SQUAT[k], b);
+          T[k] = lerp(g, T[k], c);
+        }
+        pitch = lerp(lerp(lerp(P_LIE + lieSlope, P_FOURS, a), P_SQUAT, b), 0, c);
+        const shake = smooth(1.95, 2.05, t) * (1 - smooth(2.25, GETUP, t));
+        T.headY += Math.sin(t * 22) * 0.22 * shake;
+        rate = 14;
+      }
+      // a new Sky Shard: hold it up high (both arms for the last one!)
+      if (cheerT > 0) {
+        const e = env(cheerT / 1.7, 0.12, 0.75);
+        T.rax = lerp(T.rax, 3.0, e);
+        T.raz = lerp(T.raz, -0.12, e);
+        T.re = lerp(T.re, -0.15, e);
+        T.rf = lerp(T.rf, 1.3, e);
+        if (cheerAll) {
+          T.lax = lerp(T.lax, 3.0, e);
+          T.laz = lerp(T.laz, 0.12, e);
+          T.le = lerp(T.le, -0.15, e);
+          T.lf = lerp(T.lf, 1.3, e);
+        }
+        T.headX += 0.4 * e; // look up at it, chest out
+        T.chestX += 0.12 * e;
+        T.lean += 0.06 * e;
+      }
+      // standing around: a little fidget now and then
+      yawn = 0;
+      if (fidget) {
+        const k = fidgetT / FIDGETS[fidget];
+        const e = env(k);
+        if (fidget === 'shift') {
+          // weight onto one leg, then the other
+          const sw = Math.sin(k * Math.PI * 2) * e;
+          T.shift += 0.045 * sw;
+          T.roll -= 0.04 * sw;
+          T.hipYaw += 0.05 * sw;
+        } else if (fidget === 'strap') {
+          T.headX -= 0.2 * e;
+          T.headY -= 0.25 * e;
+        } else if (fidget === 'stretch') {
+          T.lax = lerp(T.lax, 2.9, e);
+          T.rax = lerp(T.rax, 2.9, e);
+          T.laz = lerp(T.laz, 0.3, e);
+          T.raz = lerp(T.raz, -0.3, e);
+          T.le = lerp(T.le, -0.1, e);
+          T.re = lerp(T.re, -0.1, e);
+          T.lf = T.rf = lerp(0.45, 0.05, e);
+          T.lean += 0.14 * e;
+          T.chestX += 0.22 * e; // arch back, look up
+          T.headX += 0.35 * e;
+          yawn = env(k, 0.3, 0.7);
+        } else if (fidget === 'sky') {
+          T.headX += 0.6 * e;
+          T.headY += Math.sin(k * Math.PI * 2) * 0.45 * e;
+          T.chestX += 0.1 * e;
+        } else if (fidget === 'scarf') {
+          T.headX -= 0.12 * e;
+        } else if (fidget === 'around') {
+          T.headY += Math.sin(k * Math.PI * 2) * 0.95 * e;
+          T.twist += Math.sin(k * Math.PI * 2) * 0.22 * e;
+        }
+      }
+      // look where the camera looks (or at a Sky Shard / the Waystone nearby), less when running
+      if (look.set && !fidget && getUpT <= 0) {
+        let ly;
+        let lp;
+        if (look.poi) {
+          const dx = poi.x - phys.x;
+          const dz = poi.z - phys.z;
+          ly = Math.atan2(-dx, -dz) - vyaw;
+          lp = Math.atan2(phys.y + 1.6 - poi.y, Math.hypot(dx, dz));
+        } else {
+          ly = look.yaw - vyaw;
+          lp = (look.pitch - 0.3) * 0.6;
+        }
+        ly = Math.atan2(Math.sin(ly), Math.cos(ly));
+        const reach = Math.abs(ly) < 2.0 ? 1 : 0; // (behind us: don't twist round)
+        const wl = (1 - 0.7 * run) * reach;
+        T.headY += Math.max(-1.0, Math.min(1.0, ly)) * 0.75 * wl;
+        T.twist += Math.max(-1.0, Math.min(1.0, ly)) * 0.2 * wl;
+        T.headX -= Math.max(-0.35, Math.min(0.5, lp)) * wl; // (lp > 0 = look down)
       }
     } else if (st === 'mantle') {
       // one knee comes up, the body tips forward over the edge, then stands up
@@ -760,15 +924,17 @@ export function createHero(world) {
       T.flat = 0;
       T.lt = T.rt = lerp(-0.2, -0.6, mv);
     } else if (st === 'down') {
-      pitch = -1.45;
-      off.y = 0.12;
-      T.lax = T.rax = -0.3;
-      T.laz = 0.9;
-      T.raz = -0.9;
-      T.lk = T.rk = 0.2;
-      T.lf = T.rf = 0.6;
-      T.flat = 0;
-      T.lt = T.rt = -0.3;
+      // knocked out: the knees give way, we topple forward (arms out to break the fall) and lie still
+      const kneel = smooth(0, 0.22, downT);
+      const fall = smooth(0.25, 0.7, downT);
+      for (const k of KO_KEYS) T[k] = lerp(lerp(T[k], KNEEL[k], kneel), LIE[k], fall);
+      const brace = Math.sin(Math.PI * smooth(0.25, 0.75, downT)); // hands out as we go down
+      T.lax += 0.9 * brace;
+      T.rax += 1.1 * brace;
+      T.le += 0.2 * brace;
+      T.re += 0.2 * brace;
+      pitch = lerp(P_KNEEL * kneel, P_LIE + lieSlope, fall);
+      rate = 16;
     }
     // ease every joint toward its target
     // (and never faster than 22 rad/s, so big pose changes like landing from a fall never pop)
@@ -806,7 +972,7 @@ export function createHero(world) {
     neck.rotation.x = -br.b * 0.012;
     // blink (eyes squash up into the lash line), mouth drops open when puffing
     B.lids.scale.set(1, Math.max(0.06, 1 - shut * 0.94), 1 - shut * 0.4);
-    const open = Math.max(0, br.pant * (0.55 + 0.45 * br.b));
+    const open = Math.max(0, br.pant * (0.55 + 0.45 * br.b), yawn * 1.6);
     B.mouth.position.y = MOUTH_Y - open * 0.01;
     B.mouth.scale.x = 1 - open * 0.25;
     // scarf: blown back by speed, fluttering
@@ -856,6 +1022,28 @@ export function createHero(world) {
       land *= Math.exp(-dt * 6);
       if (rollT > 0) rollT = p.state === 'ground' && rollT + dt < ROLL ? rollT + dt : 0;
       if (handT > 0) handT = p.state === 'ground' && handT + dt < HAND ? handT + dt : 0;
+      // little moments: cheering, getting up, being knocked down, idle fidgets
+      if (cheerT > 0) cheerT = cheerT + dt < 1.7 ? cheerT + dt : 0;
+      if (getUpT > 0) getUpT = p.state === 'ground' && getUpT + dt < GETUP ? getUpT + dt * (sp > 0.5 ? 4 : 1) : 0;
+      downT = p.state === 'down' ? downT + dt : 0;
+      const still = p.state === 'ground' && sp < 0.1 && rollT <= 0 && handT <= 0 && getUpT <= 0 && cheerT <= 0 && !p.winded;
+      if (!still) {
+        idleT = 0;
+        fidget = null;
+      } else if (fidget) {
+        fidgetT += dt;
+        if (fidgetT >= FIDGETS[fidget]) {
+          fidget = null;
+          idleT = 0;
+          idleWait = 3 + rand() * 4;
+        }
+      } else if ((idleT += dt) > idleWait) {
+        // never the same one twice in a row
+        let pick = lastFidget;
+        while (pick === lastFidget) pick = FIDGET_NAMES[Math.floor(rand() * FIDGET_NAMES.length)];
+        fidget = lastFidget = pick;
+        fidgetT = 0;
+      }
       const re = Math.min(1, rollT / ROLL);
       rollPitch = rollT > 0 ? -2 * Math.PI * re * re * re * (re * (re * 6 - 15) + 10) : 0;
       // how the body speeds up / turns (for leaning), the slope ahead, wading
@@ -867,7 +1055,7 @@ export function createHero(world) {
       } else slope *= Math.exp(-dt * 4);
       wade = p.state === 'ground' ? smooth(0.15, 0.6, SEA - phys.y) : 0;
       // where the feet go
-      gait.plan(p, phys, vyaw, dt, snap, p.state === 'ground' && rollT <= 0, lastState !== 'ground', wade);
+      gait.plan(p, phys, vyaw, dt, snap, p.state === 'ground' && rollT <= 0 && !(getUpT > 0 && getUpT < GU_GAIT), lastState !== 'ground', wade);
       // climbing speed along the wall
       if (p.state === 'climb' && p.climb) {
         setWall(p);
@@ -880,8 +1068,13 @@ export function createHero(world) {
         } else cv.s = cv.v = 0;
       }
       lastPhys.copy(phys);
+      // lying on the ground (knocked out / getting up): the ground under us decides the body's height
+      const lieWant = p.state === 'down' ? 1 : getUpT > 0 ? 1 - smooth(GU_GAIT - 0.05, GU_GAIT + 0.15, getUpT) : 0;
+      lieW = snap ? lieWant : lieW + (lieWant - lieW) * (1 - Math.exp(-dt * 12));
+      if (lieW > 0.001) lieSlope = groundPlane(phys, snap ? p.yaw : vyaw);
+      else lieW = lieD = lieSlope = 0;
       // eyes, breath
-      shut = blink(dt, p.state === 'down');
+      shut = blink(dt, p.state === 'down' || (getUpT > 0 && getUpT < 0.4));
       const tired = p.staminaMax ? 1 - p.stamina / p.staminaMax : 0;
       const exert = p.winded ? 1 : p.state === 'climb' ? 0.55 : p.state === 'swim' && sp > 2 ? 0.5 : p.sprinting && sp > 6 ? 0.75 : sp > 3 ? 0.3 : 0;
       br = breath(dt, Math.min(1, Math.max(tired * 1.1, exert)));
@@ -905,6 +1098,47 @@ export function createHero(world) {
       levelFoot(legR.hp, legR.kn, legR.ft, UP, J.flat, J.rt);
       // ...and on the ground, bend the legs to the planted feet
       gait.solve(hips, dt, snap);
+      // lying down / getting up: the body rests on the ground (its lowest point just touches it)
+      if (lieW > 0) {
+        const D = shape.lowest(gnd, null, getUpT > 0.45); // (the hands find the ground themselves)
+        lieD = D;
+        hips.position.y -= lieD * lieW;
+        root.updateMatrixWorld(true);
+      }
+      // hands that reach for something: a backpack strap, the scarf, the ground when getting up
+      if (fidget === 'strap' || fidget === 'scarf') {
+        const k = fidgetT / FIDGETS[fidget];
+        const e = env(k, 0.25, 0.75);
+        const tug = Math.sin(k * Math.PI * 6) * 0.02 * e;
+        if (fidget === 'strap') chestIK(armR, 1, 0.1, 0.13 + tug, -0.16, e);
+        else chestIK(armL, -1, -0.03, 0.3 + tug, -0.15, e);
+      }
+      if (getUpT > 0) {
+        // getting up: palms flat on the ground as we push up, then hands on the knees
+        const t = getUpT;
+        const wP = smooth(0.5, 0.75, t) * (1 - smooth(1.0, 1.2, t));
+        const wK = smooth(1.2, 1.4, t) * (1 - smooth(1.6, 1.85, t));
+        if (wP > 0.01 || wK > 0.01) {
+          const fx = -Math.sin(vyaw);
+          const fz = -Math.cos(vyaw);
+          for (const [arm, side, leg] of [[armL, -1, legL], [armR, 1, legR]]) {
+            if (wP > wK) {
+              _a.setFromMatrixPosition(arm.wr.matrixWorld);
+              _a.y = gnd(_a.x, _a.z) + 0.05;
+            } else {
+              _a.setFromMatrixPosition(leg.kn.matrixWorld);
+              _a.set(_a.x + fx * 0.06, _a.y + 0.085, _a.z + fz * 0.06);
+            }
+            const w = Math.max(wP, wK);
+            _b.set(0.6 * side, -0.2, 1).transformDirection(chest.matrixWorld);
+            _c.set(side, 0, 0.3).transformDirection(chest.matrixWorld);
+            solveLimb(arm.sh, arm.el, 0.285, 0.3, _a, _b, 1, w, _c);
+            arm.sh.updateMatrixWorld(true);
+            _f.set(fx, 0, fz);
+            orientHand(arm.wr, side, _c.set(0, -1, 0), _f, w);
+          }
+        }
+      }
       // a hard landing: the right hand reaches down to the ground
       handW = handT > 0 ? Math.sin(Math.PI * Math.min(1, handT / HAND)) : 0;
       if (handW > 0.01) {
@@ -937,7 +1171,31 @@ export function createHero(world) {
       const ha = headMo.update(_cw.setFromMatrixPosition(head.matrixWorld), vyaw, dt);
       B.bun.rotation.x = bunX.step(cl(ha.y * 0.004 - ha.z * 0.002, 0.3), dt);
       B.bun.rotation.z = bunZ.step(cl(-ha.x * 0.003, 0.3), dt);
+      // scarf tails swing back as we speed up, out to the side in turns
+      scarfTail.rotation.x += scarfX.step(cl(-ca.z * 0.012, 0.5), dt);
+      scarfTail.rotation.z += scarfZ.step(cl(-ca.x * 0.012, 0.4), dt);
       lastState = p.state;
+    },
+    // where the camera looks (yaw, pitch) and something worth a glance nearby ({x, y, z} or null)
+    look(yaw, pitch, at) {
+      look.set = true;
+      look.yaw = yaw;
+      look.pitch = pitch;
+      look.poi = at ? poi.set(at.x, at.y, at.z) : null;
+    },
+    // things that happen in the game: shard (all = the fifth), respawn, fidget (name)
+    event(e) {
+      if (e.type === 'shard') {
+        cheerT = 1e-3;
+        cheerAll = !!e.all;
+      } else if (e.type === 'respawn') {
+        getUpT = 1e-3;
+        cheerT = 0;
+      } else if (e.type === 'fidget' && FIDGETS[e.name]) {
+        // (for tests / photos: do this fidget now)
+        fidget = lastFidget = e.name;
+        fidgetT = 0;
+      }
     },
     // for tests: where the hands and feet are, and how much they're planted
     debug() {
