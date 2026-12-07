@@ -19,7 +19,7 @@ import { heightAt, groundHeight, START, spot } from './core/terrain.js';
 import { createWorld } from './core/world.js';
 import { createPlayer, stepPlayer, placePlayer, TUNING } from './core/player.js';
 import { createCombat, stepCombat } from './core/combat.js';
-import { startUse } from './core/actions.js';
+import { startUse, startChannel } from './core/actions.js';
 import { createFx } from './render/fx.js';
 import { attachTrunks } from './core/plants.js';
 import { createInput } from './input.js';
@@ -49,8 +49,10 @@ const store = (k, v) => {
   }
 };
 const settings = load(SETTINGS_KEY, { quality: 'medium', sens: 1, volume: 0.7, invert: false });
-const NEW_SAVE = () => ({ shards: [], staminaMax: TUNING.stamina.max, attuned: false, started: false, staff: false });
+const NEW_SAVE = () => ({ shards: [], staminaMax: TUNING.stamina.max, attuned: false, started: false, staff: false, camps: {}, tips: {} });
 let save = load(SAVE_KEY, NEW_SAVE());
+save.camps = save.camps || {};
+save.tips = save.tips || {};
 
 const QUALITY = {
   low: { view: 1100, ratio: 1, shadow: 0, split: 0.95, grass: 0, trees: 380, scatter: 0.6 },
@@ -118,6 +120,21 @@ const combat = createCombat();
 const fx = createFx(world);
 scene.add(fx.group);
 fx.setWaiting(!save.staff);
+
+// ---------- the gloom (creatures + seals), loaded on the side so the page paints fast ----------
+let G = null; // the creature sim (core/creatures.js)
+let gloomApi = null;
+let gloomView = null;
+Promise.all([import('./core/creatures.js'), import('./render/gloom.js')]).then(([cr, gv]) => {
+  gloomApi = cr;
+  // shards already taken = their camps are cleared
+  const s = { camps: { ...save.camps } };
+  for (const id of save.shards) s.camps[id] = { ...(s.camps[id] || {}), cleared: true };
+  G = cr.createGloom(world, s);
+  G.hasStaff = save.staff;
+  gloomView = gv.createGloomView(G);
+  scene.add(gloomView.group);
+});
 
 const input = createInput(canvas);
 const rig = createCameraRig(camera, world);
@@ -190,6 +207,7 @@ function pause() {
   if (mode !== 'play') return;
   mode = 'paused';
   audio.event({ type: 'chargeStop' }, player);
+  audio.tension(0);
   show('pause', true);
   show('click', false);
   audio.duck(true);
@@ -277,6 +295,8 @@ function respawn() {
   Object.assign(prev, player.pos);
   rig.snap(player.pos);
   hero.event({ type: 'respawn' }); // wake up and get back on our feet
+  // the creatures still standing heal up and go home (the ones you beat stay beaten)
+  if (G) gloomApi.resetGloom(G);
 }
 
 // something worth a glance: the nearest Sky Shard (15 m) or else the Waystone (10 m)
@@ -330,12 +350,45 @@ function handleEvents() {
   player.events.length = 0;
 }
 
+// ---------- events from the gloom ----------
+const tip = (id, msg, delay = 0) => {
+  if (save.tips[id]) return;
+  save.tips[id] = true;
+  store(SAVE_KEY, save);
+  setTimeout(() => hud.toast(msg), delay);
+};
+function saveGloom() {
+  save.camps = gloomApi.gloomSave(G).camps;
+  store(SAVE_KEY, save);
+}
+function handleGloom() {
+  for (const e of G.events) {
+    audio.event(e, player);
+    if (e.type === 'gloomAlert') tip('alert', 'It saw you! Fight it with the Dawnstaff, or run: gloom creatures can\'t climb or swim.');
+    if (e.type === 'gloomSuspect') tip('suspect', 'A "?" means it heard or glimpsed something. Crouch (C) and keep still in tall plants…');
+    if (e.type === 'gloomWindup') tip('windup', 'When it crouches back, it\'s about to lunge: dodge roll (Q) to the side!');
+    if (e.type === 'gloomDead') saveGloom();
+    if (e.type === 'unbindStop' && e.seen) nag('Spotted! The seal closes up again.');
+    if (e.type === 'sealBroken') {
+      saveGloom();
+      hud.banner(e.how === 'sneak' ? 'Seal unbound!' : 'The seal shatters!', e.how === 'sneak' ? 'Not a sound… the Sky Shard is free' : 'The guards are beaten · the Sky Shard is free', 4);
+    }
+  }
+}
+
 // ---------- the Dawnstaff ----------
 let pickup = null; // the 'use' action that's picking it up
 const nearStaff = () => !save.staff && Math.hypot(player.pos.x - world.camp.staff.x, player.pos.z - world.camp.staff.z) < 2.2 && Math.abs(player.pos.y - world.camp.staff.y) < 1.5;
 function tryUse() {
   const cs = world.camp.staff;
   if (nearStaff() && startUse(player, cs.x, cs.z, 0.75)) pickup = player.act;
+  // a gloom seal: raise the Dawnstaff to it and hold E to unbind it (while nothing has spotted you)
+  const camp = G && gloomApi.sealHere(G, player);
+  if (camp) {
+    if (!player.staff) nag('Dark thorns hum around the Sky Shard… the Dawnstaff could unbind them.');
+    else if (camp.seen) nag('Not while they\'re watching you!');
+    else startChannel(player, camp.seal.x, camp.seal.z);
+  }
 }
 function giveStaff() {
   save.staff = true;
@@ -359,13 +412,17 @@ function checkPickups() {
       giveStaff();
     }
   }
-  hud.hint(nearStaff() && !pickup ? [['E', 'Pick up the Dawnstaff']] : []);
+  const sealCamp = G && gloomApi.sealHere(G, player);
+  hud.hint(nearStaff() && !pickup ? [['E', 'Pick up the Dawnstaff']] : sealCamp && player.staff && !(player.act && player.act.kind === 'channel') ? [['E', 'Hold: unbind the seal (unseen!)']] : []);
   for (const it of shards.items) {
     if (it.taken || save.shards.includes(it.shard.id)) continue;
     const s = it.shard;
+    if (!G || gloomApi.sealed(G, s.id)) continue; // (locked in a gloom seal)
     if (Math.hypot(p.x - s.x, p.y + 0.9 - s.y, p.z - s.z) < 1.5) {
       shards.take(s.id);
       save.shards.push(s.id);
+      const cleared = gloomApi.clearCamp(G, s.id);
+      if (cleared) saveGloom();
       const n = save.shards.length;
       audio.chime(n === 5);
       hero.event({ type: 'shard', all: n === 5 }); // hold it up high!
@@ -375,7 +432,8 @@ function checkPickups() {
         player.stamina = player.staminaMax;
         player.winded = false;
         hud.banner('All five Sky Shards!', 'Your stamina grows · more of Wildreach awaits', 6);
-      } else hud.banner(`Sky Shard ${n} / 5`, s.name, 3.5);
+      } else if (cleared) hud.banner('Gloom cleared!', `Sky Shard ${n} / 5 · ${s.name}`, 4);
+      else hud.banner(`Sky Shard ${n} / 5`, s.name, 3.5);
       store(SAVE_KEY, save);
     }
   }
@@ -439,6 +497,11 @@ function simStep() {
   sm.z *= k;
   stepPlayer(world, player, DT);
   stepCombat(world, combat, player, DT);
+  if (G) {
+    G.hasStaff = player.staff;
+    gloomApi.stepGloom(world, G, player, DT, combat);
+    handleGloom();
+  }
   handleEvents();
   checkPickups();
 }
@@ -485,11 +548,14 @@ function frame(now) {
     hero.look(rig.yaw, rig.pitch, pointOfInterest(draw));
     hero.update(player, draw, dt);
     fx.update(dt, time, player, hero, combat);
+    if (gloomView) gloomView.update(dt, time, a, camera, renderer.domElement.height);
     if (camOverride) {
       camera.position.copy(camOverride.pos);
       camera.lookAt(camOverride.look);
     } else rig.update(draw, player.state, dt);
     hud.update(dt, draw);
+    hud.gloom(G, a, G && gloomApi.sealHere(G, player));
+    audio.tension(G ? G.tension : 0);
     audio.update(player, dt);
   } else {
     input.mouse();
@@ -497,6 +563,7 @@ function frame(now) {
     if (mode === 'paused') {
       hero.update(player, draw, 0);
       fx.update(0, time, player, hero, combat);
+      if (gloomView) gloomView.update(0, time, 1, camera, renderer.domElement.height);
       if (camOverride) {
         camera.position.copy(camOverride.pos);
         camera.lookAt(camOverride.look);
@@ -506,6 +573,9 @@ function frame(now) {
       camera.lookAt(camOverride.look);
     } else titleCamera(time);
   }
+
+  // the gloom gets ready round its camps, one patch of ground a frame
+  if (G && !G.warmed) G.warmed = gloomApi.warmGloom(world, G);
 
   // world follows the camera
   const cp = camera.position;
@@ -563,6 +633,15 @@ if (TEST) {
     flora,
     combat,
     fx,
+    get gloom() {
+      return G;
+    },
+    get gloomView() {
+      return gloomView;
+    },
+    get gloomApi() {
+      return gloomApi;
+    },
     giveStaff: () => giveStaff(),
     START,
     spot,
@@ -600,6 +679,7 @@ if (TEST) {
         simStep();
         hero.update(player, visual(vis), DT);
         fx.update(DT, time + i * DT, player, hero, combat);
+        if (gloomView) gloomView.update(DT, time + i * DT, 1, camera, renderer.domElement.height);
       }
       visual(prev);
       visual(draw);

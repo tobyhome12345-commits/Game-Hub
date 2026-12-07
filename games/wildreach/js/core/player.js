@@ -87,10 +87,11 @@ export const TUNING = {
     // hold the right button: min = shortest charge that bursts, full = full power
     charge: { min: 0.5, full: 1.2, cost: 30, r0: 3.4, r1: 5.6, dmg0: 30, dmg1: 60, push: 10, dur: 0.5, slow: 0.35 },
     // safe for this long after starting a roll
-    roll: { dur: 0.6, speed: 9, cost: 18, safe1: 0.42 },
+    roll: { dur: 0.6, speed: 9, cost: 18, safe1: 0.42, buffer: 0.35 },
     // elev = throwing angle at the usual camera pitch; gravity for stones
     throw: { dur: 0.42, release: 0.16, speed: 19, elev: 0.42, gravity: 18, cool: 0.5, slow: 0.45 },
     hit: { dur: 0.38 }, // flinching after being struck
+    lower: 0.45, // bringing the staff down after unbinding a seal
     sheathe: 5, // the staff goes back on your back this long after the last fight move
   },
 };

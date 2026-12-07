@@ -32,6 +32,8 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
     sneak: $('sneak'),
     charge: $('charge'),
     chargeFill: $('charge-fill'),
+    unbind: $('unbind'),
+    unbindFill: $('unbind-fill'),
   };
 
   // ---------- compass ----------
@@ -165,9 +167,116 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
     else if (p.state === 'air' && p.pos.y - groundHeight(p.pos.x, p.pos.z) > TUNING.glideMinHeight + 0.6 && !p.winded) setPrompts([k('Space', 'Open glider')]);
     else if (p.state === 'swim') setPrompts([k('Shift', 'Swim faster')]);
     else if (p.act && p.act.kind === 'aim') setPrompts([k('R', 'Let go to throw')]);
+    else if (p.act && p.act.kind === 'channel') setPrompts([k('E', 'Keep holding…')]);
     else if (p.act && p.act.kind === 'charge') setPrompts([k('Right-click', p.act.t >= TUNING.combat.charge.min ? 'Let go: light burst!' : 'Keep holding…')]);
     else if (p.state === 'ground') setPrompts(hints.map(([key, text]) => k(key, text)));
     else setPrompts([]);
+  }
+
+  // ---------- the gloom: "?" / "!" over creatures that are onto you ----------
+  //  On screen: a ring that fills as one notices you ("?"), then "!" when it
+  //  knows where you are. Off screen (behind you): an arrow at the edge.
+  const gm = [];
+  const GM = 8;
+  const CIRC = 2 * Math.PI * 15;
+  for (let i = 0; i < GM; i++) {
+    const d = document.createElement('div');
+    d.className = 'gmark';
+    d.innerHTML = `<svg viewBox="0 0 34 34"><circle class="bg" cx="17" cy="17" r="15"/><circle class="ring" cx="17" cy="17" r="15" stroke-dasharray="${CIRC.toFixed(2)}" stroke-dashoffset="${CIRC.toFixed(2)}"/></svg><span class="arrow"></span><b>?</b><div class="hp"><i></i></div>`;
+    $('gmarks').appendChild(d);
+    gm.push({ d, ring: d.querySelector('.ring'), b: d.querySelector('b'), hp: d.querySelector('.hp i'), arrow: d.querySelector('.arrow'), cls: '', glyph: '?', off: -1, w: -1 });
+  }
+  const shown = [];
+  function updateGloom(G, alpha) {
+    shown.length = 0;
+    if (G) {
+      for (const c of G.list) {
+        if (c.dead || !c.camp.active) continue;
+        const d = Math.hypot(c.x - player.pos.x, c.z - player.pos.z);
+        const hurtLately = c.hp < c.K.hp && d < 30;
+        if ((c.spot > 0.04 && d < 60) || hurtLately) shown.push({ c, d });
+      }
+      shown.sort((a, b) => a.d - b.d);
+    }
+    const W = innerWidth;
+    const H = innerHeight;
+    for (let i = 0; i < GM; i++) {
+      const m = gm[i];
+      const it = shown[i];
+      if (!it) {
+        if (m.cls !== '') {
+          m.d.className = 'gmark';
+          m.cls = '';
+        }
+        continue;
+      }
+      const c = it.c;
+      const x = c.px + (c.x - c.px) * alpha;
+      const z = c.pz + (c.z - c.pz) * alpha;
+      v.set(x, c.y + 1.4, z).project(camera);
+      const behind = v.z > 1;
+      const onScreen = !behind && Math.abs(v.x) < 0.94 && Math.abs(v.y) < 0.9;
+      const alert = c.spot >= 1;
+      const glyph = alert ? '!' : '?';
+      const hurtBar = c.hp < c.K.hp;
+      let cls = 'gmark show' + (alert ? ' alert' : '') + (hurtBar ? ' hurt' : '') + (c.spot <= 0.04 ? ' only-hp' : '');
+      let px;
+      let py;
+      if (onScreen) {
+        px = (v.x * 0.5 + 0.5) * W;
+        py = (-v.y * 0.5 + 0.5) * H;
+      } else if (c.spot >= 0.35) {
+        // an arrow round the edge of the screen pointing its way
+        let sx = behind ? -v.x : v.x;
+        let sy = behind ? -v.y : v.y;
+        if (behind && Math.abs(sx) < 0.05 && Math.abs(sy) < 0.05) sy = -1; // (right behind: point down)
+        const ang = Math.atan2(sx, sy);
+        px = W / 2 + Math.sin(ang) * (W / 2 - 46);
+        py = H / 2 - Math.cos(ang) * (H / 2 - 46);
+        cls += ' edge';
+        m.arrow.style.transform = `rotate(${ang.toFixed(3)}rad)`;
+        sx = sy = 0;
+      } else {
+        cls = 'gmark';
+      }
+      if (cls !== m.cls) {
+        m.d.className = cls;
+        m.cls = cls;
+      }
+      if (cls === 'gmark') continue;
+      m.d.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
+      if (glyph !== m.glyph) {
+        m.b.textContent = glyph;
+        m.glyph = glyph;
+      }
+      const off = Math.round(CIRC * (1 - Math.min(1, c.spot)) * 10) / 10;
+      if (off !== m.off) {
+        m.ring.style.strokeDashoffset = off;
+        m.off = off;
+      }
+      const w = Math.round((Math.max(0, c.hp) / c.K.hp) * 100);
+      if (w !== m.w) {
+        m.hp.style.width = `${w}%`;
+        m.w = w;
+      }
+    }
+  }
+  // the seal you're unbinding
+  let unbindOn = false;
+  let unbindW = -1;
+  function updateUnbind(camp) {
+    const on = !!camp && camp.unbind > 0 && !camp.broken;
+    if (on !== unbindOn) {
+      el.unbind.classList.toggle('show', on);
+      unbindOn = on;
+    }
+    if (!on) return;
+    const w = Math.round(camp.unbind * 100);
+    if (w !== unbindW) {
+      el.unbindFill.style.width = `${w}%`;
+      unbindW = w;
+    }
+    el.unbind.classList.toggle('lost', !!camp.seen);
   }
 
   // ---------- banner + toasts ----------
@@ -210,6 +319,11 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
     // [[key, text], ...]: what you can do right here (shown while standing on the ground)
     hint(list) {
       hints = list;
+    },
+    // the creatures' "?" / "!" marks + the seal being unbound
+    gloom(G, alpha, camp) {
+      updateGloom(G, alpha);
+      updateUnbind(camp);
     },
     update(dt, pos = player.pos) {
       updateCompass();

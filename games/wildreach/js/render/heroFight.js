@@ -73,6 +73,12 @@ const MOVES = {
     key(0.6, [0.06, -0.27, -0.45], [0.0, 1, -0.02], { two: 1, bob: -0.14, lean: -0.1, chestX: -0.06, headX: 0.08, pole: WIDE }),
     holdKey(1),
   ],
+  // letting go of a seal: both hands bring the staff down first, then the left lets go
+  lower: [
+    key(0, [0.06, 0.08, -0.38], [0.0, 1, -0.04], { two: 1, bob: -0.06, lean: -0.04, pole: WIDE }),
+    key(0.45, [0.1, -0.17, -0.5], [0.02, 1, -0.04], { two: 1, bob: -0.04, lean: -0.02, pole: WIDE }),
+    holdKey(1),
+  ],
 };
 // drawing / putting away: the right hand reaches over the shoulder and takes the shaft GRAB m up
 // from its grip, the staff slides RAISE m up out of the straps, then swings round (bulging out
@@ -216,7 +222,7 @@ export function createFight({ B, root, armL, armR, holdArm, world, shape }) {
       // crouch (sneaking)
       crouch += ((p.sneak && p.state === 'ground' ? 1 : 0) - crouch) * (1 - Math.exp(-dt * 8));
       // drawing / putting away the staff
-      const wantOut = p.staff && (p.staffOut || (a && (a.kind === 'swing' || a.kind === 'charge' || a.kind === 'burst')));
+      const wantOut = p.staff && (p.staffOut || (a && (a.kind === 'swing' || a.kind === 'charge' || a.kind === 'burst' || a.kind === 'channel' || a.kind === 'lower')));
       // (climbing, swimming, gliding...: the hands are busy, it's simply on the back)
       const free = p.state === 'ground' || p.state === 'air';
       if (!free) {
@@ -241,7 +247,9 @@ export function createFight({ B, root, armL, armR, holdArm, world, shape }) {
       // which keyframes
       if (a && a.kind === 'swing' && sheatheT < 0) sample(MOVES['swing' + a.n], a.t / a.dur, want);
       else if (a && a.kind === 'burst') sample(MOVES.burst, a.t / a.dur, want);
-      else if (a && a.kind === 'charge') {
+      else if (a && a.kind === 'lower') sample(MOVES.lower, a.t / a.dur, want);
+      else if (a && (a.kind === 'charge' || a.kind === 'channel')) {
+        // (unbinding a seal: the same two-handed pose, the staff pointed at it)
         copyKey(CHARGE, want);
         const lv = Math.min(1, a.t / 1.2);
         want.h[0] += Math.sin(time * 47) * 0.004 * lv; // the power makes the hands tremble
@@ -257,7 +265,7 @@ export function createFight({ B, root, armL, armR, holdArm, world, shape }) {
         want.two = 0;
         for (const c of BODY) want.body[c] = 0;
       }
-      const moving = a && (a.kind === 'swing' || a.kind === 'burst' || a.kind === 'charge');
+      const moving = a && (a.kind === 'swing' || a.kind === 'burst' || a.kind === 'charge' || a.kind === 'channel' || a.kind === 'lower');
       active += ((moving ? 1 : 0) - active) * (1 - Math.exp(-dt * 20));
       // ease toward the keyframes (fast: swings are quick, but nothing teleports)
       const k = fresh ? 1 : 1 - Math.exp(-dt * 32);
@@ -288,7 +296,7 @@ export function createFight({ B, root, armL, armR, holdArm, world, shape }) {
       if (a && a.kind === 'burst' && a !== lastAct) flash = 1;
       flash = Math.max(0, flash - dt * 3);
       lastAct = a;
-      staff.glow(a && a.kind === 'charge' ? Math.min(1, a.t / 1.2) : 0, time, flash);
+      staff.glow(a && (a.kind === 'charge' || a.kind === 'channel') ? Math.min(1, a.t / 1.2) : 0, time, flash);
       void C;
     },
 

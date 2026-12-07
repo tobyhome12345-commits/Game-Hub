@@ -318,6 +318,19 @@ function scatterColliders(data) {
 
 // gives the world a trunks(x, z) function: everything solid out in the wild near a spot
 // (tree trunks + crowns, bushes, rocks, logs, stumps, plus world.props like the campfire)
+// the scatter of a tile is wanted by colliders AND by hiding spots (senses.js): made once
+const scatterMemo = new Map();
+export function scatterCached(tx, tz) {
+  const k = tx * 100000 + tz;
+  let t = scatterMemo.get(k);
+  if (!t) {
+    if (scatterMemo.size > 96) scatterMemo.clear();
+    t = scatterInTile(tx, tz);
+    scatterMemo.set(k, t);
+  }
+  return t;
+}
+
 export function attachTrunks(world) {
   setKeepClear(keepClearFromWorld(world));
   const cache = new Map();
@@ -339,7 +352,7 @@ export function attachTrunks(world) {
           const tr = treesCached(tx, tz);
           const list = [];
           for (let i = 0; i < tr.length; i += 7) list.push(treeCollider(tr[i], tr[i + 1], tr[i + 2], tr[i + 3], tr[i + 5], tr[i + 6]));
-          for (const c of scatterColliders(scatterInTile(tx, tz))) list.push(c);
+          for (const c of scatterColliders(scatterCached(tx, tz))) list.push(c);
           t = list;
           cache.set(k, t);
         }

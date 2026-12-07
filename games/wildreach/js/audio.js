@@ -18,6 +18,8 @@ export function createAudio() {
   let birdT = 3;
   let climbT = 0;
   let hum = null; // the staff charging up: { o, o2, g }
+  let drone = null; // a low, tense drone while something chases you
+  let tension = 0;
 
   function applyVolume() {
     if (!master) return;
@@ -125,6 +127,40 @@ export function createAudio() {
     hum.o.stop(t + 0.3);
     hum.o2.stop(t + 0.3);
     hum = null;
+  }
+
+  // the tension drone: two detuned low notes + a slow throb (quiet until something's after you)
+  function startDrone() {
+    const t = ctx.currentTime;
+    const g = ctx.createGain();
+    g.gain.value = 0.0001;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 320;
+    const oscs = [];
+    for (const [fr, type] of [[55, 'sawtooth'], [55 * 1.012, 'sawtooth'], [82.4, 'triangle']]) {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.value = fr;
+      o.connect(f);
+      o.start(t);
+      oscs.push(o);
+    }
+    // a throb
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 1.6;
+    const lg = ctx.createGain();
+    lg.gain.value = 120;
+    lfo.connect(lg).connect(f.frequency);
+    lfo.start(t);
+    f.connect(g).connect(master);
+    drone = { g, f, oscs, lfo };
+  }
+
+  // a creature sound, quieter far away
+  function near(e, p, far = 45) {
+    const d = Math.hypot(e.x - p.pos.x, e.y - p.pos.y, e.z - p.pos.z);
+    return Math.max(0.1, 1 - d / far);
   }
 
   function bird() {
@@ -260,6 +296,63 @@ export function createAudio() {
         case 'noStamina':
           tone({ freq: 180, to: 140, type: 'triangle', dur: 0.18, gain: 0.08 });
           break;
+        // ---- the gloom ----
+        case 'gloomSuspect': {
+          // "hm?": a breathy, questioning rumble
+          const k = near(e, p, 35);
+          burst({ type: 'lowpass', freq: 380, q: 0.8, dur: 0.35, gain: 0.08 * k, attack: 0.06, sweep: 1.6 });
+          tone({ freq: 140, to: 190, type: 'triangle', dur: 0.32, gain: 0.07 * k, attack: 0.05 });
+          break;
+        }
+        case 'gloomAlert': {
+          // a sting + a snarl: it has seen you
+          const k = near(e, p);
+          tone({ freq: 233, to: 220, type: 'sawtooth', dur: 0.4, gain: 0.05 + 0.04 * k });
+          tone({ freq: 247, to: 233, type: 'sawtooth', dur: 0.4, gain: 0.04 + 0.03 * k, delay: 0.02 });
+          burst({ type: 'lowpass', freq: 240, q: 1.5, dur: 0.6, gain: 0.2 * k, attack: 0.05, sweep: 1.8, delay: 0.05 });
+          break;
+        }
+        case 'gloomWindup': {
+          const k = near(e, p, 30);
+          burst({ type: 'lowpass', freq: 160, q: 2.5, dur: 0.55, gain: 0.22 * k, attack: 0.25, sweep: 2.6 });
+          break;
+        }
+        case 'gloomLunge': {
+          const k = near(e, p, 30);
+          burst({ freq: 900, q: 1.2, dur: 0.22, gain: 0.14 * k, attack: 0.02, sweep: 0.5 });
+          break;
+        }
+        case 'gloomBite':
+          burst({ freq: 2600, q: 3, dur: 0.07, gain: 0.16 });
+          tone({ freq: 110, to: 55, type: 'triangle', dur: 0.2, gain: 0.18 });
+          break;
+        case 'gloomHit': {
+          // a thud into smoke + a hiss
+          const k = near(e, p, 30);
+          tone({ freq: e.kind === 'stone' ? 300 : 150, to: 60, type: 'triangle', dur: 0.18, gain: (e.kind === 'stone' ? 0.06 : 0.18) * k });
+          burst({ freq: 1400, q: 0.8, dur: 0.3, gain: 0.08 * k, sweep: 0.5, delay: 0.03 });
+          break;
+        }
+        case 'gloomDead': {
+          // it dissolves: falling shimmer + a long breath out
+          const k = near(e, p);
+          for (const [f, d] of [[1200, 0], [900, 0.06], [700, 0.12]]) tone({ freq: f, to: f * 0.5, type: 'sine', dur: 0.8, gain: 0.04 * k, delay: d });
+          burst({ freq: 600, q: 0.6, dur: 1.1, gain: 0.12 * k, attack: 0.05, sweep: 0.25 });
+          break;
+        }
+        case 'unbindStart':
+          tone({ freq: 392, to: 523, type: 'sine', dur: 0.6, gain: 0.05, attack: 0.1 });
+          break;
+        case 'unbindStop':
+          tone({ freq: 220, to: 160, type: 'triangle', dur: 0.4, gain: 0.08 });
+          break;
+        case 'sealBroken': {
+          // glassy shatter + a boom + a rising bell
+          for (let i = 0; i < 7; i++) burst({ freq: 2500 + Math.random() * 3000, q: 6, dur: 0.12, gain: 0.07, delay: i * 0.035 });
+          tone({ freq: 80, to: 40, type: 'sine', dur: 0.7, gain: 0.3 });
+          for (const [f, d] of [[523, 0.15], [659, 0.25], [784, 0.35], [1047, 0.45]]) tone({ freq: f, type: 'triangle', dur: 1.2, gain: 0.07, delay: d });
+          break;
+        }
         case 'pickup':
           for (const [f, d] of [[523, 0], [784, 0.1], [1047, 0.2], [1568, 0.32]]) tone({ freq: f, type: 'triangle', dur: 1.1, gain: 0.08, delay: d });
           break;
@@ -280,8 +373,15 @@ export function createAudio() {
         tone({ freq: f * 2, type: 'sine', dur: 0.5, gain: 0.03, delay: i * 0.09 });
       });
     },
+    // how tense things are (0 = calm .. 1 = something is right on you)
+    tension(k) {
+      tension = k;
+      if (drone && k === 0) drone.g.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.3);
+    },
     update(p, dt) {
       if (!ctx || !wind) return;
+      if (!drone && tension > 0.01) startDrone();
+      if (drone) drone.g.gain.setTargetAtTime(0.0001 + tension * 0.07, ctx.currentTime, tension > 0.05 ? 0.4 : 1.2);
       const speed = Math.hypot(p.vel.x, p.vel.y, p.vel.z);
       // wind: a soft breeze, much louder when gliding or falling fast
       wind.gust += dt * 0.4;

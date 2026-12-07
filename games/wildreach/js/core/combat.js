@@ -18,7 +18,7 @@ const G = () => TUNING.combat.throw.gravity;
 
 export function createCombat() {
   return {
-    stones: [], // { x, y, z, vx, vy, vz, t, bounces, rest, id }
+    stones: [], // { x, y, z, ox, oz (where it was thrown from), vx, vy, vz, t, bounces, rest, id }
     noises: [], // this step's noises
     events: [], // for sound / effects: { type: 'clack', x, y, z }
     nextId: 1,
@@ -101,7 +101,7 @@ export function stepCombat(world, cb, p, dt) {
   // new stones from the player's throws
   for (const k of p.strikes) {
     if (k.kind !== 'stone') continue;
-    cb.stones.push({ x: k.x, y: k.y, z: k.z, vx: k.vx, vy: k.vy, vz: k.vz, t: 0, bounces: 0, rest: false, id: cb.nextId++ });
+    cb.stones.push({ x: k.x, y: k.y, z: k.z, ox: k.x, oz: k.z, vx: k.vx, vy: k.vy, vz: k.vz, t: 0, bounces: 0, rest: false, id: cb.nextId++ });
   }
   // flying stones (3 small steps each, so they can't skip through a thin trunk)
   for (const s of cb.stones) {

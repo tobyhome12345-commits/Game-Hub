@@ -44,7 +44,10 @@ Wildreach is a big game, so it's being built a chapter at a time.
 Walking to five points was boring, so every Sky Shard gets guarded, and you choose: fight or sneak.
 - ✅ **New moves:** the glowing **Dawnstaff** (waiting at the explorer camp) with a 3-hit combo, a charged
   light burst, a dodge roll, sneaking (crouch-walk) and throwing stones (an arc shows where they land).
-- ⬜ **Gloomlings** (shadow creatures) guarding the first shard: they only notice what they can see or hear.
+- ✅ **Gloomlings** (shadow creatures) guard Mossback Rock, plus a lone one on the path out of camp. They only
+  notice what they can see or hear (a **?** when they wonder, a **!** when they're sure), wind up before they
+  lunge (dodge-roll!), can't climb or swim, and stay near home. The shard sits in a thorny **seal**: beat
+  every guard, or sneak up unseen and hold **E** to unbind it.
 - ⬜ A guard camp at every shard, a Gloom Spitter and the big **Gloom Warden** at the Old Watch.
 - ⬜ A **fox** to befriend (feed it berries), hidden Sun Seeds for more health, rabbits and deer.
 

@@ -47,13 +47,23 @@ export function startUse(p, x, z, dur = 0.7) {
   return true;
 }
 
+// unbinding a gloom seal: the Dawnstaff raised toward it while E is held (needs the staff)
+export function startChannel(p, x, z) {
+  if (p.state !== 'ground' || !p.staff || (p.act && p.act.kind !== 'aim')) return false;
+  const yaw = Math.atan2(-(x - p.pos.x), -(z - p.pos.z));
+  start(p, 'channel', 99, { face: yaw, turn: 10 });
+  p.staffOut = true;
+  p.fightAt = p.time;
+  return true;
+}
+
 function start(p, kind, dur, extra) {
   p.act = { kind, t: 0, dur, vx: 0, vz: 0, face: null, turn: 14, ...extra };
   return p.act;
 }
 
 // may we start something new right now?
-const free = (p) => !p.act || p.act.kind === 'aim' || p.act.kind === 'charge';
+const free = (p) => !p.act || p.act.kind === 'aim' || p.act.kind === 'charge' || p.act.kind === 'channel' || p.act.kind === 'lower';
 
 export function stepActions(p, dt, wx, wz, mag, T, useStamina, canUse) {
   const C = T.combat;
@@ -89,7 +99,11 @@ export function stepActions(p, dt, wx, wz, mag, T, useStamina, canUse) {
     // dodge roll: cancels a charge or aim (and the end of a swing)
     const a0 = p.act;
     const late = a0 && a0.kind === 'swing' && a0.t > a0.hit + 0.06;
-    if (inp.roll && (free(p) || late) && canUse(p)) {
+    // (a roll pressed mid-swing or mid-flinch is remembered for a moment and fires as soon as it can)
+    if (inp.roll) p.rollAsk = p.time;
+    const wantRoll = p.time - (p.rollAsk ?? -9) < C.roll.buffer;
+    if (wantRoll && (free(p) || late) && canUse(p)) {
+      p.rollAsk = -9;
       if (a0 && a0.kind === 'charge') p.events.push({ type: 'chargeStop' });
       const yaw = want ?? p.yaw;
       useStamina(p, C.roll.cost);
@@ -212,6 +226,15 @@ export function stepActions(p, dt, wx, wz, mag, T, useStamina, canUse) {
       break;
     case 'use':
       p.moveMul = 0;
+      if (a.t >= a.dur) p.act = null;
+      break;
+    case 'channel':
+      p.moveMul = 0;
+      p.fightAt = p.time;
+      if (!inp.useHeld) start(p, 'lower', C.lower, { face: a.face, turn: 10 }); // (the staff comes down)
+      break;
+    case 'lower':
+      p.moveMul = 0.4;
       if (a.t >= a.dur) p.act = null;
       break;
     default:

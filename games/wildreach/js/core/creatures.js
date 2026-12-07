@@ -1,0 +1,970 @@
+// =============================================================
+//  CREATURES — the gloom that guards the Sky Shards (no DOM)
+// =============================================================
+//  Gloomlings are hunched shadow beasts. They live in CAMPS (one at each
+//  shard, plus a lone one on the path out of the explorer camp). Each
+//  camp's shard sits in a gloom SEAL: beat every guard and it shatters,
+//  or sneak up and hold E for a few seconds without being noticed.
+//
+//  Fair play (the same rules as Neon Strike's bots):
+//   - only SEEING you gives a creature your exact position. A notice meter
+//     (`spot`, 0..1) fills while it can see you: slower far away, at the
+//     edge of its view, when you're crouched, still or in tall plants;
+//     faster when you run, jump or fight. Full = "!" (it knows where you are).
+//   - hearing (footsteps, landings, fights, thrown stones) and being told
+//     by a friend only give a GUESS (a spot a few metres off), which it goes
+//     to check ("?").
+//   - they can't climb or swim, and they never go further than `leash`
+//     metres from home. Getting up high is a real escape.
+//   - one at a time attacks (camp.tokens); the others circle. Every attack
+//     has a wind-up you can see (and dodge-roll through).
+// =============================================================
+
+import { groundHeight, groundNormal, START } from './terrain.js';
+import { waterDepth, hurt, TUNING } from './player.js';
+import { propPush } from './colliders.js';
+import { lineOfSight, coverAt } from './senses.js';
+
+export const GLOOM = {
+  gloomling: {
+    hp: 80,
+    r: 0.42, // body radius (m)
+    eye: 0.72, // eye height
+    walk: 1.5,
+    run: 5.1, // m/s (you run 5.5, sprint faster)
+    accel: 16,
+    view: 32, // how far it sees (m)
+    fov: 1.2, // half the width of its view (rad)
+    attack: {
+      range: 2.5, // starts a lunge from this close
+      wind: 0.55, // the wind-up you can see coming (s)
+      lock: 0.2, // ...the last part of it, the aim is locked (dodge sideways!)
+      lunge: 0.24,
+      speed: 8.5,
+      reach: 0.95, // bites what's this close to its snout
+      recover: 0.65,
+      dmg: 14,
+      push: 5.5,
+      cool: 0.8, // before this one attacks again
+    },
+    stagger: 0.35,
+  },
+  notice: {
+    rate: 1.6, // per second, plain view at ~4 m
+    decay: 0.2,
+    suspect: 0.35, // "?" from here
+    behind: 4, // behind it, only a standing body this close gets noticed
+  },
+  give: 8, // s waiting under someone it can't reach, before going home
+  lost: 3, // s without seeing you before it goes searching
+  callout: [0.4, 0.9], // s before friends hear the alarm
+};
+
+// a little seeded random (tests are repeatable)
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const smooth = (a, b, x) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const _n = { x: 0, y: 1, z: 0 };
+const _o = { nx: 0, nz: 0 };
+
+// ---------------------------------------------------------------
+//  Where a creature may stand / walk
+// ---------------------------------------------------------------
+function boxOverlap(b, x, z, y, r) {
+  if (b.y + b.hy < y + 0.35 || b.y - b.hy > y + 0.9) return null; // under its feet / over its head
+  const dx = x - b.x;
+  const dz = z - b.z;
+  if (dx * dx + dz * dz > (b.r + r) ** 2) return null;
+  const lx = dx * b.cos - dz * b.sin;
+  const lz = dx * b.sin + dz * b.cos;
+  const px = b.hx + r - Math.abs(lx);
+  const pz = b.hz + r - Math.abs(lz);
+  if (px <= 0 || pz <= 0) return null;
+  return { lx, lz, px, pz };
+}
+
+// can a creature (radius r) stand at (x, z)? (dry, not a cliff, not inside anything)
+export function standable(world, x, z, r = 0.42) {
+  if (waterDepth(x, z) > 0.35) return false;
+  if (groundNormal(x, z, _n).y < 0.62) return false;
+  const y = groundHeight(x, z);
+  for (const b of world.boxes) if (boxOverlap(b, x, z, y, r)) return false;
+  if (world.trunks) for (const t of world.trunks(x, z)) if (propPush(t, x, z, y + 0.3, r, _o) > 0.02) return false;
+  return true;
+}
+
+// a step from (x0, z0) to (x1, z1) on foot: dry, not too steep, no ledge
+function stepOk(x0, z0, y0, x1, z1) {
+  if (waterDepth(x1, z1) > 0.35) return false;
+  if (groundNormal(x1, z1, _n).y < 0.62) return false;
+  const d = Math.hypot(x1 - x0, z1 - z0);
+  return Math.abs(groundHeight(x1, z1) - y0) < 0.35 + d * 1.1;
+}
+
+// ---------------------------------------------------------------
+//  Camps: where the guards live (built from the world, the same every time)
+// ---------------------------------------------------------------
+const L = (x, z) => ({ x: START.x + x, z: START.z + z });
+
+// walkable spots on a ring round (cx, cz), radius R (every `step` radians)
+function ringSpots(world, cx, cz, R, step, test) {
+  const out = [];
+  for (let a = 0; a < Math.PI * 2 - 1e-6; a += step) {
+    const x = cx + Math.cos(a) * R;
+    const z = cz + Math.sin(a) * R;
+    if (standable(world, x, z, 0.6) && (!test || test(x, z))) out.push({ x, z, a });
+  }
+  return out;
+}
+
+// pick n patrol loops (k points each) spread round a ring
+function patrols(world, cx, cz, R0, R1, n, k, test, span = 0.6) {
+  const spots = [];
+  for (let R = R0; R <= R1 + 1e-6; R += 2) spots.push(...ringSpots(world, cx, cz, R, 0.26, test));
+  spots.sort((a, b) => a.a - b.a);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const a0 = (i / n) * Math.PI * 2 + 0.4;
+    // the spots nearest to angles a0, a0 + span, a0 + 2 span... (one loop per sector)
+    const loop = [];
+    for (let j = 0; j < k; j++) {
+      const want = a0 + j * span;
+      let best = null;
+      let bd = Infinity;
+      for (const s of spots) {
+        const d = Math.abs(wrap(s.a - want)) + Math.abs(Math.hypot(s.x - cx, s.z - cz) - (R0 + R1) / 2) * 0.03;
+        if (d < bd && !loop.includes(s)) {
+          bd = d;
+          best = s;
+        }
+      }
+      if (best) loop.push(best);
+    }
+    if (loop.length) out.push(loop.map((s) => ({ x: s.x, z: s.z })));
+  }
+  return out;
+}
+
+export function buildCamps(world) {
+  const camps = [];
+  // a lone Gloomling on the path toward Sunward Cliff (it comes out once you have the staff)
+  {
+    const c = L(64, -56);
+    const loop = patrols(world, c.x, c.z, 4, 8, 1, 3, null, 2.1)[0] || [{ x: c.x, z: c.z }];
+    camps.push({ id: 'path', name: 'the cliff path', shard: null, x: c.x, z: c.z, leash: 28, tokens: 1, needStaff: true, guards: [{ id: 'path-1', kind: 'gloomling', patrol: loop }] });
+  }
+  // Mossback Rock: two prowl round the foot of the rock, one paces the top (they can't climb down)
+  {
+    const s = world.shards.find((q) => q.id === 'forest');
+    const top = groundHeight(s.x, s.z);
+    const low = patrols(world, s.x, s.z, 11, 16, 2, 4, (x, z) => groundHeight(x, z) < top - 4, 0.55);
+    const high = patrols(world, s.x, s.z, 2.5, 4.5, 1, 3, (x, z) => Math.abs(groundHeight(x, z) - top) < 1.2, 2.1);
+    const guards = low.map((patrol, i) => ({ id: `forest-${i + 1}`, kind: 'gloomling', patrol }));
+    if (high[0]) guards.push({ id: 'forest-top', kind: 'gloomling', patrol: high[0] });
+    camps.push({ id: 'forest', name: 'Mossback Rock', shard: 'forest', x: s.x, z: s.z, leash: 45, tokens: 1, guards, seal: { x: s.x, y: s.y, z: s.z } });
+  }
+  return camps;
+}
+
+// ---------------------------------------------------------------
+//  The gloom: every camp + creature, created from the camps and a save
+// ---------------------------------------------------------------
+//  save = { camps: { [id]: { defeated: [guard ids], broken: bool, cleared: bool } } }
+export function createGloom(world, save = {}, seed = 7) {
+  const camps = buildCamps(world);
+  const G = { camps, list: [], events: [], noises: [], time: 0, rand: rng(seed), tension: 0, calls: [], hasStaff: false };
+  for (const camp of camps) {
+    const s = save.camps?.[camp.id] || {};
+    camp.defeated = new Set(s.defeated || []);
+    camp.cleared = !!s.cleared;
+    camp.broken = !!s.broken || camp.cleared;
+    camp.unbind = 0;
+    camp.active = false;
+    camp.inUse = 0; // attack tokens taken
+    for (const g of camp.guards) {
+      if (camp.cleared || camp.defeated.has(g.id)) continue;
+      G.list.push(spawn(camp, g));
+    }
+  }
+  return G;
+}
+
+function spawn(camp, g) {
+  const K = GLOOM[g.kind];
+  const p0 = g.patrol[0];
+  return {
+    id: g.id, kind: g.kind, camp, def: g, K,
+    x: p0.x, y: groundHeight(p0.x, p0.z), z: p0.z, yaw: 0, yawWant: 0, vx: 0, vz: 0, steer: 0, side: 1,
+    px: p0.x, py: groundHeight(p0.x, p0.z), pz: p0.z, pyaw: 0, // (last step's: the renderer draws in between)
+    hp: K.hp, state: 'patrol', t: 0, pi: 0, wait: 0, look: 0,
+    spot: 0, vis: 0, guess: null, seen: null, lostT: 0, senseT: 0,
+    atkDir: 0, bit: false, coolUntil: 0, token: false, stuckT: 0, bestD: Infinity, waitT: 0,
+    stagger: 0, dead: false, fade: 0, alive: true,
+    // what the renderer reads: how far into the wind-up / lunge (0..1), the head's look
+    anim: { wind: 0, lunge: 0, hurt: 0, speed: 0, headYaw: 0, alert: 0 },
+  };
+}
+
+// the save for this camp state
+export function gloomSave(G) {
+  const out = {};
+  for (const c of G.camps) out[c.id] = { defeated: [...c.defeated], broken: c.broken, cleared: c.cleared };
+  return { camps: out };
+}
+
+// is this shard still sealed?
+export function sealed(G, shardId) {
+  const c = G.camps.find((q) => q.shard === shardId);
+  return !!c && !c.broken;
+}
+
+// knocked out: every guard still standing heals and goes home
+export function resetGloom(G) {
+  for (const c of G.list) {
+    if (c.dead) continue;
+    const p0 = c.def.patrol[0];
+    const y = groundHeight(p0.x, p0.z);
+    Object.assign(c, { x: p0.x, z: p0.z, y, px: p0.x, pz: p0.z, py: y, pyaw: c.yaw, vx: 0, vz: 0, hp: c.K.hp, state: 'patrol', t: 0, pi: 0, spot: 0, guess: null, seen: null, stagger: 0, token: false, waitT: 0 });
+  }
+  for (const camp of G.camps) {
+    camp.inUse = 0;
+    camp.unbind = 0;
+  }
+  G.calls.length = 0;
+}
+
+// the shard was taken: the camp is cleared, whoever's left fades away
+export function clearCamp(G, shardId) {
+  const camp = G.camps.find((q) => q.shard === shardId);
+  if (!camp || camp.cleared) return null;
+  camp.cleared = camp.broken = true;
+  for (const c of G.list) if (c.camp === camp && !c.dead) kill(G, c, false);
+  return camp;
+}
+
+// ---------------------------------------------------------------
+//  Senses
+// ---------------------------------------------------------------
+const PTS = [0.35, 1.0, 1.55]; // knees, chest, head: how much of you it can see
+function canSee(world, c, p) {
+  const ex = c.x - Math.sin(c.yaw) * 0.35;
+  const ez = c.z - Math.cos(c.yaw) * 0.35;
+  const ey = c.y + c.K.eye;
+  let n = 0;
+  const crouch = p.sneak ? 0.62 : 1;
+  for (const h of PTS) if (lineOfSight(world, ex, ey, ez, p.pos.x, p.pos.y + h * crouch, p.pos.z)) n++;
+  return n / PTS.length;
+}
+
+function playerSpeed(p) {
+  return Math.hypot(p.vel.x, p.vel.z);
+}
+
+// how fast the notice meter fills while it can see you
+export function noticeRate(c, p, vis) {
+  const N = GLOOM.notice;
+  const K = c.K;
+  const dx = p.pos.x - c.x;
+  const dz = p.pos.z - c.z;
+  const d = Math.hypot(dx, dz, p.pos.y + 1 - c.y - K.eye);
+  if (d > K.view || vis <= 0) return 0;
+  const ang = Math.abs(wrap(Math.atan2(-dx, -dz) - c.yaw));
+  let rate = N.rate * vis;
+  if (ang > K.fov) {
+    // behind it: only someone standing right there
+    if (d > N.behind || p.sneak) return 0;
+    rate *= 0.8;
+  } else rate *= 1 - 0.5 * smooth(K.fov * 0.5, K.fov, ang); // the edge of its view
+  rate *= clamp(1 - (d - 4) / (K.view - 4), 0.07, 1) ** 1.3; // far away
+  if (p.sneak) rate *= 0.4;
+  rate *= 1 - 0.85 * coverAt(p.pos.x, p.pos.z, p.sneak);
+  const sp = playerSpeed(p);
+  rate *= p.state === 'air' || p.state === 'glide' ? 1.6 : sp < 0.3 ? 0.55 : sp > 6.5 ? 2 : sp > 4 ? 1.5 : 1;
+  const a = p.act;
+  if (a && (a.kind === 'swing' || a.kind === 'charge' || a.kind === 'burst' || a.kind === 'throw')) rate *= 2.2; // the staff's light
+  if (c.guess && Math.hypot(c.guess.x - p.pos.x, c.guess.z - p.pos.z) < 4) rate *= 1.6; // looking for you there
+  return rate;
+}
+
+// a GUESS of where you are (never exact): heard something, got hit, a friend called
+function rememberGuess(G, c, x, z, bump) {
+  // (it only goes and looks as far as the edge of its patch)
+  const camp = c.camp;
+  const dx = x - camp.x;
+  const dz = z - camp.z;
+  const d = Math.hypot(dx, dz);
+  const R = camp.leash - 2;
+  if (d > R) {
+    x = camp.x + (dx / d) * R;
+    z = camp.z + (dz / d) * R;
+  }
+  c.guess = { x, z, t: G.time };
+  c.spot = Math.min(0.9, Math.max(c.spot, GLOOM.notice.suspect) + bump);
+  if (c.state === 'patrol' || c.state === 'return' || c.state === 'search') {
+    c.state = 'suspect';
+    c.t = 0;
+    G.events.push({ type: 'gloomSuspect', id: c.id, x: c.x, y: c.y, z: c.z });
+  } else if (c.state === 'investigate') c.t = 0;
+}
+
+// SEEN: the one exact position
+function remember(G, c, p) {
+  c.seen = { x: p.pos.x, y: p.pos.y, z: p.pos.z, t: G.time };
+  c.lostT = 0;
+}
+
+function alert(G, c, p) {
+  const was = c.state;
+  c.spot = 1;
+  remember(G, c, p);
+  if (was === 'chase' || was === 'windup' || was === 'lunge' || was === 'recover' || was === 'wait' || was === 'hurt') return;
+  c.state = 'chase';
+  c.t = 0;
+  c.bestD = Infinity;
+  c.stuckT = 0;
+  G.events.push({ type: 'gloomAlert', id: c.id, x: c.x, y: c.y, z: c.z });
+  // it howls: friends nearby come and look (late, and a few metres off)
+  for (const o of G.list) {
+    if (o === c || o.dead || o.camp !== c.camp || o.spot >= 1) continue;
+    if (Math.hypot(o.x - c.x, o.z - c.z) > 28) continue;
+    const a = G.rand() * Math.PI * 2;
+    const r = 1 + G.rand() * 3;
+    const [d0, d1] = GLOOM.callout;
+    G.calls.push({ c: o, at: G.time + d0 + G.rand() * (d1 - d0), x: p.pos.x + Math.cos(a) * r, z: p.pos.z + Math.sin(a) * r });
+  }
+}
+
+// ---------------------------------------------------------------
+//  Hits on the creatures (from the player's strikes)
+// ---------------------------------------------------------------
+function damage(G, c, p, dmg, push, dirx, dirz, kind, from) {
+  if (c.dead) return;
+  c.hp -= dmg;
+  G.events.push({ type: 'gloomHit', id: c.id, x: c.x, y: c.y + 0.5, z: c.z, dmg, kind, dead: c.hp <= 0 });
+  if (c.hp <= 0) {
+    kill(G, c, true);
+    return;
+  }
+  // mid wind-up it's braced: light swings and stones still hurt, but only a heavy hit
+  // (the third swing, a light burst) knocks it out of it
+  if (c.state === 'windup' && (kind === 'stone' || (kind === 'swing' && push < 7))) {
+    c.anim.hurt = 0.6;
+    return;
+  }
+  // knocked back + staggered
+  if (c.token) {
+    c.token = false;
+    c.camp.inUse--;
+  }
+  c.vx = dirx * push;
+  c.vz = dirz * push;
+  c.stagger = kind === 'stone' ? 0.15 : c.K.stagger * (push > 7 ? 1.7 : 1);
+  c.state = 'hurt';
+  c.t = 0;
+  c.anim.hurt = 1;
+  // it knows where that came from (you're right there)
+  if (kind === 'stone') {
+    // a stone: it knows roughly which way it came from (the thrower's spot, a few metres off)
+    const err = 0.15 * Math.hypot(from.x - c.x, from.z - c.z) + 0.5;
+    const a = G.rand() * Math.PI * 2;
+    rememberGuess(G, c, from.x + Math.cos(a) * err, from.z + Math.sin(a) * err, 0.4);
+  }
+  else alert(G, c, p);
+}
+
+function kill(G, c, byPlayer) {
+  c.dead = true;
+  c.state = 'dead';
+  c.t = 0;
+  if (c.token) {
+    c.token = false;
+    c.camp.inUse--;
+  }
+  c.camp.defeated.add(c.id);
+  G.events.push({ type: 'gloomDead', id: c.id, x: c.x, y: c.y + 0.4, z: c.z, byPlayer });
+  // the last guard: the seal shatters
+  const camp = c.camp;
+  if (byPlayer && !camp.broken && camp.guards.every((g) => camp.defeated.has(g.id))) {
+    camp.broken = true;
+    G.events.push({ type: 'sealBroken', camp: camp.id, how: 'fight', ...(camp.seal || { x: c.x, y: c.y, z: c.z }) });
+  }
+}
+
+function applyStrikes(G, p, cb) {
+  for (const k of p.strikes) {
+    if (k.kind === 'swing') {
+      for (const c of G.list) {
+        if (c.dead || !c.camp.active) continue;
+        const dx = c.x - k.x;
+        const dz = c.z - k.z;
+        const d = Math.hypot(dx, dz);
+        if (d - c.K.r > k.reach || Math.abs(c.y + 0.4 - (k.y + 0.9)) > 1.6) continue;
+        const ang = Math.abs(wrap(Math.atan2(-dx, -dz) - k.yaw));
+        if (d > 0.6 && ang > k.arc / 2 + Math.atan2(c.K.r, d)) continue;
+        damage(G, c, p, k.dmg, k.push, dx / (d || 1), dz / (d || 1), 'swing');
+      }
+    } else if (k.kind === 'burst') {
+      for (const c of G.list) {
+        if (c.dead || !c.camp.active) continue;
+        const dx = c.x - k.x;
+        const dz = c.z - k.z;
+        const d = Math.hypot(dx, dz);
+        if (d - c.K.r > k.r || Math.abs(c.y - k.y) > 2.5) continue;
+        damage(G, c, p, Math.round(k.dmg * (1 - 0.35 * clamp(d / k.r, 0, 1))), k.push, dx / (d || 1), dz / (d || 1), 'burst');
+      }
+    }
+  }
+  // flying stones that hit a creature
+  if (cb) {
+    for (const s of cb.stones) {
+      if (s.rest || s.hitGloom || s.t > 3) continue;
+      for (const c of G.list) {
+        if (c.dead || !c.camp.active) continue;
+        if ((s.x - c.x) ** 2 + (s.y - c.y - 0.45) ** 2 + (s.z - c.z) ** 2 > (c.K.r + 0.1) ** 2) continue;
+        s.hitGloom = true;
+        const sp = Math.hypot(s.vx, s.vz) || 1;
+        damage(G, c, p, 4, 2, s.vx / sp, s.vz / sp, 'stone', { x: s.ox, z: s.oz });
+        s.vx *= -0.25;
+        s.vz *= -0.25;
+        break;
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------
+//  Moving about
+// ---------------------------------------------------------------
+// is the way ahead (heading h, `dist` metres) clear?
+function clearAhead(world, c, h, dist) {
+  const fx = -Math.sin(h);
+  const fz = -Math.cos(h);
+  let x0 = c.x;
+  let z0 = c.z;
+  let y0 = c.y;
+  for (let s = 0.6; s <= dist + 1e-6; s += 0.6) {
+    const x = c.x + fx * s;
+    const z = c.z + fz * s;
+    if (!stepOk(x0, z0, y0, x, z) || !standable(world, x, z, c.K.r)) return false;
+    x0 = x;
+    z0 = z;
+    y0 = groundHeight(x, z);
+  }
+  return true;
+}
+
+// pick a heading toward `want` that isn't blocked (tried at the sense ticks)
+function steer(world, c, want) {
+  const offs = [0, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8];
+  for (const o of offs) {
+    const h = want + o * c.side;
+    if (clearAhead(world, c, h, 1.8)) {
+      c.steer = h;
+      if (o) c.side = o > 0 ? c.side : -c.side; // keep going round the same side
+      return true;
+    }
+  }
+  c.steer = want;
+  return false;
+}
+
+function move(world, G, c, p, dt, wantSpeed) {
+  const K = c.K;
+  // accelerate toward the steered heading
+  const tx = -Math.sin(c.steer) * wantSpeed;
+  const tz = -Math.cos(c.steer) * wantSpeed;
+  const k = 1 - Math.exp(-dt * (c.state === 'hurt' ? 4 : K.accel / Math.max(1, wantSpeed)));
+  if (c.state !== 'lunge') {
+    c.vx += (tx - c.vx) * k;
+    c.vz += (tz - c.vz) * k;
+  }
+  let nx = c.x + c.vx * dt;
+  let nz = c.z + c.vz * dt;
+  if (!stepOk(c.x, c.z, c.y, nx, nz)) {
+    if (stepOk(c.x, c.z, c.y, nx, c.z)) {
+      nz = c.z;
+      c.vz = 0;
+    } else if (stepOk(c.x, c.z, c.y, c.x, nz)) {
+      nx = c.x;
+      c.vx = 0;
+    } else {
+      nx = c.x;
+      nz = c.z;
+      c.vx = c.vz = 0;
+    }
+  }
+  // push out of trunks, rocks, bushes, blocks
+  const y = groundHeight(nx, nz);
+  if (world.trunks) {
+    for (const t of world.trunks(nx, nz)) {
+      const d = propPush(t, nx, nz, y + 0.3, K.r, _o);
+      if (d > 0) {
+        nx += _o.nx * d;
+        nz += _o.nz * d;
+      }
+    }
+  }
+  for (const b of world.boxes) {
+    const o = boxOverlap(b, nx, nz, y, K.r);
+    if (!o) continue;
+    // out through the nearer side (block's frame back to the world)
+    let lx = o.lx;
+    let lz = o.lz;
+    if (o.px < o.pz) lx += Math.sign(lx || 1) * o.px;
+    else lz += Math.sign(lz || 1) * o.pz;
+    nx = b.x + lx * b.cos + lz * b.sin;
+    nz = b.z - lx * b.sin + lz * b.cos;
+  }
+  // (the push-out mustn't land it in the lake or on a cliff)
+  if (!stepOk(c.x, c.z, c.y, nx, nz)) {
+    nx = c.x;
+    nz = c.z;
+  }
+  c.x = nx;
+  c.z = nz;
+  c.y = groundHeight(nx, nz);
+  c.anim.speed = Math.hypot(c.vx, c.vz);
+}
+
+// keep apart from each other and from you
+// a small shove (from bumping into each other / you): only onto ground it could walk to
+function nudge(world, c, dx, dz) {
+  // (a few cm per step at most: bumps push, they never teleport)
+  const d = Math.hypot(dx, dz);
+  if (d > 0.12) {
+    dx *= 0.12 / d;
+    dz *= 0.12 / d;
+  }
+  const x = c.x + dx;
+  const z = c.z + dz;
+  if (!stepOk(c.x, c.z, c.y, x, z) || !standable(world, x, z, c.K.r * 0.8)) return;
+  c.x = x;
+  c.z = z;
+  c.y = groundHeight(x, z);
+}
+function separate(world, G, p) {
+  const L2 = G.list;
+  for (let i = 0; i < L2.length; i++) {
+    const a = L2[i];
+    if (a.dead || !a.camp.active) continue;
+    for (let j = i + 1; j < L2.length; j++) {
+      const b = L2[j];
+      if (b.dead || !b.camp.active || Math.abs(a.y - b.y) > 1.5) continue;
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const d = Math.hypot(dx, dz);
+      const m = a.K.r + b.K.r + 0.15;
+      if (d < m && d > 1e-6) {
+        const k = (m - d) / 2 / d;
+        nudge(world, a, -dx * k, -dz * k);
+        nudge(world, b, dx * k, dz * k);
+      }
+    }
+    const dx = a.x - p.pos.x;
+    const dz = a.z - p.pos.z;
+    const d = Math.hypot(dx, dz);
+    const m = a.K.r + 0.35;
+    if (d < m && d > 1e-6 && Math.abs(p.pos.y - a.y) < 1.5) nudge(world, a, (dx / d) * (m - d), (dz / d) * (m - d));
+  }
+}
+
+// can it get to where it last saw you on foot? (not up a wall, on a block, in the water or in the air)
+function reachable(seen, c) {
+  if (waterDepth(seen.x, seen.z) > 0.4) return false;
+  // right above it on a ledge
+  if (seen.y - c.y > 2.2 && Math.hypot(seen.x - c.x, seen.z - c.z) < 6) return false;
+  return seen.y - groundHeight(seen.x, seen.z) < 1.1;
+}
+
+// ---------------------------------------------------------------
+//  One step for everything
+// ---------------------------------------------------------------
+//  noises: this step's noises (combat.js's stones etc.), each { x, y, z, loud, kind }
+export function stepGloom(world, G, p, dt, cb) {
+  G.time += dt;
+  G.events.length = 0;
+  // which camps are near enough to bother with (and have woken up)
+  for (const camp of G.camps) {
+    const d = Math.hypot(p.pos.x - camp.x, p.pos.z - camp.z);
+    camp.active = d < 150 && !camp.cleared && (!camp.needStaff || G.hasStaff);
+  }
+  // the player's noises this step (+ combat's)
+  const noises = G.noises;
+  noises.length = 0;
+  if (cb) for (const n of cb.noises) noises.push(n);
+  for (const e of p.events) {
+    if (e.type === 'land' && e.impact > 3) noises.push({ x: p.pos.x, y: p.pos.y, z: p.pos.z, loud: 4 + e.impact * 0.6, kind: 'land' });
+    else if (e.type === 'swing') noises.push({ x: p.pos.x, y: p.pos.y, z: p.pos.z, loud: 11, kind: 'fight' });
+    else if (e.type === 'burst') noises.push({ x: p.pos.x, y: p.pos.y, z: p.pos.z, loud: 26, kind: 'fight' });
+  }
+  applyStrikes(G, p, cb);
+  // friends calling out ("over there!")
+  for (let i = G.calls.length - 1; i >= 0; i--) {
+    const k = G.calls[i];
+    if (G.time < k.at) continue;
+    G.calls.splice(i, 1);
+    if (!k.c.dead && k.c.spot < 1) rememberGuess(G, k.c, k.x, k.z, 0.15);
+  }
+  const sp = playerSpeed(p);
+  const steps = p.state === 'ground' ? (p.sneak ? 1.5 * Math.min(1, sp / 2.3) : sp > 6.5 ? 14 : sp > 4 ? 9 : sp > 0.6 ? 5 : 0) : 0;
+  let tension = 0;
+  let help = null;
+  let helpD = 4.5;
+
+  for (const c of G.list) {
+    c.px = c.x;
+    c.py = c.y;
+    c.pz = c.z;
+    c.pyaw = c.yaw;
+    if (c.dead) {
+      c.t += dt;
+      c.fade = Math.min(1, c.t / 1.2);
+      c.alive = c.fade < 1;
+      continue;
+    }
+    if (!c.camp.active) continue;
+    const K = c.K;
+    const camp = c.camp;
+    c.t += dt;
+    const dxp = p.pos.x - c.x;
+    const dzp = p.pos.z - c.z;
+    const dp = Math.hypot(dxp, dzp);
+    const fromHome = Math.hypot(c.x - camp.x, c.z - camp.z);
+    const youFromHome = Math.hypot(p.pos.x - camp.x, p.pos.z - camp.z);
+
+    // ---- senses (10 times a second, spread out) ----
+    c.senseT -= dt;
+    if (c.senseT <= 0) {
+      c.senseT += 0.1;
+      c.vis = p.state === 'down' || dp > K.view + 2 ? 0 : canSee(world, c, p);
+      if (c.vis > 0 && c.spot >= 1) remember(G, c, p);
+      // footsteps: a guess
+      if (steps > 0 && dp < steps && c.spot < 1) {
+        const err = 0.15 * dp + 0.5;
+        const a = G.rand() * Math.PI * 2;
+        rememberGuess(G, c, p.pos.x + Math.cos(a) * err, p.pos.z + Math.sin(a) * err, 0.12);
+      }
+      // where to go (steering is worked out here too)
+      c.replan = true;
+    }
+    // noises: a guess at where the noise was
+    for (const n of noises) {
+      const d = Math.hypot(n.x - c.x, n.z - c.z);
+      if (d > n.loud || c.spot >= 1) continue;
+      const err = (n.kind === 'stone' ? 0.06 : 0.15) * d + 0.4;
+      const a = G.rand() * Math.PI * 2;
+      rememberGuess(G, c, n.x + Math.cos(a) * err, n.z + Math.sin(a) * err, n.kind === 'stone' ? 0.1 : 0.2);
+    }
+    // the notice meter
+    if (c.state !== 'hurt') {
+      const rate = noticeRate(c, p, c.vis);
+      if (c.spot < 1) {
+        c.spot = clamp(c.spot + (rate - (rate > 0 ? GLOOM.notice.decay * 0.5 : GLOOM.notice.decay)) * dt, 0, 1);
+        if (c.spot >= 1 && youFromHome < camp.leash + 4) alert(G, c, p);
+        else if (c.spot >= 1) c.spot = 0.95; // (you're outside its patch: it just watches)
+        else if (c.spot > GLOOM.notice.suspect && (c.state === 'patrol' || c.state === 'return') && c.vis > 0) {
+          // something over there... (a guess at where it glimpsed you)
+          rememberGuess(G, c, p.pos.x + (G.rand() - 0.5) * 3, p.pos.z + (G.rand() - 0.5) * 3, 0);
+        }
+      }
+    }
+
+    // ---- what to do ----
+    let speed = 0;
+    let target = null;
+    let face = null; // a way to look that isn't the way it's walking
+    const A = K.attack;
+    switch (c.state) {
+      case 'patrol': {
+        const pt = c.def.patrol[c.pi % c.def.patrol.length];
+        if (Math.hypot(pt.x - c.x, pt.z - c.z) < 0.8) {
+          // a pause to look around, then the next point
+          c.wait += dt;
+          c.look = Math.sin(c.wait * 1.3) * 0.9;
+          if (c.wait > 2 + (c.pi % 3)) {
+            c.wait = 0;
+            c.pi++;
+          }
+        } else {
+          target = pt;
+          speed = K.walk;
+          c.look = 0;
+        }
+        if (c.spot > 0) c.spot = Math.max(0, c.spot - dt * 0.05);
+        break;
+      }
+      case 'suspect': // "?": stop and stare at where the noise / glimpse was
+        if (c.guess) face = Math.atan2(-(c.guess.x - c.x), -(c.guess.z - c.z));
+        if (c.t > 0.9) {
+          c.state = 'investigate';
+          c.t = 0;
+        }
+        break;
+      case 'investigate':
+        if (!c.guess || Math.hypot(c.guess.x - c.x, c.guess.z - c.z) < 1.4 || c.t > 12 || fromHome > camp.leash) {
+          c.state = 'search';
+          c.t = 0;
+        } else {
+          target = c.guess;
+          speed = K.walk * 1.5;
+        }
+        break;
+      case 'search': // look around where it thought you were
+        c.look = Math.sin(c.t * 2.2) * 1.1;
+        if (c.t > 3) {
+          c.state = 'return';
+          c.t = 0;
+          c.guess = null;
+        }
+        break;
+      case 'return': {
+        const pt = c.def.patrol[0];
+        if (Math.hypot(pt.x - c.x, pt.z - c.z) < 1.2) {
+          c.state = 'patrol';
+          c.pi = 0;
+          c.t = 0;
+        } else {
+          target = pt;
+          speed = fromHome > 12 ? K.run * 0.7 : K.walk;
+        }
+        c.hp = Math.min(K.hp, c.hp + dt * 4);
+        break;
+      }
+      case 'chase': {
+        tension = Math.max(tension, 1 - clamp((dp - 10) / 30, 0, 1));
+        // lost you?
+        if (c.vis > 0) c.lostT = 0;
+        else c.lostT += dt;
+        if (c.lostT > GLOOM.lost) {
+          c.state = 'search';
+          c.t = 0;
+          c.spot = 0.6;
+          c.guess = c.seen ? { x: c.seen.x, z: c.seen.z, t: c.seen.t } : null;
+          if (c.guess) c.state = 'investigate';
+          break;
+        }
+        // too far from home: give up
+        if (fromHome > camp.leash || youFromHome > camp.leash + 6) {
+          c.state = 'return';
+          c.t = 0;
+          c.spot = 0.5;
+          break;
+        }
+        const goal = c.seen;
+        if (!goal) break;
+        const dg = Math.hypot(goal.x - c.x, goal.z - c.z);
+        // can't get to you (up a rock, in the water): pace below and growl, then go home
+        const reach = reachable(goal, c);
+        if (!reach || c.stuckT > 3) {
+          c.waitT += dt;
+          if (dg > 3.2) {
+            target = goal;
+            speed = K.run * 0.6;
+          }
+          if (c.waitT > GLOOM.give) {
+            c.state = 'return';
+            c.t = 0;
+            c.spot = 0.6;
+            c.waitT = 0;
+            c.stuckT = 0;
+          }
+          if (reach && c.stuckT > 3 && c.waitT > 4) c.stuckT = 1.5; // (try another way for a moment)
+          break;
+        }
+        // stuck? (it wants to run to you but hardly moves: there's no way through)
+        if (c.anim.speed < 0.7 && dg > 2.2) c.stuckT += dt;
+        else {
+          c.stuckT = Math.max(0, c.stuckT - dt * 0.5);
+          if (c.stuckT === 0) c.waitT = 0;
+        }
+        // attack: one at a time per camp
+        const close = dp < A.range && c.vis > 0 && Math.abs(p.pos.y - c.y) < 1.4;
+        if (close && G.time > c.coolUntil && (c.token || camp.inUse < camp.tokens)) {
+          if (!c.token) {
+            c.token = true;
+            camp.inUse++;
+          }
+          c.state = 'windup';
+          c.t = 0;
+          G.events.push({ type: 'gloomWindup', id: c.id, x: c.x, y: c.y, z: c.z });
+          break;
+        }
+        if (!c.token && camp.inUse >= camp.tokens && dp < 5) {
+          // someone else is attacking: circle round at a distance
+          const a = Math.atan2(c.x - goal.x, c.z - goal.z) + c.side * 0.6;
+          target = { x: goal.x + Math.sin(a) * 3.6, z: goal.z + Math.cos(a) * 3.6 };
+          speed = K.walk * 1.4;
+          face = Math.atan2(-(goal.x - c.x), -(goal.z - c.z));
+        } else {
+          target = dg > 1.6 ? goal : null;
+          speed = K.run;
+        }
+        break;
+      }
+      case 'windup': {
+        // crouch back, eyes flare; the aim locks just before the lunge
+        if (c.t < A.wind - A.lock && c.vis > 0) c.atkDir = Math.atan2(-dxp, -dzp); // (it tracks you while it can see you)
+        face = c.atkDir;
+        c.anim.wind = c.t / A.wind;
+        if (c.t >= A.wind) {
+          c.state = 'lunge';
+          c.t = 0;
+          c.bit = false;
+          c.vx = -Math.sin(c.atkDir) * A.speed;
+          c.vz = -Math.cos(c.atkDir) * A.speed;
+          G.events.push({ type: 'gloomLunge', id: c.id, x: c.x, y: c.y, z: c.z });
+        }
+        break;
+      }
+      case 'lunge': {
+        c.anim.wind = 0;
+        c.anim.lunge = c.t / A.lunge;
+        face = c.atkDir;
+        // the bite: anything just in front of the snout
+        const mx = c.x - Math.sin(c.atkDir) * 0.55;
+        const mz = c.z - Math.cos(c.atkDir) * 0.55;
+        if (!c.bit && Math.hypot(p.pos.x - mx, p.pos.z - mz) < A.reach && Math.abs(p.pos.y + 0.8 - c.y - 0.5) < 1.2) {
+          c.bit = true;
+          if (hurt(p, A.dmg, 'gloom')) {
+            const fx = -Math.sin(c.atkDir);
+            const fz = -Math.cos(c.atkDir);
+            p.vel.x += fx * A.push;
+            p.vel.z += fz * A.push;
+            if (p.state === 'ground' && (!p.act || p.act.kind !== 'roll')) {
+              if (p.act && p.act.kind === 'charge') p.events.push({ type: 'chargeStop' });
+              p.act = { kind: 'hit', t: 0, dur: TUNING.combat.hit.dur, vx: 0, vz: 0, face: null, turn: 14 };
+            }
+            G.events.push({ type: 'gloomBite', id: c.id, x: p.pos.x, y: p.pos.y + 1, z: p.pos.z });
+          }
+        }
+        if (c.t >= A.lunge) {
+          c.state = 'recover';
+          c.t = 0;
+        }
+        break;
+      }
+      case 'recover':
+        c.anim.lunge = 0;
+        c.vx *= Math.exp(-dt * 8);
+        c.vz *= Math.exp(-dt * 8);
+        if (c.t >= A.recover) {
+          if (c.token) {
+            c.token = false;
+            camp.inUse--;
+          }
+          c.coolUntil = G.time + A.cool + G.rand() * 0.6;
+          c.state = 'chase';
+          c.t = 0;
+        }
+        break;
+      case 'hurt':
+        c.anim.wind = c.anim.lunge = 0;
+        c.vx *= Math.exp(-dt * 6);
+        c.vz *= Math.exp(-dt * 6);
+        if (c.t >= c.stagger) {
+          c.state = c.spot >= 1 ? 'chase' : 'suspect';
+          c.t = 0;
+        }
+        break;
+      default:
+    }
+    c.anim.hurt = Math.max(0, c.anim.hurt - dt * 3);
+    c.anim.alert += ((c.spot >= 1 ? 1 : 0) - c.anim.alert) * (1 - Math.exp(-dt * 6));
+
+    // ---- turning + moving ----
+    if (target) {
+      const want = Math.atan2(-(target.x - c.x), -(target.z - c.z));
+      if (c.replan || Math.abs(wrap(want - c.steer)) > 1.9) steer(world, c, want);
+    }
+    if (face !== null) c.yawWant = face;
+    else if (target) c.yawWant = c.steer;
+    else if (c.state === 'chase' && c.seen) c.yawWant = Math.atan2(-(c.seen.x - c.x), -(c.seen.z - c.z));
+    c.replan = false;
+    const turn = c.state === 'windup' ? (c.t < A.wind - A.lock ? 12 : 0) : c.state === 'lunge' ? 0 : 7;
+    if (c.yawWant !== undefined && turn) c.yaw += wrap(c.yawWant - c.yaw) * (1 - Math.exp(-dt * turn));
+    // (the head looks where it's listening / at you)
+    c.anim.headYaw = c.spot >= 1 && c.vis > 0 ? clamp(wrap(Math.atan2(-dxp, -dzp) - c.yaw), -0.8, 0.8) : c.look || 0;
+    move(world, G, c, p, dt, target ? speed : 0);
+
+    // the staff's aim help: the nearest one roughly in reach
+    if (dp < helpD) {
+      helpD = dp;
+      help = c;
+    }
+  }
+  separate(world, G, p);
+  G.tension = tension;
+  p.aimHelp = help ? { x: help.x, z: help.z } : null;
+  // dissolved ones are gone for good
+  for (let i = G.list.length - 1; i >= 0; i--) if (G.list[i].dead && !G.list[i].alive) G.list.splice(i, 1);
+
+  // ---- unbinding a seal (sneaking: hold E next to it without being noticed) ----
+  for (const camp of G.camps) {
+    if (!camp.seal || camp.broken || !camp.active) continue;
+    const s = camp.seal;
+    const near = Math.hypot(p.pos.x - s.x, p.pos.z - s.z) < 2.2 && Math.abs(p.pos.y + 1 - s.y) < 2 && p.state === 'ground';
+    const seen = G.list.some((c) => c.camp === camp && !c.dead && c.spot >= 1);
+    const was = camp.unbind;
+    if (near && p.act && p.act.kind === 'channel' && !seen) {
+      camp.unbind = Math.min(1, camp.unbind + dt / 3);
+      if (was === 0) G.events.push({ type: 'unbindStart', camp: camp.id });
+      if (camp.unbind >= 1) {
+        camp.broken = true;
+        G.events.push({ type: 'sealBroken', camp: camp.id, how: 'sneak', x: s.x, y: s.y, z: s.z });
+      }
+    } else if (camp.unbind > 0) {
+      if (seen && was > 0.02) G.events.push({ type: 'unbindStop', camp: camp.id, seen: true });
+      camp.unbind = seen ? 0 : Math.max(0, camp.unbind - dt);
+    }
+    camp.near = near;
+    camp.seen = seen;
+  }
+}
+
+// getting ready: builds the plant colliders + hiding spots round every camp still to do,
+// ONE 64 m tile per call (call it once a frame from the start: no hitch later when
+// a creature first looks across a new patch of ground). Returns true when done.
+export function warmGloom(world, G) {
+  if (!G.warm) {
+    G.warm = [];
+    const seen = new Set();
+    for (const camp of G.camps) {
+      if (camp.cleared) continue;
+      const R = camp.leash + 30;
+      for (let x = camp.x - R; x <= camp.x + R + 63; x += 64) {
+        for (let z = camp.z - R; z <= camp.z + R + 63; z += 64) {
+          const tx = Math.floor(x / 64);
+          const tz = Math.floor(z / 64);
+          if (seen.has(tx * 100000 + tz)) continue;
+          seen.add(tx * 100000 + tz);
+          G.warm.push([tx * 64 + 32, tz * 64 + 32]);
+        }
+      }
+    }
+  }
+  const t = G.warm.pop();
+  if (!t) return true;
+  if (world.trunks) world.trunks(t[0], t[1]);
+  coverAt(t[0], t[1], true);
+  return false;
+}
+
+// the nearest seal you could unbind right now (for the HUD prompt and the pose)
+export function sealHere(G, p) {
+  for (const camp of G.camps) if (camp.seal && !camp.broken && camp.active && camp.near) return camp;
+  return null;
+}

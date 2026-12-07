@@ -23,6 +23,7 @@ import { createHero } from '../js/render/hero.js';
 import { ARM_PTS, GUARD } from '../js/render/heroShape.js';
 import { WRIST, ANKLE_UP, ANKLE_DOWN } from '../js/render/heroIK.js';
 import { attachTrunks } from '../js/core/plants.js';
+import { startChannel } from '../js/core/actions.js';
 
 const VERBOSE = process.argv.includes('--verbose');
 const ONLY = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7); // run just the scenarios whose name contains this
@@ -400,7 +401,7 @@ scenario('winded', 4, (t, i) => {
 hero.look(0, 0.3, null);
 // 10) the Dawnstaff and friends: swings, charge + burst, rolls, sneaking, throwing, flinching
 {
-  const base = { ax: 0, ay: 0, camYaw: 0, sprint: false, attack: false, roll: false, sneak: false, charge: false, chargeHeld: false, aim: false, aimHeld: false };
+  const base = { ax: 0, ay: 0, camYaw: 0, sprint: false, attack: false, roll: false, sneak: false, charge: false, chargeHeld: false, aim: false, aimHeld: false, useHeld: false };
   const go = (o) => ({ ...base, ...o });
   tp(S.x, S.z);
   p.staff = true;
@@ -433,6 +434,17 @@ hero.look(0, 0.3, null);
     if (i === 180) p.staffOut = true; // (staff in the right hand: the left still throws)
     return go({ aim: k === 3, aimHeld: k >= 3 && k < 40, camYaw: Math.floor(i / 90) * 0.8, ay: k > 60 ? 0.5 : 0 });
   });
+  tp(S.x, S.z);
+  p.staffOut = false;
+  // unbinding a gloom seal: the staff drawn and raised toward it while E is held (standing, then crouched)
+  scenario('unbind a seal', 9, (t, i) => {
+    const k = i % 180;
+    const held = k >= 10 && k < 150;
+    const yaw = Math.floor(i / 180) * 1.1;
+    if (k === 10) startChannel(p, p.pos.x - Math.sin(yaw) * 2, p.pos.z - Math.cos(yaw) * 2);
+    return go({ sneak: i === 185, useHeld: held, camYaw: yaw, ay: k > 160 ? 0.5 : 0 });
+  });
+  p.sneak = false;
   tp(S.x, S.z);
   scenario('flinch + pick up', 5, (t, i) => {
     if (i % 70 === 10) p.act = { kind: 'hit', t: 0, dur: TUNING.combat.hit.dur, vx: 0, vz: 0, face: null };
