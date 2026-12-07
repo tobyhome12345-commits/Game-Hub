@@ -18,6 +18,9 @@ import { createFlora } from './render/flora.js';
 import { heightAt, groundHeight, START, spot } from './core/terrain.js';
 import { createWorld } from './core/world.js';
 import { createPlayer, stepPlayer, placePlayer, TUNING } from './core/player.js';
+import { createCombat, stepCombat } from './core/combat.js';
+import { startUse } from './core/actions.js';
+import { createFx } from './render/fx.js';
 import { attachTrunks } from './core/plants.js';
 import { createInput } from './input.js';
 import { createCameraRig } from './camera.js';
@@ -46,7 +49,8 @@ const store = (k, v) => {
   }
 };
 const settings = load(SETTINGS_KEY, { quality: 'medium', sens: 1, volume: 0.7, invert: false });
-let save = load(SAVE_KEY, { shards: [], staminaMax: TUNING.stamina.max, attuned: false, started: false });
+const NEW_SAVE = () => ({ shards: [], staminaMax: TUNING.stamina.max, attuned: false, started: false, staff: false });
+let save = load(SAVE_KEY, NEW_SAVE());
 
 const QUALITY = {
   low: { view: 1100, ratio: 1, shadow: 0, split: 0.95, grass: 0, trees: 380, scatter: 0.6 },
@@ -109,6 +113,11 @@ const player = createPlayer(world, world.spawn.x, world.spawn.z);
 player.yaw = world.spawn.yaw;
 player.staminaMax = save.staminaMax;
 player.stamina = player.staminaMax;
+player.staff = save.staff;
+const combat = createCombat();
+const fx = createFx(world);
+scene.add(fx.group);
+fx.setWaiting(!save.staff);
 
 const input = createInput(canvas);
 const rig = createCameraRig(camera, world);
@@ -174,11 +183,13 @@ function startGame() {
   audio.start(settings.volume);
   if (!TEST) input.lock();
   if (save.shards.length === 0 && !save.attuned) hud.banner('Hearthmeadow', 'Find the five Sky Shards', 4);
+  if (!save.staff) setTimeout(() => !save.staff && mode === 'play' && hud.toast('✦ Something glows at the explorer camp, by the campfire…'), 4500);
 }
 
 function pause() {
   if (mode !== 'play') return;
   mode = 'paused';
+  audio.event({ type: 'chargeStop' }, player);
   show('pause', true);
   show('click', false);
   audio.duck(true);
@@ -213,7 +224,7 @@ for (const [btn, panel] of [['title-settings', 'settings'], ['pause-settings', '
 for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => (b.closest('.screen').hidden = true));
 $('reset-btn').addEventListener('click', () => {
   if (!confirm('Forget all your Sky Shards and start Wildreach from the beginning?')) return;
-  save = { shards: [], staminaMax: TUNING.stamina.max, attuned: false, started: false };
+  save = NEW_SAVE();
   store(SAVE_KEY, save);
   location.reload();
 });
@@ -292,9 +303,22 @@ function pointOfInterest(p) {
 }
 
 // ---------- events from the player sim ----------
+let nagT = -9;
+const nag = (msg) => {
+  if (time - nagT < 3) return;
+  nagT = time;
+  hud.toast(msg);
+};
 function handleEvents() {
+  for (const e of combat.events) audio.event(e, player);
   for (const e of player.events) {
     audio.event(e, player);
+    if (e.type === 'burst') {
+      const s = player.strikes.find((k) => k.kind === 'burst');
+      if (s) fx.burst(s.x, s.y, s.z, s.r, s.level);
+    }
+    if (e.type === 'noStaff') nag('You need something to fight with… a staff glows at the explorer camp.');
+    if (e.type === 'noStamina') nag('Not enough stamina!');
     if (e.type === 'hurt') hud.hurt();
     if (e.type === 'ko') {
       koTimer = 2.2;
@@ -306,8 +330,36 @@ function handleEvents() {
   player.events.length = 0;
 }
 
+// ---------- the Dawnstaff ----------
+let pickup = null; // the 'use' action that's picking it up
+const nearStaff = () => !save.staff && Math.hypot(player.pos.x - world.camp.staff.x, player.pos.z - world.camp.staff.z) < 2.2 && Math.abs(player.pos.y - world.camp.staff.y) < 1.5;
+function tryUse() {
+  const cs = world.camp.staff;
+  if (nearStaff() && startUse(player, cs.x, cs.z, 0.75)) pickup = player.act;
+}
+function giveStaff() {
+  save.staff = true;
+  player.staff = true;
+  player.staffOut = true; // (straight into the hand)
+  player.fightAt = player.time;
+  store(SAVE_KEY, save);
+  fx.setWaiting(false);
+  audio.event({ type: 'pickup' }, player);
+  hud.banner('The Dawnstaff', 'Left-click: swing · hold right-click: light burst', 5);
+  setTimeout(() => hud.toast('Q: dodge roll · C: sneak · hold R: throw a stone'), 5200);
+}
+
 function checkPickups() {
   const p = player.pos;
+  // picking up the staff (the hand reaches it partway through the move)
+  if (pickup) {
+    if (player.act !== pickup) pickup = null;
+    else if (pickup.t >= 0.32) {
+      pickup = null;
+      giveStaff();
+    }
+  }
+  hud.hint(nearStaff() && !pickup ? [['E', 'Pick up the Dawnstaff']] : []);
   for (const it of shards.items) {
     if (it.taken || save.shards.includes(it.shard.id)) continue;
     const s = it.shard;
@@ -358,11 +410,26 @@ function simStep() {
   inp.ax = ax.x;
   inp.ay = ax.y;
   inp.camYaw = rig.yaw;
+  inp.camPitch = rig.pitch;
   inp.sprint = input.sprint();
   if (input.took('Space')) inp.jump = true;
   if (input.took('KeyX')) inp.drop = true;
-  if (testInput) Object.assign(inp, testInput, { jump: testInput.jump || inp.jump });
-  if (testInput) testInput.jump = false;
+  // the Dawnstaff and friends
+  if (input.took('Mouse0')) inp.attack = true;
+  if (input.took('Mouse2')) inp.charge = true;
+  inp.chargeHeld = input.down('Mouse2');
+  if (input.took('KeyQ')) inp.roll = true;
+  if (input.took('KeyC')) inp.sneak = true;
+  if (input.took('KeyR')) inp.aim = true;
+  inp.aimHeld = input.down('KeyR');
+  if (input.took('KeyE')) inp.use = true;
+  inp.useHeld = input.down('KeyE');
+  if (testInput) {
+    Object.assign(inp, testInput, { jump: testInput.jump || inp.jump });
+    // (one-shot presses only count once)
+    for (const k of ['jump', 'attack', 'charge', 'roll', 'sneak', 'aim', 'use']) testInput[k] = false;
+  }
+  if (inp.use) tryUse();
   // draw position = physics position + an easing offset (steps up, corners, grabs glide instead of popping)
   visual(prev);
   const sm = player.smooth;
@@ -371,6 +438,7 @@ function simStep() {
   sm.y *= k;
   sm.z *= k;
   stepPlayer(world, player, DT);
+  stepCombat(world, combat, player, DT);
   handleEvents();
   checkPickups();
 }
@@ -416,6 +484,7 @@ function frame(now) {
     draw.z = prev.z + (vis.z - prev.z) * a;
     hero.look(rig.yaw, rig.pitch, pointOfInterest(draw));
     hero.update(player, draw, dt);
+    fx.update(dt, time, player, hero, combat);
     if (camOverride) {
       camera.position.copy(camOverride.pos);
       camera.lookAt(camOverride.look);
@@ -427,6 +496,7 @@ function frame(now) {
     input.clearPresses();
     if (mode === 'paused') {
       hero.update(player, draw, 0);
+      fx.update(0, time, player, hero, combat);
       if (camOverride) {
         camera.position.copy(camOverride.pos);
         camera.lookAt(camOverride.look);
@@ -491,6 +561,9 @@ if (TEST) {
     rig,
     hero,
     flora,
+    combat,
+    fx,
+    giveStaff: () => giveStaff(),
     START,
     spot,
     heightAt,
@@ -526,6 +599,7 @@ if (TEST) {
       for (let i = 0; i < n; i++) {
         simStep();
         hero.update(player, visual(vis), DT);
+        fx.update(DT, time + i * DT, player, hero, combat);
       }
       visual(prev);
       visual(draw);

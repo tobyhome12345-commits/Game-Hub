@@ -40,12 +40,19 @@ Wildreach is a big game, so it's being built a chapter at a time.
 - Body-check bot: `tools/animtest.mjs` (sliding feet, sinking, pops, arms in the body, hip / ankle / wrist
   ranges, crossed legs).
 
+## 🔨 Chapter 2: Gloom & Friends (being built now)
+Walking to five points was boring, so every Sky Shard gets guarded, and you choose: fight or sneak.
+- ✅ **New moves:** the glowing **Dawnstaff** (waiting at the explorer camp) with a 3-hit combo, a charged
+  light burst, a dodge roll, sneaking (crouch-walk) and throwing stones (an arc shows where they land).
+- ⬜ **Gloomlings** (shadow creatures) guarding the first shard: they only notice what they can see or hear.
+- ⬜ A guard camp at every shard, a Gloom Spitter and the big **Gloom Warden** at the Old Watch.
+- ⬜ A **fox** to befriend (feed it berries), hidden Sun Seeds for more health, rabbits and deer.
+
 ## 🔜 Ideas for the next chapters (in rough order)
 1. **World map** + markers, and fast travel between Waystones you've attuned.
 2. **Day and night**: sunsets, stars, glowing plants at night.
 3. **More ruins and puzzles** across the island (more shards, secret caves).
-4. **Creatures**: friendly animals first, then enemies (and a way to fight or sneak past them).
-5. **Dragons!** Find a dragon egg, raise and tame a dragon, then fly it around the island.
-6. **Upgrades**: better gliders, climbing gear, more stamina and health.
-7. **New regions** with their own looks: snowy peaks, a desert, a misty swamp.
-8. **Touch controls** so it works on phones and tablets.
+4. **Dragons!** Find a dragon egg, raise and tame a dragon, then fly it around the island.
+5. **Upgrades**: better gliders, climbing gear, more stamina and health.
+6. **New regions** with their own looks: snowy peaks, a desert, a misty swamp.
+7. **Touch controls** so it works on phones and tablets.

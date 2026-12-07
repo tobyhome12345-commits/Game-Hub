@@ -173,6 +173,15 @@ export function createWorld() {
     const f = at2(0, 0.25);
     camp.fire = { x: f.x, y: groundHeight(f.x, f.z), z: f.z };
     camp.sign = sign;
+    // the Dawnstaff waits here, leaning on the stacked crates (on the side facing the fire): its foot
+    // on the ground, tipped `lean` toward the crates (yaw = the way it tips)
+    {
+      const ox = 2.55;
+      const oz = -2.45;
+      const dl = Math.hypot(ox, oz - 0.25);
+      const st = at2(ox - (ox / dl) * 0.68, oz - ((oz - 0.25) / dl) * 0.68);
+      camp.staff = { x: st.x, y: groundHeight(st.x, st.z), z: st.z, yaw: Math.atan2(-(crate.x - st.x), -(crate.z - st.z)), lean: 0.2 };
+    }
     // the campfire: a ring of stones with burning logs. Solid, but not a place to stand
     props.push(cylCollider('fire', f.x, camp.fire.y - 0.05, f.z, 0.8, 0.65, false, 0.42));
   }

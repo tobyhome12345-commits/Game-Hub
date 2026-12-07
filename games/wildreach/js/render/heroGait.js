@@ -99,6 +99,9 @@ export function createGait(world, B) {
   const _n = { x: 0, y: 1, z: 0 };
   let yawNow = 0;
   let feetY = 0;
+  let clear = CLEAR;
+  let crouch = 0;
+  let kneesOut = 0; // sneaking: 0 upright .. 1 crouched (lower hips, shorter, wider, softer steps)
 
   // what's under (x, z): sets out.y and the normal
   function ground(x, z, outP, outN, ref = feetY) {
@@ -176,6 +179,11 @@ export function createGait(world, B) {
 
   return {
     out,
+    // k: sneaking (0..1); knees: how far the knees turn out (dipping low: a burst, a big swing)
+    setCrouch(k, knees = 0) {
+      crouch = k;
+      kneesOut = Math.max(k, knees);
+    },
     feet,
     get weight() {
       return w;
@@ -191,6 +199,15 @@ export function createGait(world, B) {
       const sp = Math.hypot(p.vel.x, p.vel.z);
       gaitShape(sp, G);
       G.lift += 0.16 * wade;
+      if (crouch > 0.001) {
+        G.hipY -= 0.19 * crouch;
+        G.S *= 1 - 0.22 * crouch;
+        G.width += 0.04 * crouch;
+        G.lift *= 1 - 0.25 * crouch;
+        G.duty = lerp(G.duty, Math.max(G.duty, 0.6), crouch);
+      }
+      // (crouched, the knees go out: the feet keep a little further apart)
+      clear = CLEAR + 0.07 * crouch;
       // up or down a steep hill: shorter, quicker strides (a foot far behind / ahead would be
       // well below / above the hips there)
       G.S /= 1 + 1.4 * Math.abs(grade);
@@ -345,6 +362,10 @@ export function createGait(world, B) {
             const behind = -((f.A.x - phys.x) * fwd.x + (f.A.z - phys.z) * fwd.z);
             const under = ((f.A.x - phys.x) * right.x + (f.A.z - phys.z) * right.z) * f.side; // (< 0: past the middle)
             comfy = lat > -0.02 && under > -0.12 && Math.abs(wrap(vyaw + f.side * 0.08 - f.yaw)) < 0.75 && behind < BEHIND;
+            // (the OTHER foot is the one that crossed past the middle: it steps back over, not this one -
+            // stepping this one would only land it on the wrong side of the crossed foot again)
+            const oUnder = ((o.A.x - phys.x) * right.x + (o.A.z - phys.z) * right.z) * o.side;
+            if (!comfy && lat <= -0.02 && oUnder < -0.12 && under > -0.02) comfy = true;
           }
           // a foot the leg can't reach any more has to step
           // (not on the frame we land: the hips are still where they were in the air)
@@ -387,13 +408,19 @@ export function createGait(world, B) {
             const o = feet[f.side < 0 ? 1 : 0];
             const R = o.down ? o.P : o.Ts;
             const lat = ((f.T.x - R.x) * right.x + (f.T.z - R.z) * right.z) * f.side;
-            if (lat < CLEAR) ground(f.T.x + right.x * f.side * (CLEAR - lat), f.T.z + right.z * f.side * (CLEAR - lat), f.T, f.TN, f.T.y);
+            if (lat < clear) ground(f.T.x + right.x * f.side * (clear - lat), f.T.z + right.z * f.side * (clear - lat), f.T, f.TN, f.T.y);
             // ...and on our own side of the body (moving sideways in a turn: no crossover steps)
             const own = ((f.T.x - phys.x) * right.x + (f.T.z - phys.z) * right.z) * f.side;
             if (own < 0.05) ground(f.T.x + right.x * f.side * (0.05 - own), f.T.z + right.z * f.side * (0.05 - own), f.T, f.TN, f.T.y);
           } else {
             f.s += dt / f.dur;
             idleSpot(f, phys, f.T, f.TN);
+            // (stopping mid-turn, the planted foot can be under the middle: land on our own side of it)
+            const o = feet[f.side < 0 ? 1 : 0];
+            if (o.down) {
+              const lat = ((f.T.x - o.P.x) * right.x + (f.T.z - o.P.z) * right.z) * f.side;
+              if (lat < clear) ground(f.T.x + right.x * f.side * (clear - lat), f.T.z + right.z * f.side * (clear - lat), f.T, f.TN, f.T.y);
+            }
           }
           // ease the landing spot toward the new aim
           if (f.fresh) f.Ts.copy(f.T);
@@ -434,7 +461,7 @@ export function createGait(world, B) {
             let want = 0;
             if (o.down) {
               const lat = ((f.A.x - o.P.x) * right.x + (f.A.z - o.P.z) * right.z) * f.side;
-              want = Math.min(0.15, Math.max(0, CLEAR - lat)) * Math.sin(Math.PI * s);
+              want = Math.min(0.15, Math.max(0, clear - lat)) * Math.sin(Math.PI * s);
             }
             f.push += (want - f.push) * (1 - Math.exp(-dt * 20));
             f.A.x += right.x * f.side * f.push;
@@ -529,7 +556,9 @@ export function createGait(world, B) {
         const df = _b.x * Fx + _b.z * Fz;
         const k = Math.max(0.2, 0.3 - _b.y); // (a foot up high in front: still forward, never back)
         // knee = a little out to the side + up by how far the foot reaches forward + forward
-        _b.set(-Fz * f.side * 0.12 + Fx * k, df, Fx * f.side * 0.12 + Fz * k);
+        // (crouched, the knees open out over the toes)
+        const out = 0.12 + 0.22 * kneesOut;
+        _b.set(-Fz * f.side * out + Fx * k, df, Fx * f.side * out + Fz * k);
         solveLimb(f.hp, f.kn, THIGH, SHIN, f.A, _b, -1, w);
         // planted: the sole lies flat on the ground... but a real ankle only bends so far (toes
         // towards the shin), so in a deep crouch the heel comes up and we stand on the toes

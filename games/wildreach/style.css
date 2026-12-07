@@ -97,6 +97,15 @@ kbd.wide { min-width: 64px; }
 .stamina.winded { animation: blink 0.5s infinite alternate; }
 @keyframes blink { to { border-color: #ff5d5d; } }
 
+.charge { position: absolute; left: 0; top: 0; width: 80px; height: 8px; border-radius: 99px; background: rgba(0, 0, 0, 0.4); border: 1px solid rgba(255, 255, 255, 0.3); overflow: hidden; opacity: 0; transition: opacity 0.15s; }
+.charge.show { opacity: 1; }
+.charge-fill { height: 100%; width: 0; background: linear-gradient(90deg, #ffcf8a, #ff9a4a); border-radius: inherit; }
+.charge.ready .charge-fill { background: linear-gradient(90deg, #ffe2a8, #ffb35c); box-shadow: 0 0 10px #ffb35c; }
+.charge.full { border-color: #ffe7b8; animation: glow 0.35s infinite alternate; }
+@keyframes glow { to { box-shadow: 0 0 14px #ffc277; } }
+.sneak { position: absolute; left: 20px; top: 44px; display: flex; align-items: center; gap: 7px; padding: 5px 11px 5px 9px; border-radius: 12px; background: rgba(10, 20, 30, 0.55); border: 1px solid var(--line); font-weight: 700; font-size: 0.85rem; color: #b9f3c8; opacity: 0; transform: translateY(-4px); transition: opacity 0.25s, transform 0.25s; }
+.sneak.show { opacity: 1; transform: none; }
+.sneak svg { width: 22px; height: 15px; }
 .prompts { position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%); display: flex; gap: 14px; }
 .prompts div { background: rgba(10, 20, 30, 0.55); border: 1px solid var(--line); padding: 6px 12px; border-radius: 12px; font-weight: 600; font-size: 0.92rem; display: flex; align-items: center; gap: 6px; }
 .prompts kbd { height: 24px; min-width: 24px; font-size: 0.75rem; }

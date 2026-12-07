@@ -22,6 +22,7 @@
 
 import { groundHeight, groundNormal, smoothNormal, SEA } from './terrain.js';
 import { propTop, propPush, crownRadius, capTop } from './colliders.js';
+import { stepActions } from './actions.js';
 
 export const TUNING = {
   radius: 0.35,
@@ -70,6 +71,28 @@ export const TUNING = {
   },
   fall: { safe: 22, perMps: 6 }, // landing faster than 22 m/s (≈10 m fall) hurts
   health: { max: 100, regen: 3, regenDelay: 6 },
+
+  sneak: { speed: 2.3 }, // m/s, crouched (quiet, and harder to notice)
+  // the Dawnstaff and friends (see actions.js)
+  combat: {
+    // the 3-hit combo: dur = whole swing, hit = when it lands, chain = when a queued press starts the
+    // next one, reach / arc = how far / how wide it hits, lunge = a step into it (m/s)
+    swings: [
+      { dur: 0.46, hit: 0.17, chain: 0.25, reach: 2.4, arc: 2.0, dmg: 20, push: 4, lunge: 2.6 },
+      { dur: 0.46, hit: 0.17, chain: 0.25, reach: 2.4, arc: 2.0, dmg: 20, push: 4, lunge: 2.6 },
+      { dur: 0.74, hit: 0.35, chain: 9, reach: 2.7, arc: 1.4, dmg: 38, push: 8, lunge: 3.4 },
+    ],
+    comboGap: 0.4, // press again this soon after a swing ends and the combo carries on
+    moveSlow: 0.3, // walking speed while swinging
+    // hold the right button: min = shortest charge that bursts, full = full power
+    charge: { min: 0.5, full: 1.2, cost: 30, r0: 3.4, r1: 5.6, dmg0: 30, dmg1: 60, push: 10, dur: 0.5, slow: 0.35 },
+    // safe for this long after starting a roll
+    roll: { dur: 0.6, speed: 9, cost: 18, safe1: 0.42 },
+    // elev = throwing angle at the usual camera pitch; gravity for stones
+    throw: { dur: 0.42, release: 0.16, speed: 19, elev: 0.42, gravity: 18, cool: 0.5, slow: 0.45 },
+    hit: { dur: 0.38 }, // flinching after being struck
+    sheathe: 5, // the staff goes back on your back this long after the last fight move
+  },
 };
 
 const T = TUNING;
@@ -88,7 +111,9 @@ export function createPlayer(world, x, z) {
     winded: false,
     staminaUsedAt: -9,
     health: T.health.max,
+    healthMax: T.health.max,
     hurtAt: -99,
+    safeUntil: -9, // can't be hurt until then (dodge roll)
     time: 0,
     regrabT: 0,
     climb: null, // { kind: 'terrain' | 'box', n: {x,y,z}, box, u, jumpT, moving }
@@ -105,7 +130,20 @@ export function createPlayer(world, x, z) {
     events: [],
     sprinting: false,
     sliding: false, // sliding down a too-steep slope (for the animation)
-    input: { ax: 0, ay: 0, camYaw: 0, sprint: false, jump: false, drop: false },
+    // the Dawnstaff, sneaking, rolling, throwing (actions.js)
+    staff: false, // found it yet?
+    staffOut: false, // in your hand (otherwise on your back)
+    act: null, // what you're doing now
+    sneak: false,
+    moveMul: 1,
+    comboN: 0,
+    comboEnd: -9,
+    fightAt: -99,
+    thrownAt: -9,
+    strikes: [], // swings / bursts / stones this step (for combat.js)
+    aimHelp: null, // a nearby enemy to turn a swing toward ({x, z}, set by the creature sim)
+    // one-shot presses: jump, drop, attack, roll, sneak (toggle), charge / aim (start), use (E); held: chargeHeld, aimHeld, useHeld
+    input: { ax: 0, ay: 0, camYaw: 0, camPitch: 0.28, sprint: false, jump: false, drop: false, attack: false, charge: false, chargeHeld: false, roll: false, sneak: false, aim: false, aimHeld: false, use: false, useHeld: false },
   };
 }
 
@@ -244,8 +282,9 @@ function regen(p, dt) {
   if (p.winded && p.stamina >= p.staminaMax * T.stamina.windedUntil) p.winded = false;
 }
 
-function hurt(p, amount, why) {
-  if (amount <= 0 || p.state === 'down') return;
+export function hurt(p, amount, why) {
+  if (amount <= 0 || p.state === 'down') return false;
+  if (p.time < p.safeUntil && why !== 'fall') return false; // mid-roll: it missed
   p.health = Math.max(0, p.health - amount);
   p.hurtAt = p.time;
   p.events.push({ type: 'hurt', amount, why });
@@ -254,6 +293,7 @@ function hurt(p, amount, why) {
     p.vel.x = p.vel.z = 0;
     p.events.push({ type: 'ko', why });
   }
+  return true;
 }
 
 // ---------------------------------------------------------------
@@ -692,6 +732,7 @@ export function stepPlayer(world, p, dt) {
     wz /= wl;
   }
   const mag = Math.min(1, wl);
+  stepActions(p, dt, wx, wz, mag, T, useStamina, canUse);
 
   switch (p.state) {
     case 'ground':
@@ -717,9 +758,10 @@ export function stepPlayer(world, p, dt) {
   }
 
   // health comes back slowly when you haven't been hurt for a while
-  if (p.state !== 'down' && p.time - p.hurtAt > T.health.regenDelay) p.health = Math.min(T.health.max, p.health + T.health.regen * dt);
+  if (p.state !== 'down' && p.time - p.hurtAt > T.health.regenDelay) p.health = Math.min(p.healthMax, p.health + T.health.regen * dt);
   inp.jump = false;
   inp.drop = false;
+  inp.attack = inp.charge = inp.roll = inp.sneak = inp.aim = inp.use = false;
 
   // safety net: never end up under the ground (or NaN)
   if (!Number.isFinite(p.pos.x + p.pos.y + p.pos.z)) {
@@ -766,16 +808,22 @@ function stepGround(world, p, dt, wx, wz, mag) {
     return;
   }
 
-  let sprinting = inp.sprint && mag > 0.3 && canUse(p) && !steep;
+  const act = p.act;
+  let sprinting = inp.sprint && mag > 0.3 && canUse(p) && !steep && !act && !p.sneak;
   if (sprinting && !useStamina(p, T.stamina.sprint * dt)) sprinting = false;
-  if (!sprinting) regen(p, dt);
-  const speed = (sprinting ? T.sprint : T.run) * mag;
+  if (!sprinting && !(act && act.kind === 'roll')) regen(p, dt);
+  const speed = (p.sneak ? T.sneak.speed : sprinting ? T.sprint : T.run) * mag * p.moveMul;
   p.sprinting = sprinting;
   p.sliding = steep; // (the hero leans into a surf-stance slide)
 
   // accelerate toward where we want to go
   let tx = wx * speed;
   let tz = wz * speed;
+  // a roll / a lunge into a swing
+  if (act && !steep) {
+    tx += act.vx;
+    tz += act.vz;
+  }
   if (steep) {
     // too steep to stand: slide downhill (not faster than a quick run)
     const hl = Math.hypot(n.x, n.z) || 1;
@@ -790,7 +838,7 @@ function stepGround(world, p, dt, wx, wz, mag) {
   const dvx = tx - p.vel.x;
   const dvz = tz - p.vel.z;
   const dl = Math.hypot(dvx, dvz);
-  const maxDv = (steep ? T.slide : T.accel) * dt;
+  const maxDv = (steep ? T.slide : act && act.kind === 'roll' ? T.accel * 2.5 : T.accel) * dt;
   if (dl > maxDv) {
     p.vel.x += (dvx / dl) * maxDv;
     p.vel.z += (dvz / dl) * maxDv;
@@ -798,7 +846,8 @@ function stepGround(world, p, dt, wx, wz, mag) {
     p.vel.x = tx;
     p.vel.z = tz;
   }
-  if (mag > 0.05) faceToward(p, wx, wz, dt);
+  if (act && act.face !== null && act.face !== undefined) faceToward(p, -Math.sin(act.face), -Math.cos(act.face), dt, act.turn);
+  else if (mag > 0.05) faceToward(p, wx, wz, dt);
 
   const mvx = p.vel.x * dt;
   const mvz = p.vel.z * dt;
@@ -813,8 +862,8 @@ function stepGround(world, p, dt, wx, wz, mag) {
     p.vel.z *= 0.5;
   }
 
-  // walk into a wall + keep pushing forward = grab it
-  if (mag > 0.3 && inp.ay > 0.3 && canGrab(p)) {
+  // walk into a wall + keep pushing forward = grab it (not mid-swing / roll)
+  if (mag > 0.3 && inp.ay > 0.3 && canGrab(p) && !act) {
     if (hit && hit.into > 0.55 && grabBox(p, hit)) return;
     if (wall && wall.kind === 'terrain' && wall.into > (wedged ? 0.15 : 0.55)) {
       const wn = smoothNormal(wall.tx, wall.tz, 0.75, { x: 0, y: 0, z: 0 });
@@ -832,8 +881,13 @@ function stepGround(world, p, dt, wx, wz, mag) {
     }
   }
 
-  // jump (or a jump pressed just before landing)
-  if (inp.jump || p.time - p.jumpBuf < 0.13) {
+  // jump (or a jump pressed just before landing); not mid-swing / roll (aiming or charging: that stops)
+  const busy = act && act.kind !== 'aim' && act.kind !== 'charge';
+  if ((inp.jump || p.time - p.jumpBuf < 0.13) && !busy) {
+    if (act) {
+      if (act.kind === 'charge') p.events.push({ type: 'chargeStop' });
+      p.act = null;
+    }
     p.jumpBuf = -9;
     p.vel.y = T.jumpV;
     p.pos.y += 0.02;
@@ -1347,6 +1401,8 @@ export function placePlayer(world, p, x, z) {
   p.smooth.x = p.smooth.y = p.smooth.z = 0;
   p.stamina = p.staminaMax;
   p.winded = false;
-  p.health = T.health.max;
+  p.health = p.healthMax;
+  p.act = null;
+  p.sneak = false;
   p.lastSafe = { ...p.pos };
 }

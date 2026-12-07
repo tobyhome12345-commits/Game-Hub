@@ -1,6 +1,10 @@
 // =============================================================
 //  INPUT — keyboard + mouse (mouse is locked to the game while playing)
 // =============================================================
+//  Mouse buttons count as keys called 'Mouse0' (left) and 'Mouse2'
+//  (right), only while the mouse is locked: the click that locks it
+//  never swings the staff.
+// =============================================================
 
 export function createInput(canvas) {
   const keys = new Set();
@@ -25,6 +29,14 @@ export function createInput(canvas) {
     st.dx += e.movementX;
     st.dy += e.movementY;
   });
+  document.addEventListener('mousedown', (e) => {
+    if (!st.locked || e.button > 2) return;
+    const code = `Mouse${e.button}`;
+    keys.add(code);
+    pressed.add(code);
+  });
+  document.addEventListener('mouseup', (e) => keys.delete(`Mouse${e.button}`));
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => {
     st.wheel += Math.sign(e.deltaY);
     e.preventDefault();
@@ -59,6 +71,7 @@ export function createInput(canvas) {
       return { x, y };
     },
     sprint: () => down('ShiftLeft', 'ShiftRight'),
+    down,
     // one-shot presses since last call
     took(code) {
       if (!pressed.has(code)) return false;

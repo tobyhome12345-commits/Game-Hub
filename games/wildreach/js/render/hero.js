@@ -15,6 +15,7 @@ import { solveLimb, levelFoot, makeLimiter, orientHand, limitWrist } from './her
 import { Spring, Motion, makeBlink, makeBreath, rng } from './heroAnim.js';
 import { createGait } from './heroGait.js';
 import { createShape } from './heroShape.js';
+import { createFight } from './heroFight.js';
 
 const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const smooth = (a, b, x) => {
@@ -195,6 +196,9 @@ export function createHero(world) {
     armIK[i] = Math.max(armIK[i], w);
   };
   let wpLip = false; // (set by wallPoint)
+  // the Dawnstaff: swings, charging, throwing, sneaking (heroFight.js)
+  const fight = createFight({ B, root, armL, armR, holdArm, world, shape });
+  let rollAct = null; // the dodge roll we're playing
   const dangle = new Spring(26, 2.6); // feet hanging under a beam swing like a pendulum
   const legSwing = new Spring(16, 2.4); // ...and under the glider
   const _c = new Vector3();
@@ -660,7 +664,8 @@ export function createHero(world) {
         T.le = T.re = -0.35;
         T.lf = T.rf = 0.2;
         T.scarf = 1;
-      } else if (p.winded && amp < 0.3) {
+      } else if (p.winded && amp < 0.3 && fight.crouch < 0.4 && !p.act) {
+        // (sneaking is already low: no hands-on-knees in a crouch)
         // out of breath: bent over, hands on the knees (placed there after the pose)
         windPose = true;
         T.lean -= 0.5;
@@ -773,6 +778,8 @@ export function createHero(world) {
           T.twist += Math.sin(k * Math.PI * 2) * 0.22 * e;
         }
       }
+      // fighting / sneaking / flinching / throwing / picking up
+      if (fight.pose(T, p) > 0.3) rate = 34;
       // look where the camera looks (or at a Sky Shard / the Waystone nearby), less when running
       if (look.set && !fidget && getUpT <= 0) {
         let ly;
@@ -1086,7 +1093,9 @@ export function createHero(world) {
     // we were moved (teleport / respawn): don't ease from the old spot
     reset() {
       fresh = true;
+      fight.reset();
     },
+    fight, // the Dawnstaff (staff.glow, tip())
     // pos = smoothed position to draw at (physics position + its easing offset)
     update(p, pos, dt) {
       time += dt;
@@ -1114,13 +1123,17 @@ export function createHero(world) {
         else if (imp > 9 && sp < 3.5) handT = 1e-3; // (running on, you just dip and keep going)
       }
       land *= Math.exp(-dt * 6);
+      // a dodge roll: the same forward roll (the body turns the way we roll)
+      if (p.act && p.act.kind === 'roll' && p.act !== rollAct && p.state === 'ground') rollT = 1e-3;
+      rollAct = p.act && p.act.kind === 'roll' ? p.act : null;
       if (rollT > 0) rollT = p.state === 'ground' && rollT + dt < ROLL ? rollT + dt : 0;
+      fight.plan(p, dt, time);
       if (handT > 0) handT = p.state === 'ground' && handT + dt < HAND ? handT + dt : 0;
       // little moments: cheering, getting up, being knocked down, idle fidgets
       if (cheerT > 0) cheerT = cheerT + dt < 1.7 ? cheerT + dt : 0;
       if (getUpT > 0) getUpT = p.state === 'ground' && getUpT + dt < GETUP ? getUpT + dt * (sp > 0.5 ? 4 : 1) : 0;
       downT = p.state === 'down' ? downT + dt : 0;
-      const still = p.state === 'ground' && sp < 0.1 && rollT <= 0 && handT <= 0 && getUpT <= 0 && cheerT <= 0 && !p.winded;
+      const still = p.state === 'ground' && sp < 0.1 && rollT <= 0 && handT <= 0 && getUpT <= 0 && cheerT <= 0 && !p.winded && !fight.busy && !p.sneak && !p.act;
       if (!still) {
         idleT = 0;
         fidget = null;
@@ -1149,6 +1162,7 @@ export function createHero(world) {
       } else slope *= Math.exp(-dt * 4);
       wade = p.state === 'ground' ? smooth(0.15, 0.6, SEA - phys.y) : 0;
       // where the feet go
+      gait.setCrouch(fight.crouch, fight.knees);
       gait.plan(p, phys, vyaw, dt, snap, p.state === 'ground' && rollT <= 0 && !(getUpT > 0 && getUpT < GU_GAIT), lastState !== 'ground', wade);
       // climbing speed along the wall
       if (p.state === 'climb' && p.climb) {
@@ -1201,6 +1215,15 @@ export function createHero(world) {
       levelFoot(legR.hp, legR.kn, legR.ft, UP, J.flat, J.rt);
       // ...and on the ground, bend the legs to the planted feet
       gait.solve(hips, dt, snap);
+      // rolling: the curled-up body rolls over the ground, never through it
+      if (rollT > 0) {
+        groundPlane(phys, vyaw);
+        const D = shape.lowest(gnd, null, false);
+        if (D < 0) {
+          hips.position.y -= D;
+          root.updateMatrixWorld(true);
+        }
+      }
       // lying down / getting up: the body rests on the ground (its lowest point just touches it)
       if (lieW > 0) {
         // (once pushing up, the hands find the ground themselves: fade the arms out of it)
@@ -1211,6 +1234,8 @@ export function createHero(world) {
         hips.position.y -= lieD * lieW;
         root.updateMatrixWorld(true);
       }
+      // the staff and the hands that hold it (and a stone, and picking things up)
+      fight.arms(p, dt, pos, vyaw);
       // hands that reach for something: a backpack strap, the scarf, the ground when getting up
       if (fidget === 'strap' || fidget === 'scarf') {
         const k = fidgetT / FIDGETS[fidget];

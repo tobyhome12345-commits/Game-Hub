@@ -17,7 +17,7 @@
 //   crossed — legs crossed (one foot over the middle line past the other) or knees / shins knocking
 import { Vector3, Quaternion, Euler, Matrix4 } from 'three';
 import { createWorld } from '../js/core/world.js';
-import { createPlayer, stepPlayer, placePlayer } from '../js/core/player.js';
+import { createPlayer, stepPlayer, placePlayer, TUNING } from '../js/core/player.js';
 import { groundHeight, heightAt, smoothNormal, START, SPOTS, cliffZ } from '../js/core/terrain.js';
 import { createHero } from '../js/render/hero.js';
 import { ARM_PTS, GUARD } from '../js/render/heroShape.js';
@@ -201,7 +201,7 @@ function scenario(name, sec, input, opts = {}) {
     }
     if (clip > 0.02) {
       r.armClip++;
-      if (VERBOSE && r.armClip <= 3) console.log(`    arm ${name} t=${(i * DT).toFixed(2)} ${r.clipWhere} ${f2(clip)} m (${p.state})`);
+      if (VERBOSE && (r.armClip <= 3 || process.env.ALLARM)) console.log(`    arm ${name} t=${(i * DT).toFixed(2)} ${r.clipWhere} ${f2(clip)} m (${p.state})`);
     }
     r.armClipMax = Math.max(r.armClipMax, clip);
     // joint pops
@@ -398,7 +398,70 @@ scenario('winded', 4, (t, i) => {
   if (down < 0) console.log('  (ko + get up: never got knocked out!)');
 }
 hero.look(0, 0.3, null);
-// 10) fuzz: random inputs from the start
+// 10) the Dawnstaff and friends: swings, charge + burst, rolls, sneaking, throwing, flinching
+{
+  const base = { ax: 0, ay: 0, camYaw: 0, sprint: false, attack: false, roll: false, sneak: false, charge: false, chargeHeld: false, aim: false, aimHeld: false };
+  const go = (o) => ({ ...base, ...o });
+  tp(S.x, S.z);
+  p.staff = true;
+  scenario('staff combo', 7, (t, i) => {
+    const k = i % 110; // a full 3-hit combo, then a pause (walking forward for the second half)
+    return go({ ay: t > 3.5 ? 0.8 : 0, camYaw: t > 3.5 ? 0.6 : 0, attack: k === 3 || k === 17 || k === 31 });
+  });
+  tp(S.x, S.z);
+  scenario('charge + burst', 6, (t, i) => {
+    const k = i % 150;
+    return go({ charge: k === 5, chargeHeld: k >= 5 && k < 85, ay: k > 100 ? 0.6 : 0, camYaw: (Math.floor(i / 150) + Math.min(1, k / 30)) * 1.3 }); // (the camera swings round over half a second)
+  });
+  tp(S.x, S.z);
+  // (rolling off any way you like = whip turns, so a stress test)
+  scenario('dodge rolls', 6, (t, i) => {
+    const dir = Math.floor(i / 60);
+    return go({ ax: [0, 1, 0, -1, 0.7, -0.7][dir % 6], ay: [1, 0, -1, 0, 0.7, 0.7][dir % 6], camYaw: 0.4 * dir, roll: i % 60 === 20 });
+  }, { stress: true });
+  tp(S.x, S.z);
+  p.stamina = 4; // (out of breath at first: sneaking doesn't need stamina)
+  p.winded = true;
+  p.staffOut = true; // (staff in hand at first; it's put away after a few seconds)
+  p.fightAt = p.time;
+  scenario('sneak', 7, (t, i) => go({ sneak: i === 2, ay: t < 6 ? (t % 2.5 < 1.8 ? 1 : 0) : 0, ax: t > 3 && t < 4.5 ? 0.6 : 0, camYaw: 0.6 * Math.sin(t * 0.9) }));
+  p.sneak = false;
+  tp(S.x, S.z);
+  p.staffOut = false;
+  scenario('throw', 6, (t, i) => {
+    const k = i % 90;
+    if (i === 180) p.staffOut = true; // (staff in the right hand: the left still throws)
+    return go({ aim: k === 3, aimHeld: k >= 3 && k < 40, camYaw: Math.floor(i / 90) * 0.8, ay: k > 60 ? 0.5 : 0 });
+  });
+  tp(S.x, S.z);
+  scenario('flinch + pick up', 5, (t, i) => {
+    if (i % 70 === 10) p.act = { kind: 'hit', t: 0, dur: TUNING.combat.hit.dur, vx: 0, vz: 0, face: null };
+    if (i === 200) p.act = { kind: 'use', t: 0, dur: 0.7, vx: 0, vz: 0, face: null };
+    return go({ ay: i < 140 && i % 70 > 40 ? 0.7 : 0 });
+  });
+  tp(S.x, S.z);
+  p.staffOut = true;
+  scenario('staff run + put away', 9, (t) => go({ ay: t < 3.5 ? 1 : 0, sprint: t > 1.5 && t < 3.5, camYaw: 0.3 * Math.sin(t) }));
+  // everything at once, at random
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  tp(S.x, S.z);
+  let cur = go({});
+  scenario('fight fuzz', 30, (t, i) => {
+    if (i % 20 === 0) cur = go({ ax: rnd() * 2 - 1, ay: rnd() * 2 - 1, camYaw: rnd() * 6.28, sprint: rnd() < 0.2, chargeHeld: rnd() < 0.2, aimHeld: rnd() < 0.15 });
+    cur.attack = rnd() < 0.08;
+    cur.roll = rnd() < 0.02;
+    cur.sneak = rnd() < 0.01;
+    cur.jump = rnd() < 0.01;
+    cur.charge = cur.chargeHeld && rnd() < 0.2;
+    cur.aim = cur.aimHeld && rnd() < 0.2;
+    if (rnd() < 0.006) p.act = { kind: 'hit', t: 0, dur: TUNING.combat.hit.dur, vx: 0, vz: 0, face: null };
+    return cur;
+  }, { stress: true });
+  p.staff = p.staffOut = p.sneak = false;
+  p.act = null;
+}
+// 11) fuzz: random inputs from the start
 {
   let seed = 3;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);

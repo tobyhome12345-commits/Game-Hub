@@ -17,6 +17,7 @@ export function createAudio() {
   let stepT = 0;
   let birdT = 3;
   let climbT = 0;
+  let hum = null; // the staff charging up: { o, o2, g }
 
   function applyVolume() {
     if (!master) return;
@@ -88,6 +89,42 @@ export function createAudio() {
     src.connect(f).connect(g).connect(master);
     src.start();
     wind = { f, g, gust: 0 };
+  }
+
+  // the charge: a low hum that rises while you hold it
+  function humStart() {
+    humStop();
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const o2 = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o2.type = 'sine';
+    o.frequency.setValueAtTime(110, t);
+    o.frequency.exponentialRampToValueAtTime(220, t + 1.2);
+    o2.frequency.setValueAtTime(330, t);
+    o2.frequency.exponentialRampToValueAtTime(660, t + 1.2);
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(400, t);
+    f.frequency.exponentialRampToValueAtTime(1800, t + 1.2);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.05, t + 0.3);
+    o.connect(f);
+    o2.connect(f);
+    f.connect(g).connect(master);
+    o.start(t);
+    o2.start(t);
+    hum = { o, o2, g };
+  }
+  function humStop() {
+    if (!hum) return;
+    const t = ctx.currentTime;
+    hum.g.gain.cancelScheduledValues(t);
+    hum.g.gain.setTargetAtTime(0.0001, t, 0.04);
+    hum.o.stop(t + 0.3);
+    hum.o2.stop(t + 0.3);
+    hum = null;
   }
 
   function bird() {
@@ -175,6 +212,57 @@ export function createAudio() {
           burst({ freq: 700, q: 0.7, dur: 0.6, gain: 0.08, attack: 0.15 });
           burst({ freq: 600, q: 0.7, dur: 0.6, gain: 0.06, attack: 0.15, delay: 0.75 });
           break;
+        // ---- the Dawnstaff and friends ----
+        case 'swing': {
+          // a whoosh (the third, two-handed one deeper and bigger)
+          const big = e.n === 2;
+          burst({ freq: big ? 700 : 1100 + e.n * 250, q: 1.4, dur: big ? 0.32 : 0.2, gain: big ? 0.16 : 0.11, attack: 0.04, sweep: big ? 0.45 : 1.7, delay: big ? 0.16 : 0.05 });
+          break;
+        }
+        case 'strike':
+          if (e.n === 2) tone({ freq: 120, to: 50, type: 'triangle', dur: 0.25, gain: 0.16 }); // the slam into the ground
+          break;
+        case 'chargeStart':
+          humStart();
+          break;
+        case 'chargeStop':
+          humStop();
+          break;
+        case 'burst': {
+          // a bright shimmer + a soft boom
+          const k = e.level ?? 0;
+          for (const [f, d] of [[880, 0], [1320, 0.03], [1760, 0.06], [2640, 0.09]]) tone({ freq: f * (1 + 0.2 * k), to: f * 1.5, type: 'sine', dur: 0.7, gain: 0.05 + 0.03 * k, delay: d });
+          tone({ freq: 90, to: 40, type: 'sine', dur: 0.5, gain: 0.22 + 0.1 * k });
+          burst({ type: 'lowpass', freq: 900, q: 0.5, dur: 0.5, gain: 0.12, sweep: 0.3 });
+          break;
+        }
+        case 'roll':
+          burst({ freq: 500, q: 0.8, dur: 0.32, gain: 0.1, attack: 0.03, sweep: 0.6 });
+          burst({ type: 'lowpass', freq: 300, q: 0.5, dur: 0.12, gain: 0.08, delay: 0.25 });
+          break;
+        case 'throw':
+          burst({ freq: 1500, q: 1.2, dur: 0.16, gain: 0.08, attack: 0.03, sweep: 1.6, delay: 0.12 });
+          break;
+        case 'clack': {
+          // a stone knocking on something, quieter far away
+          const d = Math.hypot(e.x - p.pos.x, e.y - p.pos.y, e.z - p.pos.z);
+          const k = Math.max(0.15, 1 - d / 40) * (e.first ? 1 : 0.5);
+          burst({ freq: 2400 + Math.random() * 900, q: 4, dur: 0.06, gain: 0.12 * k });
+          burst({ freq: 900, q: 2, dur: 0.05, gain: 0.07 * k, delay: 0.01 });
+          break;
+        }
+        case 'sneakOn':
+          burst({ freq: 600, q: 0.6, dur: 0.18, gain: 0.04, attack: 0.04 });
+          break;
+        case 'sneakOff':
+          burst({ freq: 800, q: 0.6, dur: 0.14, gain: 0.035, attack: 0.03 });
+          break;
+        case 'noStamina':
+          tone({ freq: 180, to: 140, type: 'triangle', dur: 0.18, gain: 0.08 });
+          break;
+        case 'pickup':
+          for (const [f, d] of [[523, 0], [784, 0.1], [1047, 0.2], [1568, 0.32]]) tone({ freq: f, type: 'triangle', dur: 1.1, gain: 0.08, delay: d });
+          break;
         default:
       }
       void p;
@@ -207,7 +295,7 @@ export function createAudio() {
         stepT -= dt * (flat / 2.6);
         if (stepT <= 0) {
           stepT = 1;
-          burst({ type: 'lowpass', freq: 520 + Math.random() * 200, q: 0.7, dur: 0.08, gain: p.sprinting ? 0.075 : 0.05 });
+          burst({ type: 'lowpass', freq: 520 + Math.random() * 200, q: 0.7, dur: 0.08, gain: p.sprinting ? 0.075 : p.sneak ? 0.018 : 0.05 });
         }
       } else stepT = Math.min(stepT, 0.3);
       // swimming strokes

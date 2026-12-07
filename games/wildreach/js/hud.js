@@ -29,6 +29,9 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
     bannerSmall: $('banner-small'),
     toasts: $('toasts'),
     fade: $('fade'),
+    sneak: $('sneak'),
+    charge: $('charge'),
+    chargeFill: $('charge-fill'),
   };
 
   // ---------- compass ----------
@@ -65,10 +68,21 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
     marks.push({ s, bearing: () => Math.atan2(w.x - player.pos.x, -(w.z - player.pos.z)), target: t });
   }
 
+  // the Dawnstaff at the camp (until you have it)
+  if (world.camp?.staff) {
+    const cs = world.camp.staff;
+    const s = document.createElement('span');
+    s.className = 'mark';
+    s.innerHTML = '<i style="color:#ffb066;font-style:normal">✶</i><small style="color:#ffb066"></small>';
+    el.strip.appendChild(s);
+    const t = { s, small: s.querySelector('small'), x: cs.x, z: cs.z, id: 'staff', last: '' };
+    marks.push({ s, bearing: () => Math.atan2(cs.x - player.pos.x, -(cs.z - player.pos.z)), target: t });
+  }
+
   function updateCompass() {
     const view = -rig.yaw; // the bearing straight ahead
     for (const m of marks) {
-      if (m.target && m.target.id !== 'waystone' && taken?.(m.target.id)) {
+      if (m.target && ((m.target.id === 'staff' && player.staff) || (m.target.id !== 'waystone' && m.target.id !== 'staff' && taken?.(m.target.id)))) {
         m.s.style.display = 'none';
         continue;
       }
@@ -117,7 +131,25 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
     el.stamina.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
   }
 
+  // ---------- the light burst's charge (floats over the hero's head) ----------
+  function updateCharge(pos) {
+    const a = player.act;
+    const on = a && a.kind === 'charge';
+    el.charge.classList.toggle('show', !!on);
+    if (!on) return;
+    const C = TUNING.combat.charge;
+    el.chargeFill.style.width = `${Math.min(100, (a.t / C.full) * 100)}%`;
+    el.charge.classList.toggle('ready', a.t >= C.min);
+    el.charge.classList.toggle('full', a.t >= C.full);
+    v.set(pos.x, pos.y + 2.15, pos.z).project(camera);
+    if (v.z > 1) return;
+    const x = (v.x * 0.5 + 0.5) * innerWidth - 40;
+    const y = (-v.y * 0.5 + 0.5) * innerHeight - 30;
+    el.charge.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+  }
+
   // ---------- contextual prompts ----------
+  let hints = []; // set from outside: things you can do right here (pick up the staff...)
   let promptKey = '';
   function setPrompts(list) {
     const key = list.join('|');
@@ -132,6 +164,9 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
     else if (p.state === 'glide') setPrompts([k('Space', 'Close glider')]);
     else if (p.state === 'air' && p.pos.y - groundHeight(p.pos.x, p.pos.z) > TUNING.glideMinHeight + 0.6 && !p.winded) setPrompts([k('Space', 'Open glider')]);
     else if (p.state === 'swim') setPrompts([k('Shift', 'Swim faster')]);
+    else if (p.act && p.act.kind === 'aim') setPrompts([k('R', 'Let go to throw')]);
+    else if (p.act && p.act.kind === 'charge') setPrompts([k('Right-click', p.act.t >= TUNING.combat.charge.min ? 'Let go: light burst!' : 'Keep holding…')]);
+    else if (p.state === 'ground') setPrompts(hints.map(([key, text]) => k(key, text)));
     else setPrompts([]);
   }
 
@@ -165,19 +200,33 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
 
   let lastShards = -1;
   let lastHealth = -1;
+  let lastMax = -1;
+  let sneaking = false;
   return {
     banner,
     toast,
     hurt,
     fade,
+    // [[key, text], ...]: what you can do right here (shown while standing on the ground)
+    hint(list) {
+      hints = list;
+    },
     update(dt, pos = player.pos) {
       updateCompass();
       updateStamina(dt, pos);
+      updateCharge(pos);
       updatePrompts();
       const hp = Math.round(player.health);
-      if (hp !== lastHealth) {
-        el.healthFill.style.width = `${Math.max(0, hp)}%`;
+      if (hp !== lastHealth || player.healthMax !== lastMax) {
+        el.healthFill.style.width = `${Math.max(0, (hp / player.healthMax) * 100)}%`;
+        // (a longer bar once you've grown your health)
+        if (player.healthMax !== lastMax) el.health.style.width = `${Math.round(190 * (player.healthMax / TUNING.health.max))}px`;
         lastHealth = hp;
+        lastMax = player.healthMax;
+      }
+      if (player.sneak !== sneaking) {
+        sneaking = player.sneak;
+        el.sneak.classList.toggle('show', sneaking);
       }
       const n = shardCount ? shardCount() : 0;
       if (n !== lastShards) {

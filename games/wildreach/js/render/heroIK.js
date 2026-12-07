@@ -159,3 +159,20 @@ export function orientHand(wr, side, into, fingers, w) {
   _hq.premultiply(_pq.invert()); // world -> the forearm's frame
   wr.quaternion.slerp(limitWrist(_hq, side), w);
 }
+
+// A fist around a stick: turn the wrist so the stick (which comes out of the fist on the thumb side,
+// along the hand's -z) points along `stick` (world), with the hand's long axis as close to `fingers`
+// (world: usually the forearm's direction, for the least wrist bend) as fits. Within the WRIST limits.
+export function gripHand(wr, side, stick, fingers, w) {
+  if (w < 0.002) return;
+  _hz.copy(stick).normalize().negate(); // the thumb is at -z
+  _hy.copy(fingers).addScaledVector(_hz, -fingers.dot(_hz));
+  if (_hy.lengthSq() < 1e-6) return;
+  _hy.normalize().negate(); // the fingers point down the bone (-y)
+  _hx.crossVectors(_hy, _hz);
+  _hm.makeBasis(_hx, _hy, _hz);
+  _hq.setFromRotationMatrix(_hm);
+  wr.parent.matrixWorld.decompose(_kp, _pq, _ks);
+  _hq.premultiply(_pq.invert());
+  wr.quaternion.slerp(limitWrist(_hq, side), w);
+}
