@@ -11,7 +11,7 @@ import { Group, Vector3 } from 'three';
 import { SEA, groundHeight } from '../core/terrain.js';
 import { TUNING, footing } from '../core/player.js';
 import { buildBody, leafGlider } from './heroBody.js';
-import { solveLimb, levelFoot, makeLimiter, orientHand } from './heroIK.js';
+import { solveLimb, levelFoot, makeLimiter, orientHand, limitWrist } from './heroIK.js';
 import { Spring, Motion, makeBlink, makeBreath, rng } from './heroAnim.js';
 import { createGait } from './heroGait.js';
 import { createShape } from './heroShape.js';
@@ -21,17 +21,19 @@ const smooth = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 const lerp = (a, b, t) => a + (b - a) * t;
+// the elbow's carrying angle for an elbow value e (negative = bent): 0.15 rad straight, 0 past ~75°
+const carry = (e) => 0.15 * Math.max(0, 1 + e / 1.3);
 const ROLL = 0.6; // forward roll length (s)
 const HAND = 0.5; // hand-down landing length (s)
 
 // knocked out / getting up: whole-body poses (joint targets), blended one into the next.
 // The body's height comes from the ground itself (see `lie` in update), not from these.
-const KO_KEYS = ['lx', 'rx', 'lk', 'rk', 'lax', 'rax', 'laz', 'raz', 'le', 're', 'lt', 'rt', 'lf', 'rf', 'lw', 'rw', 'headX', 'headY', 'chestX', 'flat', 'bob', 'lean', 'twist', 'hipYaw', 'shift', 'roll', 'legZ'];
+const KO_KEYS = ['lx', 'rx', 'lk', 'rk', 'lax', 'rax', 'laz', 'raz', 'lr', 'rr', 'le', 're', 'lt', 'rt', 'lf', 'rf', 'lw', 'rw', 'headX', 'headY', 'chestX', 'flat', 'bob', 'lean', 'twist', 'hipYaw', 'shift', 'roll', 'legZ'];
 const KO_POSE = (o) => Object.fromEntries(KO_KEYS.map((k) => [k, o[k] ?? 0]));
 // down on the knees (the legs gave way)
 const KNEEL = KO_POSE({ lx: 0.12, rx: 0.12, lk: 1.75, rk: 1.75, lt: -0.5, rt: -0.5, lax: 0.45, rax: 0.35, laz: 0.2, raz: -0.2, le: -0.35, re: -0.35, lf: 0.5, rf: 0.5, headX: -0.5, chestX: -0.25 });
 // face down, head turned to the side, one arm up by the head
-const LIE = KO_POSE({ lx: 0.06, rx: 0.1, lk: 0.25, rk: 0.35, lt: -0.95, rt: -0.85, lax: 3.05, rax: -0.12, laz: 0.4, raz: -0.3, le: -0.1, re: -0.15, lf: 0.55, rf: 0.45, lw: 0.1, rw: 0.15, headY: 1.0 });
+const LIE = KO_POSE({ lx: 0.06, rx: 0.1, lk: 0.25, rk: 0.35, lt: -0.95, rt: -0.85, lax: 3.05, rax: 0.12, laz: 0.4, raz: -0.3, le: -0.1, re: -0.15, lf: 0.55, rf: 0.45, lw: 0.1, rw: 0.15, headY: 1.0 });
 // hands and knees (toes tucked under, ready to push back)
 const FOURS = KO_POSE({ lx: 1.55, rx: 1.55, lk: 1.95, rk: 1.95, lt: 0.2, rt: 0.2, lax: 1.7, rax: 1.7, laz: 0.1, raz: -0.1, le: -0.08, re: -0.08, lf: 0.12, rf: 0.12, headX: 0.7, chestX: -0.15 });
 // crouched on the balls of the feet, hands on the knees
@@ -78,7 +80,9 @@ export function createHero(world) {
   // flat = how much the feet lie flat on the ground, chestX = upper back tilt (+ back, - hunched forward); headX = + look up, - look down
   // hipYaw = pelvis twist, shift = hips sideways over the planted foot
   // headY = look left (+) / right, legZ = both legs swing sideways (dangling)
-  const names = ['bob', 'lean', 'roll', 'twist', 'lx', 'rx', 'lk', 'rk', 'lax', 'rax', 'laz', 'raz', 'le', 're', 'headX', 'glide', 'scarf',
+  // arms: lax / rax = swing forward (+); laz = left arm OUT (+), raz = right arm OUT (-) (mirror
+  // values); lr / rr = upper arm turned in (+: a bent forearm points toward the middle)
+  const names = ['bob', 'lean', 'roll', 'twist', 'lx', 'rx', 'lk', 'rk', 'lax', 'rax', 'laz', 'raz', 'lr', 'rr', 'le', 're', 'headX', 'glide', 'scarf',
     'lw', 'rw', 'lf', 'rf', 'lt', 'rt', 'flat', 'chestX', 'hipYaw', 'shift', 'headY', 'legZ'];
   const REST = { lf: 0.45, rf: 0.45, lw: 0.1, rw: 0.1, flat: 1 }; // relaxed hands, feet flat
   for (const n of names) J[n] = REST[n] || 0;
@@ -134,6 +138,8 @@ export function createHero(world) {
   let rollT = 0; // forward roll (0 = not rolling)
   let rollPitch = 0;
   let handT = 0; // hand-down landing
+  let windPose = false; // out of breath, bent over (this frame's pose)
+  let windW = 0; // ...how much the hands rest on the knees
   let handW = 0;
   const handAt = new Vector3();
   // arms and legs never turn faster than ~26 rad/s (a sudden new target becomes a quick swing)
@@ -180,6 +186,12 @@ export function createHero(world) {
   }
   let ikArms = 0; // how much the planted-hands pose wins over the normal one
   let ikGlide = 0; // hands on the glider bar
+  const guardIn = [0, 0]; // (tests) how deep each arm was in the body before the keep-out
+  const armIK = [0, 0]; // this frame: how much each hand (left, right) is held by IK (for the keep-out)
+  const holdArm = (side, w) => {
+    const i = side < 0 ? 0 : 1;
+    armIK[i] = Math.max(armIK[i], w);
+  };
   let wpLip = false; // (set by wallPoint)
   const dangle = new Spring(26, 2.6); // feet hanging under a beam swing like a pendulum
   const legSwing = new Spring(16, 2.4); // ...and under the glider
@@ -191,6 +203,8 @@ export function createHero(world) {
   let climbKind = 'box';
   const _a = new Vector3();
   const _b = new Vector3();
+  const _d = new Vector3();
+  const _e = new Vector3();
   const UP = new Vector3(0, 1, 0);
 
   // slide a point along the wall normal onto the real rock surface
@@ -448,6 +462,7 @@ export function createHero(world) {
     _b.set(side * 0.7, -1, 0.3).transformDirection(chest.matrixWorld);
     _c.set(side, 0, 0).transformDirection(chest.matrixWorld);
     solveLimb(arm.sh, arm.el, 0.285, 0.3, _a, _b, 1, w, _c);
+    holdArm(side, w);
   }
 
   function limbs(p, dt, snap) {
@@ -471,7 +486,10 @@ export function createHero(world) {
       ikArms += (wa - ikArms) * k;
       ikLegs += (wl - ikLegs) * k;
     }
-    if (ikArms > 0.002) for (const L of LIMBS) if (L.arm) solveLimb(L.bone.sh, L.bone.el, 0.285, 0.3, L.cur, L.pole, 1, ikArms, L.alt);
+    if (ikArms > 0.002) for (const L of LIMBS) if (L.arm) {
+      solveLimb(L.bone.sh, L.bone.el, 0.285, 0.3, L.cur, L.pole, 1, ikArms, L.alt);
+      holdArm(L.side, ikArms);
+    }
     if (ikLegs > 0.002) for (const L of LIMBS) if (!L.arm) solveLimb(L.bone.hp, L.bone.kn, 0.445, 0.44, L.cur, L.pole, -1, ikLegs, L.alt);
     // palms flat on the wall, fingers up (or hooked over the top edge); worn-out arms tremble
     if (ikArms > 0.002 && p.state === 'climb') {
@@ -493,10 +511,11 @@ export function createHero(world) {
       _f.set(0, 0, -1).transformDirection(root.matrixWorld); // forward
       for (const L of LIMBS) {
         if (!L.arm) continue;
-        _a.set(L.side * 0.2, -0.035, 0.015).applyMatrix4(glider.matrixWorld);
-        _b.set(L.side, -0.35, 0.55).transformDirection(root.matrixWorld); // elbows out and back
+        _a.set(L.side * 0.24, -0.035, 0.015).applyMatrix4(glider.matrixWorld); // (a grip a bit wider than the shoulders)
+        _b.set(L.side, -0.15, 0.4).transformDirection(root.matrixWorld); // elbows out (clear of the head) and a little back
         _c.set(L.side, 0, 0).transformDirection(root.matrixWorld);
         solveLimb(L.bone.sh, L.bone.el, 0.285, 0.3, _a, _b, 1, gk, _c);
+        holdArm(L.side, gk);
         L.bone.sh.updateMatrixWorld(true);
         orientHand(L.bone.wr, L.side, _f, UP, gk);
       }
@@ -515,6 +534,7 @@ export function createHero(world) {
     let pitch = 0;
     let rate = 16; // how fast the joints chase the pose
     T.scarf = Math.min(1.2, sp / 6);
+    windPose = false;
 
     if (st === 'ground' && rollT > 0) {
       // forward roll out of a fast, high landing: tuck into a ball and roll over the shoulders
@@ -538,18 +558,34 @@ export function createHero(world) {
       const amp = g.amp;
       const c = Math.cos(2 * Math.PI * g.phi);
       // arms swing against the legs: the left arm comes forward as the right foot lands
-      const armA = (0.3 + 0.42 * run + 0.22 * g.fast) * amp;
-      T.lax = -armA * c;
-      T.rax = armA * c;
-      const elbow = 0.22 + (1.0 * run + 0.2 * g.fast) * amp;
-      T.le = -elbow - 0.35 * Math.max(0, -c) * run * amp; // running: the forward arm bends more
-      T.re = -elbow - 0.35 * Math.max(0, c) * run * amp;
-      T.laz = 0.1 + 0.06 * run;
-      T.raz = -0.1 - 0.06 * run;
+      // (uL / uR = +1 when that arm is fully forward, -1 fully back)
+      const uL = -c;
+      const uR = c;
+      // the swing comes from the shoulder, reaching further back than forward (runners drive the
+      // elbows back; sprinting, the hands come up to the chin in front and pass the hip behind)
+      const armA = (0.28 + 0.34 * run + 0.22 * g.fast) * amp;
+      const armB = (0.06 + 0.1 * run) * amp;
+      T.lax = armA * uL - armB;
+      T.rax = armA * uR - armB;
+      // elbows: soft when walking, about a right angle when running; the forward arm folds a bit
+      // more, the arm behind opens a little
+      const elbow = 0.2 + (1.15 * run + 0.15 * g.fast) * amp;
+      const fold = (0.12 + 0.22 * run) * amp;
+      const open = 0.2 * run * amp;
+      T.le = -elbow - fold * Math.max(0, uL) + open * Math.max(0, -uL);
+      T.re = -elbow - fold * Math.max(0, uR) + open * Math.max(0, -uR);
+      // a little out from the sides (clear of the hips), a touch wider on the back swing so the
+      // elbow clears the backpack and the hand passes outside the hip
+      T.laz = 0.06 + (0.03 + 0.14 * Math.max(0, -uL)) * run * amp;
+      T.raz = -0.06 - (0.03 + 0.14 * Math.max(0, -uR)) * run * amp;
+      // running, the upper arms turn in on the forward swing: the forearms come slightly across
+      // the body in front (toward the middle, never past it), and turn back out behind
+      T.lr = (0.32 * Math.max(0, uL) - 0.1 * Math.max(0, -uL)) * run * amp;
+      T.rr = (0.32 * Math.max(0, uR) - 0.1 * Math.max(0, -uR)) * run * amp;
       // hips twist toward the forward leg, drop on the stepping side and shift over the planted
       // foot; the shoulders twist the other way
       T.hipYaw = -(0.12 + 0.08 * run) * amp * c;
-      T.twist = -T.hipYaw * 1.7;
+      T.twist = -T.hipYaw * 1.2;
       T.roll = (0.06 - 0.025 * run) * (g.liftL - g.liftR);
       T.shift = (0.022 - 0.014 * run) * (g.liftL - g.liftR);
       T.bob = g.hipY - 0.93 + g.bob;
@@ -564,7 +600,7 @@ export function createHero(world) {
       T.rx = 0.55 * g.fR;
       T.lk = 0.2 + 0.9 * g.liftL;
       T.rk = 0.2 + 0.9 * g.liftR;
-      T.lf = T.rf = 0.45 + 0.35 * run * amp; // loose fists when running
+      T.lf = T.rf = 0.45 + 0.6 * run * amp; // loose fists when running
       // breathing when standing still
       T.headX = 0.03 * Math.sin(time * 1.7) * (1 - amp);
       rate = 30;
@@ -583,7 +619,8 @@ export function createHero(world) {
         T.lf = T.rf = 0.2;
         T.scarf = 1;
       } else if (p.winded && amp < 0.3) {
-        // out of breath: bent over, hands on the knees
+        // out of breath: bent over, hands on the knees (placed there after the pose)
+        windPose = true;
         T.lean -= 0.5;
         T.chestX -= 0.22;
         T.bob -= 0.11;
@@ -835,7 +872,10 @@ export function createHero(world) {
       T.lean = -0.08 - 0.1 * smooth(6, 13, sp);
       T.headX = 0.15 + 0.1 * smooth(6, 13, sp); // look ahead, not at the ground
       T.headY = Math.max(-0.4, Math.min(0.4, turn * 0.25)); // ...and into the turn
-      T.roll = Math.max(-0.5, Math.min(0.5, -turn * 0.28));
+      T.roll = Math.max(-0.4, Math.min(0.4, -turn * 0.28));
+      // ...swinging under the bar like a pendulum: the shoulders stay between the hands (a roll
+      // about the hips alone would swing the head out under one hand)
+      T.shift = 0.4 * Math.sin(T.roll);
       T.glide = 1;
       T.scarf = 1.3;
       T.lf = T.rf = 1.35;
@@ -954,11 +994,13 @@ export function createHero(world) {
     legR.hp.rotation.set(J.rx, 0, J.legZ);
     legL.kn.rotation.x = -J.lk; // knees bend backwards
     legR.kn.rotation.x = -J.rk;
-    // positive laz / raz = arm swings OUT, away from the body
-    armL.sh.rotation.set(J.lax, 0, -J.laz);
-    armR.sh.rotation.set(J.rax, 0, J.raz);
-    armL.el.rotation.x = -J.le; // elbows bend forwards
-    armR.el.rotation.x = -J.re;
+    // laz > 0 / raz < 0 = arm swings OUT, away from the body; lr / rr turn the upper arm in
+    armL.sh.rotation.set(J.lax, -J.lr, -J.laz);
+    armR.sh.rotation.set(J.rax, J.rr, -J.raz);
+    // elbows bend forwards. A straight forearm angles out a little (the "carrying angle" real
+    // arms have, which keeps the hands clear of the hips); it fades as the elbow bends
+    armL.el.rotation.set(-J.le, 0, -carry(J.le));
+    armR.el.rotation.set(-J.re, 0, carry(J.re));
     // shoulders rise a touch as we breathe in
     armL.sh.position.y = armR.sh.position.y = SH_Y + br.b * 0.006;
     // wrists bend palm-ward (+) and fingers curl toward the palm: the palm faces the body,
@@ -969,6 +1011,7 @@ export function createHero(world) {
     armR.fg.rotation.set(0, 0, -J.rf);
     head.rotation.x = J.headX - J.lean * 0.5 - J.chestX * 0.6;
     head.rotation.y = -(J.hipYaw + J.twist) * 0.8 + J.headY; // keep looking ahead while the body twists
+    head.rotation.z = -J.roll * 0.6; // ...and keep the head fairly level when the body tips sideways
     neck.rotation.x = -br.b * 0.012;
     // blink (eyes squash up into the lash line), mouth drops open when puffing
     B.lids.scale.set(1, Math.max(0.06, 1 - shut * 0.94), 1 - shut * 0.4);
@@ -989,6 +1032,8 @@ export function createHero(world) {
   return {
     root,
     bones: B, // for tests
+    shape, // the body's real shape (tests)
+    guardIn,
     gait,
     // we were moved (teleport / respawn): don't ease from the old spot
     reset() {
@@ -1092,6 +1137,7 @@ export function createHero(world) {
       if (p.state === 'swim') root.position.y = Math.max(root.position.y, SEA - 1.1 + offE.y);
       root.rotation.y = vyaw;
       root.updateMatrixWorld(true);
+      armIK[0] = armIK[1] = 0;
       limbs(p, dt, snap);
       // feet: lie flat on the ground (or point / flex in the air, on walls, swimming)...
       levelFoot(legL.hp, legL.kn, legL.ft, UP, J.flat, J.lt);
@@ -1100,7 +1146,10 @@ export function createHero(world) {
       gait.solve(hips, dt, snap);
       // lying down / getting up: the body rests on the ground (its lowest point just touches it)
       if (lieW > 0) {
-        const D = shape.lowest(gnd, null, getUpT > 0.45); // (the hands find the ground themselves)
+        // (once pushing up, the hands find the ground themselves: fade the arms out of it)
+        const noArms = getUpT > 0 ? smooth(0.45, 0.75, getUpT) : 0;
+        let D = noArms < 1 ? shape.lowest(gnd, null, false) : 0;
+        if (noArms > 0) D += (shape.lowest(gnd, null, true) - D) * noArms;
         lieD = D;
         hips.position.y -= lieD * lieW;
         root.updateMatrixWorld(true);
@@ -1133,10 +1182,32 @@ export function createHero(world) {
             _b.set(0.6 * side, -0.2, 1).transformDirection(chest.matrixWorld);
             _c.set(side, 0, 0.3).transformDirection(chest.matrixWorld);
             solveLimb(arm.sh, arm.el, 0.285, 0.3, _a, _b, 1, w, _c);
+            holdArm(side, w);
             arm.sh.updateMatrixWorld(true);
             _f.set(fx, 0, fz);
             orientHand(arm.wr, side, _c.set(0, -1, 0), _f, w);
           }
+        }
+      }
+      // out of breath: the hands rest on the thighs, just above the knees, elbows out
+      windW = snap ? +windPose : windW + (+windPose - windW) * (1 - Math.exp(-dt * 6));
+      if (windW > 0.01 && getUpT <= 0) {
+        const fx = -Math.sin(vyaw);
+        const fz = -Math.cos(vyaw);
+        for (const [arm, side, leg] of [[armL, -1, legL], [armR, 1, legR]]) {
+          // the front of the thigh, a hand's width above the knee: up the thigh, then out from it
+          _a.setFromMatrixPosition(leg.kn.matrixWorld);
+          _d.setFromMatrixPosition(leg.hp.matrixWorld).sub(_a).normalize(); // knee -> hip
+          _e.set(fx, 1, fz);
+          _e.addScaledVector(_d, -_e.dot(_d)).normalize(); // the thigh's front (or top, when squatting)
+          _a.addScaledVector(_d, 0.1).addScaledVector(_e, 0.075);
+          _b.set(0.6 * side, -0.2, 1).transformDirection(chest.matrixWorld);
+          _c.set(side, 0, 0.3).transformDirection(chest.matrixWorld);
+          solveLimb(arm.sh, arm.el, 0.285, 0.3, _a, _b, 1, windW, _c);
+          holdArm(side, windW);
+          arm.sh.updateMatrixWorld(true);
+          _f.copy(_d).negate(); // palm on the thigh, fingers toward the knee
+          orientHand(arm.wr, side, _c.copy(_e).negate(), _f, windW);
         }
       }
       // a hard landing: the right hand reaches down to the ground
@@ -1152,12 +1223,19 @@ export function createHero(world) {
         _b.set(0.6, -0.2, 1).transformDirection(chest.matrixWorld);
         _a.set(1, 0, 0.3).transformDirection(chest.matrixWorld);
         solveLimb(armR.sh, armR.el, 0.285, 0.3, handAt, _b, 1, handW * 0.9, _a);
+        holdArm(1, handW * 0.9);
         armR.sh.updateMatrixWorld(true);
         _f.set(-Math.sin(vyaw), 0, -Math.cos(vyaw));
         orientHand(armR.wr, 1, _a.set(0, -1, 0), _f, handW * 0.9); // palm flat on the ground
       }
+      // arms never pass through the body (free arms turn out at the shoulder, held ones swing the elbow)
+      shape.refresh();
+      guardIn[0] = shape.guardArm(armL, armIK[0], -1);
+      guardIn[1] = shape.guardArm(armR, armIK[1], 1);
       if (snap) limbLimit.reset();
       if (dt > 1e-5) limbLimit.apply(26 * dt);
+      limitWrist(armL.wr.quaternion, -1); // (easing between two good wrist angles can stray a touch)
+      limitWrist(armR.wr.quaternion, 1);
       // springy bits: the backpack and hair bun lag behind as the body speeds up and slows down
       if (snap) {
         chestMo.reset();

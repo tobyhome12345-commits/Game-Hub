@@ -9,11 +9,16 @@
 //   snaps   — frames where a joint turns more than 0.5 rad in 1/60 s (a visible pop)
 //   bad     — NaN / Infinity anywhere in the skeleton
 //   cost    — milliseconds per hero.update
+// and the ANATOMY (does it move like a real body?):
+//   arms    — elbows / forearms / hands more than 2 cm inside the body (hips, chest, pack, thighs...)
+//   wrists  — a wrist bent past what a real one can (WRIST in heroIK.js)
 import { Vector3, Quaternion, Euler } from 'three';
 import { createWorld } from '../js/core/world.js';
 import { createPlayer, stepPlayer, placePlayer } from '../js/core/player.js';
 import { groundHeight, heightAt, smoothNormal, START, SPOTS, cliffZ } from '../js/core/terrain.js';
 import { createHero } from '../js/render/hero.js';
+import { ARM_PTS, GUARD } from '../js/render/heroShape.js';
+import { WRIST } from '../js/render/heroIK.js';
 import { attachTrunks } from '../js/core/plants.js';
 
 const VERBOSE = process.argv.includes('--verbose');
@@ -33,6 +38,10 @@ const SOLE = [new Vector3(0, -0.075, 0.07), new Vector3(0, -0.075, -0.05), new V
 const FEET = [B.ftL, B.ftR];
 const lastSole = FEET.map(() => SOLE.map(() => new Vector3()));
 const _v = new Vector3();
+// anatomy probes
+const ARMS = [['L', -1], ['R', 1]].map(([s, side]) => ({ side, pts: ARM_PTS.map(([k, y, r]) => [B[k + s], y, r]), wr: B['wr' + s] }));
+const guardParts = GUARD.map((n) => hero.shape.parts[n]).filter(Boolean);
+const _e = new Euler(0, 0, 0, 'YXZ');
 
 let fresh = true;
 const vis = { x: 0, y: 0, z: 0 };
@@ -66,7 +75,7 @@ function tp(x, z, yaw = 0) {
 // ---- one scenario: run `sec` seconds with an input function, collect the measurements ----
 const ALL = [];
 function scenario(name, sec, input, opts = {}) {
-  const r = { name, stress: !!opts.stress, slide: [], sink: 0, sinkMax: 0, float: 0, floatMax: 0, holds: [], snaps: 0, snapMax: 0, footFrames: 0, snapBone: '', bad: 0, cost: [], frames: 0, states: new Set() };
+  const r = { name, stress: !!opts.stress, armClip: 0, armClipMax: 0, wrist: 0, wristMax: 0, slide: [], sink: 0, sinkMax: 0, float: 0, floatMax: 0, holds: [], snaps: 0, snapMax: 0, footFrames: 0, snapBone: '', bad: 0, cost: [], frames: 0, states: new Set() };
   const n = Math.round(sec / DT);
   for (let i = 0; i < n; i++) {
     const inp = typeof input === 'function' ? input(i * DT, i) : input;
@@ -81,6 +90,34 @@ function scenario(name, sec, input, opts = {}) {
       for (let j = 0; j < 16; j++) if (!Number.isFinite(e[j])) bad = true;
     }
     if (bad) r.bad++;
+    // anatomy: arms stay out of the body, wrists within their range
+    hero.shape.refresh();
+    let clip = 0;
+    for (const A of ARMS) {
+      for (const [bone, y, rad] of A.pts) {
+        _v.set(0, y, 0).applyMatrix4(bone.matrixWorld);
+        for (const s of guardParts) {
+          const d = hero.shape.depth(s, _v, rad);
+          if (d > clip) {
+            clip = d;
+            if (d > 0.02) r.clipWhere = `${bone.name}@${y} in ${s.bone.name}`;
+          }
+        }
+      }
+      _e.setFromQuaternion(A.wr.quaternion, 'YXZ');
+      const flex = -A.side * _e.z;
+      const over = Math.max(flex - WRIST.flex, -WRIST.ext - flex, _e.x - WRIST.thumb, -WRIST.pinkie - _e.x, Math.abs(_e.y) - WRIST.twist);
+      if (over > 0.05) {
+        r.wrist++;
+        if (VERBOSE && r.wrist <= 3) console.log(`    wrist ${name} t=${(i * DT).toFixed(2)} ${A.side < 0 ? 'L' : 'R'} twist ${f2(_e.y)} tilt ${f2(_e.x)} bend ${f2(flex)} (${p.state})`);
+      }
+      r.wristMax = Math.max(r.wristMax, over);
+    }
+    if (clip > 0.02) {
+      r.armClip++;
+      if (VERBOSE && r.armClip <= 3) console.log(`    arm ${name} t=${(i * DT).toFixed(2)} ${r.clipWhere} ${f2(clip)} m (${p.state})`);
+    }
+    r.armClipMax = Math.max(r.armClipMax, clip);
     // joint pops
     if (!fresh) {
       for (let j = 0; j < boneList.length; j++) {
@@ -238,6 +275,14 @@ scenario('shard cheer', 6, (t, i) => {
   if (i === 200) hero.event({ type: 'shard', all: true });
   return { ax: 0, ay: t > 2 && t < 3 ? 1 : 0 };
 });
+tp(S.x, S.z);
+scenario('winded', 4, (t, i) => {
+  if (i === 5) {
+    p.stamina = 0;
+    p.winded = true;
+  }
+  return { ax: 0, ay: 0 };
+});
 {
   tp(S.x + 20, S.z + 20);
   p.pos.y += 40;
@@ -291,6 +336,9 @@ for (const r of ALL) {
   if (VERBOSE && r.sink) console.log(`    deepest: ${f2(r.sinkMax)} m`);
   if (VERBOSE && r.float) console.log(`    highest idle foot: ${f2(r.floatMax)} m`);
 }
+console.log('');
+console.log('anatomy          arms in body (>2cm, deepest)   wrists past range (worst)');
+for (const r of ALL) console.log(`${r.name.padEnd(16)} ${`${r.armClip} (${f2(r.armClipMax)})`.padStart(14)}                 ${`${r.wrist} (${f2(Math.max(0, r.wristMax))})`.padStart(10)}`);
 const bad = ALL.reduce((s, r) => s + r.bad, 0);
 const sink = ALL.reduce((s, r) => s + r.sink, 0);
 const float = ALL.reduce((s, r) => s + r.float, 0);
@@ -307,6 +355,12 @@ console.log(`idle feet floating (> 5 cm): ${float} frames${flag(float <= 3, 'flo
 console.log(`climb holds: median ${f2(med(allHolds))} m, p90 ${f2(pct(allHolds, 0.9))} m${flag(med(allHolds) < 0.03 && pct(allHolds, 0.9) < 0.1, 'hands / feet off their holds')}`);
 console.log(`joint pops (> 0.5 rad in a frame): ${snaps}${flag(snaps <= 2, 'pops')}`);
 console.log(`NaN frames: ${bad}${flag(bad === 0, 'broken skeleton')}`);
+// anatomy: normal moves never; the stress tests on at most 1% of frames
+const frames = (st) => ALL.filter((r) => r.stress === st).reduce((s2, r) => s2 + r.frames, 0);
+const count = (st, k) => ALL.filter((r) => r.stress === st).reduce((s2, r) => s2 + r[k], 0);
+const deepest = (k) => Math.max(0, ...ALL.map((r) => r[k]));
+console.log(`arms inside the body (> 2 cm): ${count(false, 'armClip')} frames (stress tests ${count(true, 'armClip')} of ${frames(true)}), deepest ${f2(deepest('armClipMax'))} m${flag(count(false, 'armClip') === 0 && count(true, 'armClip') <= frames(true) * 0.01, 'arms through the body')}`);
+console.log(`wrists past their range: ${count(false, 'wrist')} frames (stress tests ${count(true, 'wrist')}), worst ${f2(deepest('wristMax'))} rad over${flag(count(false, 'wrist') === 0 && count(true, 'wrist') <= frames(true) * 0.01, 'bent wrists')}`);
 console.log(`hero.update: median ${med(allCost).toFixed(3)} ms, p99 ${pct(allCost, 0.99).toFixed(3)} ms${flag(med(allCost) < 0.2, 'too slow')}`);
 console.log(problems ? `${problems} PROBLEM(S)` : 'ANIMATION OK');
 process.exitCode = problems ? 1 : 0;

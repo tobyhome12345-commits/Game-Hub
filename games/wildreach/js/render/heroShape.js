@@ -7,9 +7,13 @@
 //    shins): 2 cm slices along the bone, each with a centre and how far the surface reaches in
 //    16 directions. depth() says how deep a point is inside the body (arms must stay out).
 //  - a few hull points per bone: lowest() finds the body's lowest point (lying on the ground).
+//  - guardArm(): the arm keep-out. Balls along the elbow, forearm and hand must stay outside the
+//    body: a free arm turns at the shoulder just enough to clear it; an arm whose hand holds
+//    something (IK) swings its elbow round the shoulder-hand line instead (the hand stays put).
 //  DOM-free, so the Node test tools use it too.
 // =============================================================
-import { Matrix4, Vector3 } from 'three';
+import { Matrix4, Quaternion, Vector3 } from 'three';
+import { limitWrist } from './heroIK.js';
 
 const SLICE = 0.02;
 const SECT = 16;
@@ -24,6 +28,30 @@ const _p = new Vector3();
 const _a = new Vector3();
 const _b = new Vector3();
 const _q = new Vector3();
+const _n = new Vector3();
+const _wp = new Vector3();
+const _wn = new Vector3();
+const _s = new Vector3();
+const _u = new Vector3();
+const _r = new Vector3();
+const _t = new Vector3();
+const _m = new Matrix4();
+const _pq = new Quaternion();
+const _qa = new Quaternion();
+const _qb = new Quaternion();
+const _wq = new Quaternion();
+const _one = new Quaternion();
+
+// balls along an arm: [bone, distance down the bone, radius] (from the sleeve / hand sizes in
+// heroBody.js). The upper arm always touches the chest at the armpit, so it only counts when it's
+// really inside (tiny radius)
+export const ARM_PTS = [['sh', -0.2, 0.012], ['el', 0, 0.042], ['el', -0.08, 0.04], ['el', -0.16, 0.035], ['el', -0.24, 0.03], ['wr', -0.045, 0.026], ['fg', -0.03, 0.02]];
+// what the arms must stay out of
+export const GUARD = ['hips', 'torso', 'chest', 'pack', 'neck', 'head', 'hpL', 'hpR'];
+// the elbow swings tried for a held arm (radians, smallest first; both ways)
+const SWIVEL = [0.12, -0.12, 0.3, -0.3, 0.55, -0.55];
+const P = ARM_PTS.map(() => new Vector3()); // (the arm's sample points this frame)
+const PR = ARM_PTS.map(() => 0);
 
 // 26 directions: the 6 axes, 12 edges and 8 corners of a cube
 const DIRS = [];
@@ -126,9 +154,14 @@ export function createShape(mesh) {
     for (let j = 0; j < SECT; j++) fillGaps(R, n, SECT, j);
     for (let s = 0; s < n; s++) fillRing(R, s * SECT);
     for (let i = 0; i < R.length; i++) if (Number.isNaN(R[i])) R[i] = 0;
-    parts[name] = { bone, y0, n, cx, cz, R, inv: new Matrix4() };
+    // a ball round the whole part (a quick "nowhere near" test)
+    const mid = y0 + ((n - 1) * SLICE) / 2;
+    let rad = 0;
+    for (let s = 0; s < n; s++) for (let j = 0; j < SECT; j++) rad = Math.max(rad, Math.hypot(Math.abs(cx[s]) + R[s * SECT + j], Math.abs(cz[s]) + R[s * SECT + j], y0 + s * SLICE - mid));
+    parts[name] = { bone, y0, n, cx, cz, R, inv: new Matrix4(), mid, rad, c: new Vector3(), stale: true };
   }
   const partList = Object.values(parts);
+  const guard = GUARD.map((n) => parts[n]).filter(Boolean);
 
   // ---- hull points: the extreme points of each bone in 26 directions ----
   const hulls = [];
@@ -156,11 +189,20 @@ export function createShape(mesh) {
     hulls,
     // call once per frame after the skeleton moved (depth() works in each part's own space)
     refresh() {
-      for (const s of partList) s.inv.copy(s.bone.matrixWorld).invert();
+      for (const s of partList) {
+        s.c.set(0, s.mid, 0).applyMatrix4(s.bone.matrixWorld);
+        s.stale = true; // (its inverse is worked out when first needed)
+      }
     },
     // how deep a ball (centre wp, radius r) is inside part `s` (0 = outside). outN = the way out
     // (world). Call refresh() first.
     depth(s, wp, r, outN) {
+      const q = s.rad + r;
+      if (wp.distanceToSquared(s.c) > q * q) return 0;
+      if (s.stale) {
+        s.inv.copy(s.bone.matrixWorld).invert();
+        s.stale = false;
+      }
       _p.copy(wp).applyMatrix4(s.inv);
       const fy = (_p.y - s.y0) / SLICE;
       if (fy < -0.5 || fy > s.n - 0.5) return 0;
@@ -185,6 +227,87 @@ export function createShape(mesh) {
         outN.transformDirection(s.bone.matrixWorld);
       }
       return d;
+    },
+    // Keep an arm ({ sh, el, wr, fg } bones; side -1 left, +1 right) out of the body. ik = how much its hand is held by IK
+    // (0 = free: turn at the shoulder; 1 = held: swing the elbow round, the hand keeps its place
+    // and its angle). Call refresh() first (the body's pose must be final). Returns how deep the
+    // arm was in before the fix (m).
+    guardArm(arm, ik = 0, side = 1) {
+      let worst = 0;
+      let was = 0;
+      for (let it = 0; it < 3; it++) {
+        arm.sh.updateMatrixWorld(true);
+        worst = 0;
+        let np = 0;
+        for (const [k, y, r] of ARM_PTS) {
+          if (ik > 0.5 && (k === 'wr' || k === 'fg')) continue; // (a held hand can't move)
+          _a.set(0, y, 0).applyMatrix4(arm[k].matrixWorld);
+          P[np].copy(_a);
+          PR[np++] = r;
+          for (const s of guard) {
+            const d = this.depth(s, _a, r, _n);
+            if (d > worst) {
+              worst = d;
+              _wp.copy(_a);
+              _wn.copy(_n);
+            }
+          }
+        }
+        if (it === 0) was = worst;
+        if (worst < 0.002) break;
+        const push = worst + 0.004;
+        _s.setFromMatrixPosition(arm.sh.matrixWorld);
+        _a.copy(_wp).sub(_s); // shoulder -> the deepest point
+        _qa.copy(_one);
+        _qb.copy(_one);
+        if (ik < 0.999) {
+          // free: turn the whole arm at the shoulder, moving that point straight out
+          _t.crossVectors(_a, _wn);
+          const l = _t.length();
+          if (l > 1e-4) _qa.setFromAxisAngle(_t.divideScalar(l), Math.min(0.4, push / Math.max(l, 0.05)));
+          if (ik > 0.001) _qa.slerp(_one, ik);
+        }
+        if (ik > 0.001) {
+          // held: swing the elbow round the shoulder -> wrist line. Try a few swings and keep the
+          // smallest one that clears the body (or the best one); the way it swung last time
+          // first, so it doesn't wobble between the two
+          _u.setFromMatrixPosition(arm.wr.matrixWorld).sub(_s).normalize();
+          const dir = arm.swing || 1;
+          let best = worst;
+          let bestA = 0;
+          for (const a of SWIVEL) {
+            _qb.setFromAxisAngle(_u, a * dir);
+            let wv = 0;
+            for (let k = 0; k < np && wv < best; k++) {
+              _r.copy(P[k]).sub(_s).applyQuaternion(_qb).add(_s);
+              for (const s of guard) wv = Math.max(wv, this.depth(s, _r, PR[k]));
+            }
+            if (wv < best - 1e-4) {
+              best = wv;
+              bestA = a * dir;
+              if (wv < 0.002) break;
+            }
+          }
+          if (bestA) arm.swing = Math.sign(bestA);
+          _qb.setFromAxisAngle(_u, bestA * ik);
+          _m.extractRotation(arm.wr.matrixWorld);
+          _wq.setFromRotationMatrix(_m); // the hand's angle now
+        }
+        // a world turn about the shoulder -> the shoulder's own frame
+        _qa.multiply(_qb);
+        _m.extractRotation(arm.sh.parent.matrixWorld);
+        _pq.setFromRotationMatrix(_m);
+        _qb.copy(_pq).invert();
+        arm.sh.quaternion.premultiply(_qa.premultiply(_qb).multiply(_pq));
+        if (ik > 0.001) {
+          // keep the held hand at its angle
+          arm.sh.updateMatrixWorld(true);
+          _m.extractRotation(arm.el.matrixWorld);
+          _pq.setFromRotationMatrix(_m).invert();
+          arm.wr.quaternion.slerp(limitWrist(_pq.multiply(_wq), side), ik);
+        }
+      }
+      return was;
     },
     // the body's lowest point: smallest (height - ground(x, z)) over every hull point (world).
     // `out` (optional) gets that point; noArms = leave the arms out (hands placed by IK later)

@@ -1,7 +1,7 @@
 // =============================================================
 //  HERO IK — bend an arm or leg so the hand / foot reaches a point
 // =============================================================
-import { Matrix4, Quaternion, Vector3 } from 'three';
+import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
 
 const _inv = new Matrix4();
 const _m = new Matrix4();
@@ -59,7 +59,8 @@ export function solveLimb(upper, lower, a, b, target, pole, bend, w, alt) {
   _m.makeBasis(_x, _y, _z);
   _q.setFromRotationMatrix(_m);
   upper.quaternion.slerp(_q, w);
-  lower.rotation.x += (bend * ang - lower.rotation.x) * w;
+  // (a pure hinge: any sideways tilt, like an elbow's carrying angle, fades out)
+  lower.rotation.set(lower.rotation.x + (bend * ang - lower.rotation.x) * w, lower.rotation.y * (1 - w), lower.rotation.z * (1 - w));
 }
 
 // Joints can only turn so fast: each bone's rotation may change by at most `max` radians per
@@ -120,13 +121,28 @@ const _hz = new Vector3();
 const _hm = new Matrix4();
 const _hq = new Quaternion();
 const _pq = new Quaternion();
-const _one = new Quaternion();
+const _he = new Euler(0, 0, 0, 'YXZ');
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// How far a real wrist goes (radians): bend palm-ward / back, tilt toward the thumb / the little
+// finger, and the forearm's twist (our elbow is a plain hinge, so the wrist carries the twist)
+export const WRIST = { flex: 1.2, ext: 1.25, thumb: 0.3, pinkie: 0.5, twist: 1.3 };
+
+// Keep a wrist rotation (quaternion, in the forearm's frame) within the WRIST limits, in place.
+// Each way the wrist turns has its own limit: twist (y), then tilt toward the thumb (+x) / little
+// finger, then bend (z: palm-ward is +z for the left hand (side -1), -z for the right)
+export function limitWrist(q, side) {
+  _he.setFromQuaternion(q, 'YXZ');
+  const flex = clamp(-side * _he.z, -WRIST.ext, WRIST.flex);
+  _he.set(clamp(_he.x, -WRIST.pinkie, WRIST.thumb), clamp(_he.y, -WRIST.twist, WRIST.twist), -side * flex, 'YXZ');
+  return q.setFromEuler(_he);
+}
 
 // Turn a wrist so the palm faces `into` (world) with the fingers pointing along `fingers`
-// (world), blended by w, but never bending the wrist more than `max` radians. side = -1 left
-// hand, +1 right (the palm faces the body in the rest pose: +x for the left hand, -x for the right).
+// (world), blended by w, within the WRIST limits. side = -1 left hand, +1 right (the palm faces
+// the body in the rest pose: +x for the left hand, -x for the right; the thumb is at -z).
 // The arm's matrices must be up to date (call shoulder.updateMatrixWorld(true) after arm IK).
-export function orientHand(wr, side, into, fingers, w, max = 1.2) {
+export function orientHand(wr, side, into, fingers, w) {
   if (w < 0.002) return;
   _hx.copy(into).multiplyScalar(-side).normalize();
   _hy.copy(fingers).addScaledVector(_hx, -fingers.dot(_hx));
@@ -137,10 +153,5 @@ export function orientHand(wr, side, into, fingers, w, max = 1.2) {
   _hq.setFromRotationMatrix(_hm);
   wr.parent.matrixWorld.decompose(_kp, _pq, _ks);
   _hq.premultiply(_pq.invert()); // world -> the forearm's frame
-  const ang = 2 * Math.acos(Math.min(1, Math.abs(_hq.w)));
-  if (ang > max) {
-    _pq.copy(_hq);
-    _hq.copy(_one).slerp(_pq, max / ang);
-  }
-  wr.quaternion.slerp(_hq, w);
+  wr.quaternion.slerp(limitWrist(_hq, side), w);
 }
