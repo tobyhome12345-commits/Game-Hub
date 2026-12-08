@@ -69,9 +69,29 @@ const C = {
   hole: new Color('#120c08'),
 };
 
-let GEO = null;
-function buildGeometry() {
+// coats: 'red' (Hearthmeadow) and 'arctic' (the white winter coat in the snow). Shape factors:
+// ears (length, width), the cheek ruffs and the tail's thickness
+const COATS = {
+  red: { pal: C, ear: 1, earW: 1, ruff: 1, tail: 1 },
+  arctic: {
+    pal: {
+      coat: new Color('#eef2f5'),
+      dark: new Color('#b9c6d2'), // (a cool blue-grey shading along the back)
+      cream: new Color('#fbfcfd'),
+      sock: new Color('#dde3e9'),
+      nose: new Color('#141010'),
+      eye: new Color('#1a1410'),
+      tip: new Color('#cfd8e0'),
+    },
+    ear: 0.78, earW: 1.12, ruff: 1.3, tail: 1.2, // (small round ears, a thick ruff, an extra-bushy tail)
+  },
+};
+
+const GEOS = {};
+function buildGeometry(coatName = 'red') {
   const { add, blend, tube, blob, spike, tipCol, done } = makeBuilder(BI, 0.16);
+  const CO = COATS[coatName] || COATS.red;
+  const C = CO.pal;
   const coat = (cream, cy, hh) => (x, y, z, out) => out.copy(C.coat).lerp(C.dark, smooth(0.6, 1, (y - cy) / hh) * 0.35).lerp(C.cream, cream(x, y, z));
 
   // ---- body: one lofted shape from the rump to the chest ----
@@ -120,7 +140,7 @@ function buildGeometry() {
   add(tube([0, 0.37, -0.2], [0, 0.48, -0.32], [0.068, 0.062, 0.055], 12), coat((x, y, z) => smooth(0.0, 0.035, (-0.25 - z) * 0.6 - (y - 0.42) * 0.3) * 0.95, 0.43, 0.07), (x, y, z) => blend('chest', 'neck', smooth(0.36, 0.42, y)).map(([b, w]) => [b === 'neck' && y > 0.46 ? 'head' : b, w]));
   add(blob([0, 0.5, -0.335], 0.072, 0.064, 0.078, 14, 10), coat((x, y, z) => smooth(0.485, 0.465, y) * smooth(0.02, 0.05, Math.abs(x) + (-0.33 - z) * 0.3), 0.5, 0.06), 'head');
   // cheek ruffs (white, a little fluffy)
-  for (const s of [-1, 1]) add(blob([s * 0.05, 0.47, -0.35], 0.04, 0.032, 0.04, 8, 6), (x, y, z, o) => o.copy(C.cream).lerp(C.coat, smooth(0.48, 0.5, y) * 0.6), 'head');
+  for (const s of [-1, 1]) add(blob([s * 0.05, 0.47, -0.35], 0.04 * CO.ruff, 0.032 * CO.ruff, 0.04 * CO.ruff, 8, 6), (x, y, z, o) => o.copy(C.cream).lerp(C.coat, smooth(0.48, 0.5, y) * 0.6), 'head');
   // the snout: russet on top, cream underneath, a black nose
   add(tube([0, 0.483, -0.37], [0, 0.468, -0.47], [0.043, 0.032, 0.02], 10), (x, y, z, o) => o.copy(C.coat).lerp(C.cream, smooth(0.476, 0.466, y + (z + 0.47) * 0.08)), 'head');
   add(blob([0, 0.47, -0.478], 0.014, 0.012, 0.012, 8, 6), C.nose, 'head');
@@ -131,7 +151,7 @@ function buildGeometry() {
   for (const s of [-1, 1]) {
     const base = [s * 0.042, 0.545, -0.318];
     const dir = [s * 0.32, 1, 0.12];
-    add(spike(base, dir, 0.095, 0.034, 4).scale(1, 1, 0.6).translate(0, 0, base[2] * 0.4), tipCol(base, dir, 0.095, C.coat, C.sock), s < 0 ? 'earL' : 'earR');
+    add(spike(base, dir, 0.095 * CO.ear, 0.034 * CO.earW, 4).scale(1, 1, 0.6).translate(0, 0, base[2] * 0.4), tipCol(base, dir, 0.095 * CO.ear, C.coat, C.tip || C.sock), s < 0 ? 'earL' : 'earR');
   }
   // ---- legs: russet up top, black socks, little paws ----
   for (const s of [-1, 1]) {
@@ -158,7 +178,7 @@ function buildGeometry() {
     const len = Math.hypot(b[1] - a[1], b[2] - a[2]);
     const along = (x, y, z) => ((y - a[1]) * (b[1] - a[1]) + (z - a[2]) * (b[2] - a[2])) / (len * len);
     add(
-      tube(a, b, [0.03, 0.058, 0.078, 0.085, 0.078, 0.058, 0.025], 12),
+      tube(a, b, [0.03, 0.058, 0.078, 0.085, 0.078, 0.058, 0.025].map((r) => r * CO.tail), 12),
       (x, y, z, o) => o.copy(C.coat).lerp(C.dark, 0.25 * smooth(0.3, 0.6, along(x, y, z))).lerp(C.cream, smooth(0.8, 0.86, along(x, y, z))),
       (x, y, z) => {
         const u = along(x, y, z);
@@ -172,8 +192,8 @@ function buildGeometry() {
 // ---------------------------------------------------------------
 //  One fox (the mesh + its smoothed pose channels)
 // ---------------------------------------------------------------
-export function makeFoxRig(geo = null) {
-  const g = geo || (GEO ||= buildGeometry());
+export function makeFoxRig(geo = null, coat = 'red') {
+  const g = geo || (GEOS[coat] ||= buildGeometry(coat));
   const mat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 });
   const mesh = new SkinnedMesh(g, mat);
   mesh.castShadow = true;
@@ -387,10 +407,10 @@ export function poseFox(v, f, dt, alpha = 1, opts = {}) {
 // ---------------------------------------------------------------
 //  The fox view: the fox, a tossed berry, the den
 // ---------------------------------------------------------------
-export function createFoxView(F) {
+export function createFoxView(F, { coat = 'red' } = {}) {
   const group = new Group();
   group.name = 'fox';
-  const v = makeFoxRig();
+  const v = makeFoxRig(null, coat);
   group.add(v.root);
   // the berry (tossed / lying on the ground)
   const berry = new Mesh(new SphereGeometry(0.03, 10, 8), new MeshStandardMaterial({ color: C.berry, roughness: 0.4 }));
@@ -400,7 +420,7 @@ export function createFoxView(F) {
   // the den: a low mound of earth with a dark hole, facing the meadow (east)
   const den = new Group();
   {
-    const mound = new Mesh(new SphereGeometry(1, 18, 8, 0, TAU, 0, Math.PI / 2), new MeshStandardMaterial({ color: C.dirt, roughness: 1 }));
+    const mound = new Mesh(new SphereGeometry(1, 18, 8, 0, TAU, 0, Math.PI / 2), new MeshStandardMaterial({ color: coat === 'arctic' ? new Color('#dfe7ee') : C.dirt, roughness: 1 })); // (snowed over in the snow)
     mound.scale.set(0.95, 0.17, 0.8);
     mound.receiveShadow = true;
     den.add(mound);

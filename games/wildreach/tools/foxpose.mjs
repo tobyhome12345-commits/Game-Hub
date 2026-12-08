@@ -1,5 +1,6 @@
 // Wildreach fox pose check (Node): does the fox stand on its paws in every pose?
-// Run: node games/wildreach/tools/foxpose.mjs [--verbose]
+// Run: node games/wildreach/tools/foxpose.mjs [--verbose] [--coat=red|arctic]
+// (with no --coat it checks the red fox, then runs itself again for the arctic fox's winter coat)
 //
 // Poses the real skinned mesh (render/fox.js) on flat ground for: standing, walk / trot / gallop
 // through whole strides, sit, lie (curled up), sniff, eat, cower, a happy wag. For each it checks:
@@ -9,10 +10,14 @@
 //  - lying: the belly on the ground, the nose near it
 //  - sniffing / eating: the nose gets down into the grass (≤ 12 cm)
 import { Vector3 } from 'three';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { makeFoxRig, poseFox, BONES } from '../js/render/fox.js';
 
 const VERBOSE = process.argv.includes('--verbose');
-const v = makeFoxRig();
+const COAT_ARG = (process.argv.find((a) => a.startsWith('--coat=')) || '').slice(7);
+const COAT = COAT_ARG || 'red';
+const v = makeFoxRig(null, COAT);
 v.t = 0; // (breathing etc. start at the same moment every run)
 const mesh = v.mesh;
 const pos = mesh.geometry.attributes.position;
@@ -146,5 +151,16 @@ settle({ cower: 1 });
 settle({ happy: 2, sit: 1 });
 check('wag', lowest(all) > -0.025, `lowest ${(lowest(all) * 100).toFixed(1)} cm`);
 if (VERBOSE) console.log('vertices', pos.count);
-console.log(fails ? `FOX POSES: ${fails} problem(s)` : 'FOX POSES OK');
+const tag = COAT_ARG ? ` (${COAT})` : '';
+console.log(fails ? `FOX POSES${tag}: ${fails} problem(s)` : `FOX POSES OK${tag}`);
+// (then the arctic fox, in its own run: the geometry is built once per process)
+if (!COAT_ARG) {
+  console.log('--- arctic coat ---');
+  try {
+    process.stdout.write(execFileSync(process.execPath, [fileURLToPath(import.meta.url), '--coat=arctic', ...(VERBOSE ? ['--verbose'] : [])], { encoding: 'utf8' }));
+  } catch (e) {
+    process.stdout.write(e.stdout || '');
+    fails++;
+  }
+}
 process.exit(fails ? 1 : 0);

@@ -167,17 +167,18 @@ let foxApi = null;
 let foxView = null;
 let seedsView = null;
 const FOX_ACTS = { startUse, startToss };
+const ARCTIC = FEAT.fox === 'arctic';
 if (FEAT.fox) Promise.all([import('./core/fox.js'), import('./render/fox.js'), import('./render/seeds.js')]).then(([fc, fv, sv]) => {
   foxApi = fc;
   F = fc.createFox(world, save.fox, 7);
   F.canPop = canPop;
   if (F.friend) fc.placeFox(F, player.pos.x + 1.5, player.pos.z + 1.5); // (a friend waits by you)
-  foxView = fv.createFoxView(F);
+  foxView = fv.createFoxView(F, { coat: ARCTIC ? 'arctic' : 'red' }); // (one fox: red at home, a white winter coat in the snow)
   scene.add(foxView.group);
   seedsView = sv.createSeedsView(world, F, (id) => save.seeds.includes(id));
   scene.add(seedsView.group);
   // the den on the compass, until the fox is your friend
-  hud.addMark(F.den.x, F.den.z, '🐾', '#ffb27a', () => !F || F.friend || F.trust > 0);
+  hud.addMark(F.den.x, F.den.z, '🐾', ARCTIC ? '#cfe6ff' : '#ffb27a', () => !F || F.friend || F.trust > 0);
 });
 // ---------- rabbits and deer (also loaded on the side) ----------
 let wild = null; // the wildlife sim (core/wildlife.js)
@@ -189,10 +190,19 @@ if (FEAT.wildlife) Promise.all([import('./core/wildlife.js'), import('./render/w
   wildView = wv.createWildlifeView(wild);
   scene.add(wildView.group);
 });
+// the first time each kind runs off near you (Hearthmeadow keeps its one 'wild' tip)
+const WILD_TIPS = {
+  rabbit: ['wild', 'Thump thump! The rabbits ran off. Sneak (C) and creep up slowly to get close.'],
+  deer: ['wild', 'The deer bolted! Wild animals flee from running feet. Sneak (C) and move slowly to get close.'],
+  reindeer: ['reindeer', 'The reindeer herd stampeded off! Sneak (C) and move slowly to get close to them.'],
+  goat: ['goat', 'The mountain goats bounded up the cliffs! Sneak (C) close, or climb up after them.'],
+  ptarmigan: ['ptarmigan', 'Whirr! Ptarmigan burst out of the snow. They hide in plain sight: sneak (C) to get really close.'],
+};
 function handleWild() {
   for (const e of wild.events) {
     audio.event(e, player);
-    if (Math.hypot(e.x - player.pos.x, e.z - player.pos.z) < 40) tip('wild', e.kind === 'deer' ? 'The deer bolted! Wild animals flee from running feet. Sneak (C) and move slowly to get close.' : 'Thump thump! The rabbits ran off. Sneak (C) and creep up slowly to get close.', 600);
+    const t = WILD_TIPS[e.kind];
+    if (t && Math.hypot(e.x - player.pos.x, e.z - player.pos.z) < 40) tip(t[0], t[1], 600);
   }
   wild.events.length = 0;
 }
@@ -285,7 +295,9 @@ function startGame() {
   if (!TEST) input.lock();
   if (!HOME) {
     hud.banner(REGION.name, `Region ${REGION.num} · ${REGION.tag}`, 4);
-    setTimeout(() => mode === 'play' && hud.toast(`Brrr! Nothing lives in ${REGION.name} yet: explore, climb and glide. Esc → Travel to go home.`), 4500);
+    const friend = save.fox && save.fox.friend;
+    if (ARCTIC && friend) setTimeout(() => mode === 'play' && hud.toast(`❄️ ${save.fox.name || 'Your fox'} grew a fluffy white winter coat!`), 4500);
+    setTimeout(() => mode === 'play' && hud.toast(REGION.hello || `Esc → Travel to go home.`), ARCTIC && friend ? 9000 : 4500);
     return;
   }
   if (save.shards.length === 0 && !save.attuned) hud.banner('Hearthmeadow', 'Find the five Sky Shards', 4);
@@ -641,7 +653,7 @@ function checkPickups() {
   const fp = !sealCamp && !nearStaff() && F ? foxApi.foxPrompt(F, player) : null;
   hud.hint(nearStaff() && !pickup ? [['E', 'Pick up the Dawnstaff']] : sealCamp && player.staff && !(player.act && player.act.kind === 'channel') ? [['E', 'Hold: unbind the seal (unseen!)']] : fp ? [['E', fp.label]] : []);
   // the first time you come near the fox's den
-  if (F && !F.friend && !save.tips.den && Math.hypot(p.x - F.den.x, p.z - F.den.z) < 30) tip('den', 'A fox den! The fox is shy: pick berries from bushes (E), then crouch (C), keep still and wait for it.');
+  if (F && !F.friend && Math.hypot(p.x - F.den.x, p.z - F.den.z) < 30) tip(ARCTIC ? 'denSnow' : 'den', `${ARCTIC ? 'An arctic fox den! It\'s' : 'A fox den! The fox is'} shy: pick berries from bushes (E), then crouch (C), keep still and wait for it.`);
   for (const it of shards.items) {
     if (it.taken || save.shards.includes(it.shard.id)) continue;
     const s = it.shard;

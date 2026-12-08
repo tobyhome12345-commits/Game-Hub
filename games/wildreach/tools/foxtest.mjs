@@ -1,5 +1,8 @@
 // Wildreach fox test (Node): can you befriend the fox fairly, and is it a good friend?
-// Run: node games/wildreach/tools/foxtest.mjs [--verbose] [--only=befriend,careless,follow,sit,hide,seeds,growl,fuzz] [--runs=N]
+// Run: node games/wildreach/tools/foxtest.mjs [--verbose] [--only=befriend,careless,follow,sit,hide,seeds,growl,fuzz] [--runs=N] [--region=frostpeak]
+//
+//  --region=frostpeak  the arctic fox: its den by Arrival Vale, the run round the vale (befriend, careless,
+//                      follow, sit, fuzz; there's no lake swim / cliff glide / gloom / Sun Seeds there)
 //
 //  befriend  pick berries, then creep up crouched and toss / hand them over: friends in 3 visits
 //  careless  walking (upright) or running up to it: it bolts, every time, and never comes to you
@@ -17,20 +20,26 @@ import { createPlayer, stepPlayer, placePlayer, waterDepth } from '../js/core/pl
 import { createCombat, stepCombat } from '../js/core/combat.js';
 import { createGloom, stepGloom, warmGloom } from '../js/core/creatures.js';
 import { startUse, startToss } from '../js/core/actions.js';
-import { createFox, stepFox, foxPrompt, foxUse, placeFox, berryBush, FOX } from '../js/core/fox.js';
+import { createFox, stepFox, foxPrompt, foxUse, placeFox, berryBush, foxDen, FOX } from '../js/core/fox.js';
 import { spotNear } from '../js/core/walker.js';
 import { propPush } from '../js/core/colliders.js';
-import { groundHeight, START, cliffZ } from '../js/core/terrain.js';
+import { groundHeight, START, cliffZ, setRegion } from '../js/core/terrain.js';
 
 const args = process.argv.slice(2);
 const VERBOSE = args.includes('--verbose');
 const ONLY = (args.find((a) => a.startsWith('--only=')) || '').slice(7).split(',').filter(Boolean);
 const RUNS = +((args.find((a) => a.startsWith('--runs=')) || '').slice(7) || 8);
+const REGION = (args.find((a) => a.startsWith('--region=')) || '').slice(9) || 'hearthmeadow';
+const HOME = REGION === 'hearthmeadow';
 const DT = 1 / 60;
+setRegion(REGION);
 const world = createWorld();
 attachTrunks(world);
 const A = { startUse, startToss };
-const L = (x, z) => ({ x: START.x + x, z: START.z + z });
+// (everything is placed round the meadow's START, or where you arrive in another region)
+const ORIGIN = HOME ? START : world.spawn;
+const L = (x, z) => ({ x: ORIGIN.x + x, z: ORIGIN.z + z });
+const DEN = () => (HOME ? L(FOX.den.x, FOX.den.z) : foxDen(world));
 const yawTo = (p, x, z) => Math.atan2(-(x - p.pos.x), -(z - p.pos.z));
 let rs = 1;
 const rnd = () => ((rs = (rs * 16807) % 2147483647) - 1) / 2147483646;
@@ -127,7 +136,20 @@ function findBush(F, x, z, R = 60) {
       if (b) return b;
     }
   }
-  return null;
+  // (bushes are sparser in the snow: then a closer look, every 3 m out to R)
+  let best = null;
+  let bd = Infinity;
+  for (let i = -R; i <= R; i += 3) {
+    for (let j = -R; j <= R; j += 3) {
+      const b = i * i + j * j <= R * R && berryBush(F, x + i, z + j);
+      const d = b ? Math.hypot(b.x - x, b.z - z) : Infinity;
+      if (d < bd) {
+        bd = d;
+        best = b;
+      }
+    }
+  }
+  return best;
 }
 
 // go and pick berries till we have n
@@ -152,7 +174,7 @@ function gather(S, n, limit = 120) {
 
 // ---------- befriend: berries, crouch, creep in, wait, toss; three visits ----------
 function befriend(seed, quiet = false) {
-  const den = L(FOX.den.x, FOX.den.z);
+  const den = DEN();
   const a0 = rnd() * Math.PI * 0.8 + Math.PI * 0.1; // (from the meadow side: east)
   const S = setup(seed, den.x + Math.sin(a0) * 45, den.z + Math.cos(a0) * 45 * 0.6, 0);
   const { F, p } = S;
@@ -199,7 +221,7 @@ function befriend(seed, quiet = false) {
 
 // ---------- careless: walk up upright / run at it with berries ----------
 function careless(seed, run) {
-  const den = L(FOX.den.x, FOX.den.z);
+  const den = DEN();
   const S = setup(seed, den.x + 40, den.z + (rnd() - 0.5) * 20, 0, { berries: 4 });
   const { F, p } = S;
   let came = 0;
@@ -438,7 +460,7 @@ function fuzz(seed, secs) {
     if (S.t % 1.5 < DT) {
       inp = { camYaw: rnd() * Math.PI * 2, ay: rnd() < 0.8 ? 1 : 0, ax: rnd() < 0.2 ? rnd() * 2 - 1 : 0, sprint: rnd() < 0.4, jump: rnd() < 0.1, sneak: rnd() < 0.1, roll: rnd() < 0.05 };
       // (and stay round the meadow)
-      if (Math.hypot(p.pos.x - START.x, p.pos.z - START.z) > 140) inp.camYaw = yawTo(p, START.x, START.z);
+      if (Math.hypot(p.pos.x - ORIGIN.x, p.pos.z - ORIGIN.z) > 140) inp.camYaw = yawTo(p, ORIGIN.x, ORIGIN.z);
     }
     step(S, inp);
     inp.jump = inp.sneak = inp.roll = false;
@@ -482,6 +504,8 @@ if (want('follow')) {
   if (VERBOSE) for (const q of r) console.log('  ', JSON.stringify(q));
   const med = r.map((q) => q.med).sort((a, b) => a - b);
   report('follow', `kept up ${r.filter((q) => q.ok).length}/${RUNS}   distance median ${med[Math.floor(med.length / 2)].toFixed(1)} m  worst p90 ${Math.max(...r.map((q) => q.p90)).toFixed(1)} m  longest > 15 m ${Math.max(...r.map((q) => q.farMax)).toFixed(1)} s  pops ${r.reduce((s, q) => s + q.pops, 0)}`, r.every((q) => q.ok));
+}
+if (want('follow') && HOME) {
   const g = [];
   for (let i = 0; i < Math.min(RUNS, 4); i++) g.push(climbGlide(350 + i));
   if (VERBOSE) for (const q of g) console.log('  ', JSON.stringify(q));
@@ -498,21 +522,21 @@ if (want('sit')) {
   if (VERBOSE) for (const q of r) console.log('  ', JSON.stringify(q));
   report('sit', `sat ${r.filter((q) => q.satAt > 0).length}/${RUNS} (avg ${(r.reduce((s, q) => s + q.satAt, 0) / RUNS).toFixed(1)} s, ${(r.reduce((s, q) => s + q.satD, 0) / RUNS).toFixed(2)} m away)  lay down ${r.filter((q) => q.layAt > 0).length}/${RUNS}  petted ${r.filter((q) => q.petted).length}/${RUNS}`, r.every((q) => q.ok));
 }
-if (want('hide')) {
+if (want('hide') && HOME) {
   rs = 15;
   const r = [];
   for (let i = 0; i < Math.min(RUNS, 6); i++) r.push(hide(500 + i));
   if (VERBOSE) for (const q of r) console.log('  ', JSON.stringify(q));
   report('hide', `hid from the fight ${r.filter((q) => q.ok).length}/${r.length}   most time within 4 m of the creature ${Math.max(...r.map((q) => q.near)).toFixed(1)} s`, r.every((q) => q.ok));
 }
-if (want('seeds')) {
+if (want('seeds') && HOME) {
   rs = 17;
   const r = seeds(700);
   if (VERBOSE) for (const q of r) console.log('  ', JSON.stringify(q));
   const got = r.filter((q) => q.dugAt > 0);
   report('seeds', `dug up ${got.length}/${r.length}   avg ${(got.reduce((a, q) => a + q.dugAt, 0) / Math.max(1, got.length)).toFixed(1)} s after you stop 8 m away   digging at most ${Math.max(...r.map((q) => q.digD)).toFixed(2)} m from the spot`, r.every((q) => q.dugAt > 0 && q.dugAt < 15 && q.digD < 0.6));
 }
-if (want('growl')) {
+if (want('growl') && HOME) {
   rs = 18;
   const r = [];
   for (const id of ['path', 'forest', 'ledge', 'needle', 'watch']) r.push(growl(800, id));
@@ -530,5 +554,5 @@ console.log('problems', JSON.stringify(problems));
 for (const [k, v] of Object.entries(firstProblem)) console.log('  first', k, v);
 console.log(`stepFox ${(stepMs / Math.max(1, stepN)).toFixed(3)} ms avg, ${stepMax.toFixed(2)} ms max`);
 const clean = Object.values(problems).every((v) => v === 0);
-console.log(allOk && clean ? 'FOX OK' : 'FOX PROBLEMS');
+console.log(allOk && clean ? `FOX OK${HOME ? '' : ` (${REGION})`}` : 'FOX PROBLEMS');
 process.exit(allOk && clean ? 0 : 1);

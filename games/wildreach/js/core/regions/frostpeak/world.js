@@ -28,6 +28,10 @@ export function frostpeakWorld() {
     boxes,
     waystone,
     spawn,
+    // the wild arctic fox's den: on the edge of the pines north-west of the vale, with plenty of
+    // berry bushes round it (found with a probe; tools/frosttest.mjs checks it: standable, ≥ 6 bushes
+    // within 60 m, walkable from where you arrive)
+    foxDen: { x: v.x - 100, z: v.z - 100 },
     // named places: a banner the first time you get to each one
     places: PLACES.map((p) => ({ ...p })),
     keepClear: [{ x: v.x, z: v.z, r: 16 }],

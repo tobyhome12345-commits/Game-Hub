@@ -42,10 +42,15 @@ export function boxOverlap(b, x, z, y, r) {
   return { lx, lz, px, pz };
 }
 
-// can a body (radius r) stand at (x, z)? (dry, not a cliff, not inside anything)
-export function standable(world, x, z, r = 0.42) {
+// how steep an animal may go: the lowest ground normal y it stands on (0.62 ≈ 52°; goats go steeper)
+export const MIN_NY = 0.62;
+// (the most a step may climb per metre on that ground: a bit more than the slope itself)
+const climbFor = (ny) => (ny >= MIN_NY ? 1.1 : Math.sqrt(1 - ny * ny) / ny + 0.15);
+
+// can a body (radius r) stand at (x, z)? (dry, not a cliff, not inside anything; ny = steepest ground)
+export function standable(world, x, z, r = 0.42, ny = MIN_NY) {
   if (waterDepth(x, z) > 0.35) return false;
-  if (groundNormal(x, z, _n).y < 0.62) return false;
+  if (groundNormal(x, z, _n).y < ny) return false;
   const y = groundHeight(x, z);
   for (const b of world.boxes) if (boxOverlap(b, x, z, y, r)) return false;
   if (world.trunks) for (const t of world.trunks(x, z)) if (propPush(t, x, z, y + 0.3, r, _o) > 0.02) return false;
@@ -53,15 +58,16 @@ export function standable(world, x, z, r = 0.42) {
 }
 
 // a step from (x0, z0) to (x1, z1) on foot: dry, not too steep, no ledge
-export function stepOk(x0, z0, y0, x1, z1) {
+export function stepOk(x0, z0, y0, x1, z1, ny = MIN_NY) {
   if (waterDepth(x1, z1) > 0.35) return false;
-  if (groundNormal(x1, z1, _n).y < 0.62) return false;
+  if (groundNormal(x1, z1, _n).y < ny) return false;
   const d = Math.hypot(x1 - x0, z1 - z0);
-  return Math.abs(groundHeight(x1, z1) - y0) < 0.35 + d * 1.1;
+  return Math.abs(groundHeight(x1, z1) - y0) < 0.35 + d * climbFor(ny);
 }
 
-// is the way ahead (heading h, `dist` metres) clear for a body of radius r?
+// is the way ahead (heading h, `dist` metres) clear for a body of radius r? (a.ny: how steep it may go)
 export function clearAhead(world, a, h, dist, r) {
+  const ny = a.ny ?? MIN_NY;
   const fx = -Math.sin(h);
   const fz = -Math.cos(h);
   let x0 = a.x;
@@ -70,7 +76,7 @@ export function clearAhead(world, a, h, dist, r) {
   for (let s = 0.6; s <= dist + 1e-6; s += 0.6) {
     const x = a.x + fx * s;
     const z = a.z + fz * s;
-    if (!stepOk(x0, z0, y0, x, z) || !standable(world, x, z, r)) return false;
+    if (!stepOk(x0, z0, y0, x, z, ny) || !standable(world, x, z, r, ny)) return false;
     x0 = x;
     z0 = z;
     y0 = groundHeight(x, z);
@@ -95,8 +101,9 @@ export function steerTo(world, a, want, r, look = 1.8) {
 }
 
 // move along a.steer at `speed` (accelerating at `accel`), on foot, pushed out of whatever is solid.
-// a = { x, y, z, vx, vz, steer }. Returns how far it really moved.
+// a = { x, y, z, vx, vz, steer, (hy, ny) }. Returns how far it really moved.
 export function walk(world, a, dt, speed, accel, r) {
+  const ny = a.ny ?? MIN_NY;
   const tx = -Math.sin(a.steer) * speed;
   const tz = -Math.cos(a.steer) * speed;
   const k = 1 - Math.exp(-dt * accel / Math.max(1, speed));
@@ -104,11 +111,11 @@ export function walk(world, a, dt, speed, accel, r) {
   a.vz += (tz - a.vz) * k;
   let nx = a.x + a.vx * dt;
   let nz = a.z + a.vz * dt;
-  if (!stepOk(a.x, a.z, a.y, nx, nz)) {
-    if (stepOk(a.x, a.z, a.y, nx, a.z)) {
+  if (!stepOk(a.x, a.z, a.y, nx, nz, ny)) {
+    if (stepOk(a.x, a.z, a.y, nx, a.z, ny)) {
       nz = a.z;
       a.vz = 0;
-    } else if (stepOk(a.x, a.z, a.y, a.x, nz)) {
+    } else if (stepOk(a.x, a.z, a.y, a.x, nz, ny)) {
       nx = a.x;
       a.vx = 0;
     } else {
@@ -139,7 +146,7 @@ export function walk(world, a, dt, speed, accel, r) {
     nz = b.z - lx * b.sin + lz * b.cos;
   }
   // (the push-out mustn't land it in the water or on a cliff)
-  if (!stepOk(a.x, a.z, a.y, nx, nz)) {
+  if (!stepOk(a.x, a.z, a.y, nx, nz, ny)) {
     nx = a.x;
     nz = a.z;
   }
@@ -151,15 +158,15 @@ export function walk(world, a, dt, speed, accel, r) {
 }
 
 // a standable spot near (x, z): tries rings outwards (r = body radius). null if none within `max` m
-export function spotNear(world, x, z, r, max = 8, from = null) {
-  if (standable(world, x, z, r) && (!from || reachableStep(from, x, z))) return { x, z };
+export function spotNear(world, x, z, r, max = 8, from = null, ny = MIN_NY) {
+  if (standable(world, x, z, r, ny) && (!from || reachableStep(from, x, z))) return { x, z };
   for (let R = 1; R <= max; R += 1) {
     const n = Math.max(6, Math.round(R * 5));
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + R * 0.7;
       const px = x + Math.sin(a) * R;
       const pz = z + Math.cos(a) * R;
-      if (standable(world, px, pz, r) && (!from || reachableStep(from, px, pz))) return { x: px, z: pz };
+      if (standable(world, px, pz, r, ny) && (!from || reachableStep(from, px, pz))) return { x: px, z: pz };
     }
   }
   return null;

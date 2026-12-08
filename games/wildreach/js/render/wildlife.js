@@ -93,6 +93,14 @@ const RABBIT = {
   nose: [0, 0.158, -0.183],
   show: 75, // m: further away it isn't drawn (it'd be a pixel)
   radius: 0.25,
+  // how it moves (render only): speeds where the run blends in, the stride (m per cycle) slow → racing,
+  // half its body length (for the slope), the most it pitches on a slope (rad, × how much), roll the same sideways
+  runAt: [1.6, 7],
+  stride: [0.42, 2.3],
+  half: 0.12,
+  pitch: [0.5, 0.75],
+  roll: [0, 0],
+  pose: poseRabbit,
 };
 const RC = {
   coat: new Color('#8b6e55'),
@@ -183,6 +191,13 @@ const DEER = {
   nose: [0, 1.05, -0.86],
   show: 160,
   radius: 1.0,
+  runAt: [1.6, 5.5],
+  stride: [0.95, 3.4],
+  half: 0.4,
+  pitch: [0.5, 0.75],
+  roll: [0, 0],
+  antlers: 'stag', // (only the stags show them; 'all' = every one)
+  pose: poseDeer,
 };
 const DC = {
   coat: new Color('#94593a'),
@@ -288,7 +303,7 @@ export function rigMatrices(rig, out, at) {
 
 // per-animal smoothed pose channels
 export function makeLook(m, seed = 0) {
-  return { phase: seed % 1, amp: 0, run: 0, graze: 0, alert: 0, look: 0, ear: [0, 0], twitch: 1 + seed * 3, earKick: [0, 0], tail: 0, antler: 0, pitch: 0 };
+  return { phase: seed % 1, amp: 0, run: 0, graze: 0, alert: 0, look: 0, ear: [0, 0], twitch: 1 + seed * 3, earKick: [0, 0], tail: 0, antler: 0, pitch: 0, roll: 0 };
 }
 
 function resetBones(rig) {
@@ -315,14 +330,15 @@ const kick = (k) => Math.sin(k * Math.PI * 2) * smooth(0, 0.2, k);
 // to = where the player is (they look at you when alert). time for little idle motions.
 // move the smoothed channels on (also for animals off screen, so they're right when they come into view)
 export function stepLook(kind, L, m, x, z, yaw, dt, to, rand = Math.random) {
+  const def = KINDS[kind].def;
   const an = m.anim;
   const sp = an.speed;
   L.graze += (an.graze - L.graze) * ease(6, dt);
   L.alert += (an.alert - L.alert) * ease(6, dt);
   L.amp += ((sp > 0.25 ? 1 : 0) - L.amp) * ease(sp > 0.25 ? 10 : 5, dt);
-  const ru = kind === 'rabbit' ? smooth(1.6, 7, sp) : smooth(1.6, 5.5, sp);
+  const ru = smooth(def.runAt[0], def.runAt[1], sp);
   L.run += (ru - L.run) * ease(5, dt);
-  const stride = kind === 'rabbit' ? mix(0.42, 2.3, L.run) : mix(0.95, 3.4, L.run);
+  const stride = mix(def.stride[0], def.stride[1], L.run);
   L.phase = (L.phase + (Math.max(sp, L.amp * 0.6) / stride) * dt) % 1;
   if (dt > 0) twitchEars(L, dt, rand);
   // look toward you when alert (the head / neck turns)
@@ -334,17 +350,25 @@ const _f = new Vector3();
 export function poseAnimal(rig, L, m, x, y, z, yaw, dt, time, to, ground = groundHeight, rand = Math.random) {
   resetBones(rig);
   const B = rig.bones;
+  const def = rig.def;
   stepLook(rig.kind, L, m, x, z, yaw, dt, to, rand);
   // the slope: tip the body to follow the ground
   const fx = -Math.sin(yaw);
   const fz = -Math.cos(yaw);
-  const half = rig.kind === 'rabbit' ? 0.12 : 0.4;
+  const half = def.half;
   const slope = Math.atan2(ground(x + fx * half, z + fz * half) - ground(x - fx * half, z - fz * half), half * 2);
-  L.pitch += (clamp(slope, -0.5, 0.5) * 0.75 - L.pitch) * ease(8, dt);
+  L.pitch += (clamp(slope, -def.pitch[0], def.pitch[0]) * def.pitch[1] - L.pitch) * ease(8, dt);
+  // (and sideways, for the ones that stand on steep hillsides: the right side up when the ground is higher there)
+  if (def.roll[1]) {
+    const w = def.width || half * 0.5;
+    const side = Math.atan2(ground(x - fz * w, z + fx * w) - ground(x + fz * w, z - fx * w), w * 2);
+    L.roll += (clamp(side, -def.roll[0], def.roll[0]) * def.roll[1] - L.roll) * ease(8, dt);
+  }
   rig.root.position.set(x, y, z);
   rig.root.rotation.set(0, yaw, 0, 'YXZ');
-  const lift = rig.kind === 'rabbit' ? poseRabbit(B, L, time) : poseDeer(B, L, time, m);
+  const lift = def.pose(B, L, time, m, def);
   B.hips.rotation.x += L.pitch;
+  if (def.roll[1]) B.hips.rotation.z += L.roll;
   // keep the lowest foot on the ground (+ the hop's lift)
   rig.root.updateMatrixWorld(true);
   let lo = Infinity;
@@ -414,7 +438,7 @@ function poseRabbit(B, L, time) {
   return rise * amp;
 }
 
-function poseDeer(B, L, time, m) {
+function poseDeer(B, L, time, m, def) {
   const amp = L.amp;
   const run = L.run;
   const g = L.graze * (1 - amp);
@@ -477,7 +501,7 @@ function poseDeer(B, L, time, m) {
   L.tail += ((amp * run > 0.3 ? 1 : 0) - L.tail) * 0.15;
   B.tail.rotation.x = -1.6 * L.tail + Math.sin(time * 2.3) * 0.08 * (1 - L.tail);
   // antlers only on the stags
-  B.antler.scale.setScalar(m.stag ? 1 : 0.0001);
+  B.antler.scale.setScalar(m.stag || def.antlers === 'all' ? 1 : 0.0001);
   // (breathing)
   B.chest.scale.set(1 + Math.sin(time * 2.2) * 0.01, 1 + Math.sin(time * 2.2) * 0.01, 1);
   return 0;

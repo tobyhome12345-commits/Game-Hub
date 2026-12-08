@@ -72,7 +72,7 @@ const FIGHT = new Set(['chase', 'windup', 'lunge', 'strike', 'exposed', 'recover
 //  Setup + save
 // ---------------------------------------------------------------
 export function foxDen(world) {
-  const d = L(FOX.den.x, FOX.den.z);
+  const d = world.foxDen || L(FOX.den.x, FOX.den.z); // (a region can put its own den somewhere)
   return spotNear(world, d.x, d.z, 0.6, 10) || d;
 }
 

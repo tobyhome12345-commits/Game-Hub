@@ -59,21 +59,28 @@ export const HERDS = [
 ];
 const ACTIVE = 170; // m: further away from you, a group just stands still (nothing to work out)
 
+// the homes: a region lists its own (world.herds: { kind, x, z, n }, absolute); Hearthmeadow's are HERDS
+export function herdList(world) {
+  if (world.region && world.region !== 'hearthmeadow') return world.herds || [];
+  return HERDS.map((h) => ({ kind: h.kind, x: START.x + h.at[0], z: START.z + h.at[1], n: h.n }));
+}
+
 export function createWildlife(world, seed = 11) {
   const W = { world, rand: rng(seed), time: 0, events: [], list: [], herds: [] };
-  for (const h of HERDS) {
-    const hx = START.x + h.at[0];
-    const hz = START.z + h.at[1];
+  for (const h of herdList(world)) {
+    const hx = h.x;
+    const hz = h.z;
     const herd = { kind: h.kind, x: hx, z: hz, members: [], fledAt: -99 };
     const K = WILD[h.kind];
+    const ny = K.minNy; // (undefined = the walker's usual limit)
     for (let i = 0; i < h.n; i++) {
       const a = W.rand() * TAU;
       const rr = 1.5 + W.rand() * K.home * 0.5;
-      const s = spotNear(world, hx + Math.sin(a) * rr, hz + Math.cos(a) * rr, K.r + 0.1, 6) || spotNear(world, hx, hz, K.r + 0.1, 12) || { x: hx, z: hz };
+      const s = spotNear(world, hx + Math.sin(a) * rr, hz + Math.cos(a) * rr, K.r + 0.1, 6, null, ny) || spotNear(world, hx, hz, K.r + 0.1, 12, null, ny) || { x: hx, z: hz };
       const m = {
         kind: h.kind, K, herd, id: `${h.kind}${W.list.length}`, stag: h.kind === 'deer' && i === 0, // (one stag with antlers per herd)
         x: s.x, y: groundHeight(s.x, s.z), z: s.z, px: s.x, py: 0, pz: s.z, yaw: W.rand() * TAU, pyaw: 0,
-        vx: 0, vz: 0, steer: 0, side: W.rand() < 0.5 ? -1 : 1, steerT: 0, hy: K.hy,
+        vx: 0, vz: 0, steer: 0, side: W.rand() < 0.5 ? -1 : 1, steerT: 0, hy: K.hy, ny,
         state: 'graze', t: 0, until: 1 + W.rand() * 4, goal: null, from: null, zigT: 0, stuck: 0,
         anim: { speed: 0, graze: 1, alert: 0 },
       };
@@ -258,7 +265,7 @@ function stepOne(W, m, p, dt, fox) {
         // a spot near home (straight home if it's wandered off)
         const a = W.rand() * TAU;
         const rr = dh > K.home ? K.home * 0.4 : W.rand() * K.home;
-        m.goal = spotNear(W.world, m.herd.x + Math.sin(a) * rr, m.herd.z + Math.cos(a) * rr, K.r + 0.1, 3) || { x: m.herd.x, z: m.herd.z };
+        m.goal = spotNear(W.world, m.herd.x + Math.sin(a) * rr, m.herd.z + Math.cos(a) * rr, K.r + 0.1, 3, null, m.ny) || { x: m.herd.x, z: m.herd.z };
       }
       const gd = Math.hypot(m.goal.x - m.x, m.goal.z - m.z);
       move(W, m, dt, K.speed.hop);
