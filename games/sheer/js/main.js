@@ -24,6 +24,7 @@ import { skyAt, clockText, createBirds, updateBirds } from './render/sky.js';
 import { drawScene } from './render/scene.js';
 import { dialog, letter, shop, board, openMap, closeMap, mapOpen, uiAdvance } from './ui.js';
 import { createInput } from './input.js';
+import { initAudio, sfx, updateWind, updateMusic, setSound, setMusic, audioPrefs } from './audio.js';
 
 const TEST = new URLSearchParams(location.search).has('test');
 const SAVE_KEY = 'sheer.save.v1';
@@ -253,6 +254,19 @@ $('home-btn').onclick = () => {
   setPause(false);
   respawn(G.camp ? 'camp' : 'home');
 };
+const soundLabel = () => {
+  $('sound-btn').textContent = `🔊 Sound: ${audioPrefs.sound ? 'on' : 'off'}`;
+  $('music-btn').textContent = `🎵 Music: ${audioPrefs.music ? 'on' : 'off'}`;
+};
+soundLabel();
+$('sound-btn').onclick = () => {
+  setSound(!audioPrefs.sound);
+  soundLabel();
+};
+$('music-btn').onclick = () => {
+  setMusic(!audioPrefs.music);
+  soundLabel();
+};
 const showControls = () => ($('controls').hidden = false);
 $('pause-controls').onclick = showControls;
 $('title-controls').onclick = showControls;
@@ -286,12 +300,16 @@ function doActions(inp, dt) {
   if (inp.pitonP) {
     const r = placePiton(p, W);
     if (r.ok) {
+      sfx.piton();
       fx.pebbles(r.x, r.y, 3, '#9a9aa6');
       fx.chalk(r.x, r.y, 3);
       if (r.line) toast('Fixed rope tied! It stays on the wall.', 'good');
     } else if (WHY[r.why]) toast(WHY[r.why]);
   }
-  if (inp.unclipP && unclip(p)) toast('Unclipped. Climbing free!');
+  if (inp.unclipP && unclip(p)) {
+    sfx.unclip();
+    toast('Unclipped. Climbing free!');
+  }
   // E: tap = talk / clip / read. Hold = pull a piton out / pitch camp.
   const pt = pitonNear(p, W);
   const use = useTarget();
@@ -310,6 +328,7 @@ function doActions(inp, dt) {
       G.holdTarget = 'done';
     } else if (tgt !== 'camp' && G.holdE >= PITON.hold) {
       pickUpPiton(p, W, pt.id);
+      sfx.unclip();
       fx.pebbles(pt.x, pt.y, 4, '#9a9aa6');
       toast('Piton back on your rack.');
       G.holdE = 0;
@@ -318,7 +337,10 @@ function doActions(inp, dt) {
   } else if (!inp.use) {
     // let go before it came out = a tap: clip onto it
     if (G.holdTarget && G.holdTarget !== 'done' && G.holdTarget !== 'camp' && G.holdE < PITON.hold && p.clip !== G.holdTarget) {
-      if (clipTo(p, W, G.holdTarget)) toast('Clipped in.');
+      if (clipTo(p, W, G.holdTarget)) {
+        sfx.clip();
+        toast('Clipped in.');
+      }
     }
     G.holdE = 0;
     G.holdTarget = null;
@@ -327,7 +349,10 @@ function doActions(inp, dt) {
     if (use.kind === 'npc') talkTo(use.n);
     else if (use.kind === 'carving') readCarving(use.c);
     else if (use.kind === 'splice') splice();
-  } else if (inp.useP && pt && pt.owner !== 'me' && !holdPiton && clipTo(p, W, pt.id)) toast('Clipped in.');
+  } else if (inp.useP && pt && pt.owner !== 'me' && !holdPiton && clipTo(p, W, pt.id)) {
+    sfx.clip();
+    toast('Clipped in.');
+  }
 }
 
 function pitchCamp() {
@@ -340,6 +365,7 @@ function pitchCamp() {
   p.clip = null;
   hero.init = false;
   fx.dust(x, y, 8);
+  sfx.piton();
   toast('Camp pitched! The moths will bring you back here.', 'good');
   save();
 }
@@ -358,6 +384,7 @@ const storyApi = {
   },
   lamp() {
     G.lampLit = true;
+    sfx.lamp();
     banner('Lampwick Perch', 'The lamp is lit!');
   },
   letter(o) {
@@ -384,6 +411,7 @@ async function talkTo(n) {
     if (c.broken) lines.push(`Oh… it’s broken. Never mind, runner. Accidents happen on the Sheer.`);
     else if (!story.length) lines.push(thanks(c));
     lines.push(...story);
+    sfx.deliver();
     toast(`Delivered! +${pay} glints${c.kind === 'urgent' && c.time > 0 ? ' (on time bonus!)' : ''}`, 'good');
     G.jobs = []; // a fresh board after every delivery
   }
@@ -395,6 +423,7 @@ async function talkTo(n) {
   if (G.pendingLetter) {
     const o = G.pendingLetter;
     G.pendingLetter = null;
+    sfx.page();
     await letter(o);
     if (G.story.flags.chapterDone && !G.story.flags.endShown) {
       G.story.flags.endShown = true;
@@ -428,6 +457,7 @@ async function openShop(seller) {
     G.glints -= item.cost;
     G.owned.add(id);
     applyStats();
+    sfx.buy();
     toast(`${item.icon} ${item.name}!`, 'good');
     if (id === 'portaledge') toast('Climbing? Hold E to pitch camp.', 'good');
     if (id === 'cloak') toast('Hold JUMP while falling to glide!', 'good');
@@ -456,6 +486,7 @@ async function readCarving(c) {
   setMode('ui');
   const first = !G.found.has(c.id);
   G.found.add(c.id);
+  sfx.page();
   await letter({ kind: c.kind === 'marrow' ? 'Scratched into the rock' : 'An ancient carving', title: c.title, body: c.text, sign: '', stone: true });
   if (first) {
     G.glints += 5;
@@ -468,6 +499,7 @@ async function readCarving(c) {
 function splice() {
   G.story.flags.spliced = true;
   fixPostLine(W.R, 'mileline');
+  sfx.lamp();
   fx.sparkle(SPLICE_AT.x, SPLICE_AT.y, 16);
   banner('The Glass Mile', 'Line spliced!');
   refreshGoal();
@@ -492,6 +524,7 @@ function breakFragile(why) {
     if (c.id === 'honey') G.story.flags.gotHoney = false;
     if (c.id === 'lens') G.story.flags.gotLens = false;
   }
+  sfx.crash();
   toast(`💥 CRASH! Your fragile parcel broke (${why}).`, 'bad');
   refreshGoal();
 }
@@ -499,22 +532,43 @@ function breakFragile(why) {
 function handleEvents() {
   for (const e of p.events) {
     switch (e.type) {
+      case 'jump':
+        sfx.jump();
+        break;
+      case 'lunge':
+        sfx.lunge();
+        fx.chalk(p.x, p.y + BODY.HAND, 3);
+        break;
+      case 'grabLine':
+        sfx.line();
+        break;
+      case 'mantle':
+        sfx.hand();
+        break;
+      case 'knocked':
+        sfx.rock();
+        toast('Hit by a rock!', 'bad');
+        break;
       case 'grab':
+        sfx.grab();
         fx.chalk(p.x, p.y + BODY.HAND, 4);
         if (p.holdType === ROCK.LOOSE) touchLoose(W.H, p.x, p.y + BODY.HAND);
         break;
       case 'land':
         if (e.impact > 6) fx.dust(p.x, p.y - BODY.FOOT, 5);
+        sfx.land(Math.min(1, 0.3 + e.impact / 12));
         if (e.impact > TUNING.fragile) breakFragile('hard landing');
         break;
       case 'stumble':
         fx.dust(p.x, p.y - BODY.FOOT, 10);
+        sfx.thud();
         toast('Oof!');
         breakFragile('hard landing');
         break;
       case 'ko':
         fx.dust(p.x, p.y - BODY.FOOT, 16);
         fx.pebbles(p.x, p.y - BODY.FOOT, 6);
+        sfx.thud();
         toast('OUCH. That was a long way down…', 'bad');
         breakFragile('big fall');
         break;
@@ -523,14 +577,17 @@ function handleEvents() {
         break;
       case 'slip':
         fx.chalk(p.x, p.y + BODY.HAND, 6);
+        sfx.slip();
         toast(e.why === 'grip' ? 'Your grip gave out!' : 'Slipped!', 'bad');
         break;
       case 'ropeCatch':
         fx.chalk(p.x, p.y + 0.2, 4);
+        sfx.creak(Math.min(1.5, e.impact / 8));
         if (e.impact > TUNING.ropeFragile) breakFragile('the rope caught you hard');
         break;
       case 'fling':
         fx.chalk(p.x, p.y + 0.2, 4);
+        sfx.fling();
         break;
       case 'out':
         startMoths();
@@ -546,14 +603,17 @@ function handleEvents() {
         fx.pebbles(e.x, e.y, 2);
         break;
       case 'crumble':
+        sfx.crumble();
         fx.pebbles(e.x, e.y, 7);
         fx.dust(e.x, e.y, 6);
         break;
       case 'rockWarn':
         toast('⚠ Rockfall!', 'bad');
+        sfx.rumble();
         for (let i = 0; i < 4; i++) fx.trickle(e.x, Math.min(e.y, view.y + 8));
         break;
       case 'rockBounce':
+        if (Math.abs(e.y - p.y) < 14) sfx.rock();
         fx.dust(e.x, e.y, 4);
         break;
       case 'rockHit':
@@ -564,6 +624,7 @@ function handleEvents() {
         toast(e.dir > 0 ? 'A gust is coming → hold on!' : '← A gust is coming, hold on!');
         break;
       case 'gust':
+        sfx.gust();
         for (let i = 0; i < 6; i++) fx.streak(p.x - e.dir * 8 + (Math.random() - 0.5) * 4, p.y + (Math.random() - 0.5) * 6, e.dir);
         break;
       default:
@@ -581,6 +642,7 @@ function pickGlints() {
     if (Math.hypot(g.x - p.x, g.y - (p.y + 0.15)) < 0.75) {
       G.picked.add(g.id);
       G.glints += g.v;
+      sfx.glint();
       fx.sparkle(g.x, g.y, 12);
       fx.text(g.x, g.y + 0.4, `+${g.v}`);
     }
@@ -606,6 +668,7 @@ function startMoths() {
   if (G.respawnT > 0) return;
   G.respawnT = 2.2;
   p.state = 'frozen';
+  sfx.moths();
   toast('The updraft moths carry you home…', 'good');
   breakFragile('a long, long fall');
 }
@@ -771,6 +834,13 @@ function render(dt, t) {
   tiles.update(view, p.vx, p.vy);
   if (G.mode !== 'pause') {
     updateHero(hero, p, W, dt, hx, hy, W.H.gust.force);
+    for (const e of hero.events) {
+      if (G.mode !== 'play') break;
+      if (e.type === 'hand') sfx.hand();
+      else if (e.type === 'foot') sfx.foot();
+      else if (e.type === 'step') sfx.step();
+    }
+    hero.events.length = 0;
     npcBox.x0 = view.x - view.W / view.S;
     npcBox.x1 = view.x + view.W / view.S;
     npcBox.y0 = view.y - view.H / view.S;
@@ -796,6 +866,10 @@ function render(dt, t) {
   scene.lampLit = G.lampLit;
   scene.camp = G.camp;
   drawScene(ctx, view, scene);
+  if (G.mode === 'play' || G.mode === 'ui') {
+    updateWind(p.y, Math.hypot(p.vx, p.vy), Math.abs(W.H.gust.force));
+    updateMusic(dt, sky.night, p.state === 'hang' ? 1 : 0);
+  }
   if (G.mode === 'play' || G.mode === 'pause') {
     drawGoalArrow(t);
     drawGripRing(hx, hy);
@@ -830,8 +904,10 @@ function drawGoalArrow(t) {
     const cy = view.H / 2;
     const dx = sx - cx;
     const dy = sy - cy;
+    // keep clear of the touch stick + buttons at the bottom
+    const mb = input.isTouch ? Math.min(view.H * 0.42, 170) : m + 20;
     const kx = (view.W / 2 - m) / Math.max(1e-3, Math.abs(dx));
-    const ky = (view.H / 2 - m - 20) / Math.max(1e-3, Math.abs(dy));
+    const ky = ((dy > 0 ? view.H / 2 - mb : view.H / 2 - m - 20)) / Math.max(1e-3, Math.abs(dy));
     const k2 = Math.min(kx, ky);
     const ex = cx + dx * k2;
     const ey = cy + dy * k2;
@@ -921,6 +997,7 @@ function loadingTick() {
 }
 
 function startGame() {
+  initAudio();
   $('title').hidden = true;
   $('loading').hidden = true;
   $('hud').hidden = false;
@@ -931,7 +1008,7 @@ function startGame() {
   const pl = PLACES.find((q) => Math.hypot(p.x - q.x, p.y - q.y) < q.r);
   banner(hadSave ? 'Welcome back, runner' : 'Chapter 1 · First Post', pl ? pl.name : 'The Sheer');
   G.where = pl ? pl.id : '';
-  if (!hadSave) setTimeout(() => !G.story.flags.gotFirst && toast('Tip: climb the ladder (W) to the Post Office.', 'good'), 3600);
+  if (!hadSave) setTimeout(() => !G.story.flags.gotFirst && toast(input.isTouch ? 'Tip: push the stick up to climb the ladder to the Post Office.' : 'Tip: climb the ladder (W) to the Post Office.', 'good'), 3600);
 }
 $('play-btn').onclick = startGame;
 

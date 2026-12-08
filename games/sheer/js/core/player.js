@@ -522,8 +522,15 @@ function airStep(p, inp, W, dt) {
     if (d > p.ropeL) {
       const ux = (nx - pt.x) / d;
       const uy = (ny - pt.y) / d;
+      const fx = nx;
+      const fy = ny;
       nx = pt.x + ux * p.ropeL;
       ny = pt.y + uy * p.ropeL;
+      // a big correction (the rope was clipped while far away): ease it on screen
+      if (d - p.ropeL > 0.25) {
+        p.offX += fx - nx;
+        p.offY += fy - ny;
+      }
       const vr = p.vx * ux + p.vy * uy;
       if (vr > 0) {
         p.vx -= vr * ux;

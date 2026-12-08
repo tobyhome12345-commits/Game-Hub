@@ -609,12 +609,18 @@ kbd.wide {
   color: #1c1c28;
 }
 
+/* phones: the prompt sits between the stick and the buttons, rope info under the altimeter */
 body.touch-mode .prompt {
-  bottom: 200px;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  font-size: 0.9rem;
 }
 
 body.touch-mode .rope-info {
-  bottom: 190px;
+  bottom: auto;
+  left: auto;
+  top: calc(max(14px, env(safe-area-inset-top)) + 52px);
+  right: max(14px, env(safe-area-inset-right));
+  font-size: 0.82rem;
 }
 
 /* ---------- dialogue ---------- */
@@ -1036,6 +1042,10 @@ body:not(.touch-mode) .touches {
   }
   #dlg-text {
     font-size: 0.95rem;
+  }
+  .toast {
+    max-width: 40vw;
+    font-size: 0.82rem;
   }
 }
 

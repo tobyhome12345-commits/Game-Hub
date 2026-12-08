@@ -346,8 +346,10 @@ export function updateHero(A, p, W, dt, x, y, gust = 0) {
     const gy = y - BODY.FOOT;
     const spd = Math.abs(A.vx);
     const move = Math.min(1, spd / 3);
+    const step0 = Math.floor(A.walk / Math.PI);
     A.walk += spd * dt * 6.2;
     const ph = A.walk;
+    if (spd > 0.6 && Math.floor(A.walk / Math.PI) !== step0) A.events.push({ type: 'step' });
     if (spd > 0.3) {
       targetFacing = Math.sign(A.vx) * 0.75;
       A.idleT = 0;
