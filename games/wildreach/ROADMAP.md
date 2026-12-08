@@ -40,7 +40,7 @@ Wildreach is a big game, so it's being built a chapter at a time.
 - Body-check bot: `tools/animtest.mjs` (sliding feet, sinking, pops, arms in the body, hip / ankle / wrist
   ranges, crossed legs).
 
-## 🔨 Chapter 2: Gloom & Friends (being built now)
+## ✅ Chapter 2: Gloom & Friends (done)
 Walking to five points was boring, so every Sky Shard gets guarded, and you choose: fight or sneak.
 - ✅ **New moves:** the glowing **Dawnstaff** (waiting at the explorer camp) with a 3-hit combo, a charged
   light burst, a dodge roll, sneaking (crouch-walk) and throwing stones (an arc shows where they land).
@@ -73,6 +73,8 @@ Walking to five points was boring, so every Sky Shard gets guarded, and you choo
 - ✅ **Rabbits and deer:** little groups graze round the meadow. Run at them and they bolt from far away
   (rabbits zig-zag and thump a warning, deer snort and bound off with their white tails up). Sneak (C) and
   move slowly, and you can creep right up close; stand still and they sit up and watch you.
+- Checking bots for all of it: `tools/gloomtest.mjs` (fight / sneak / careless / masher at every camp),
+  `tools/foxtest.mjs` + `tools/foxpose.mjs` (the fox), `tools/wildtest.mjs` + `tools/wildpose.mjs` (the animals).
 
 ## 🔜 Ideas for the next chapters (in rough order)
 1. **World map** + markers, and fast travel between Waystones you've attuned.
