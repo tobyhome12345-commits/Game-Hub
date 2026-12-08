@@ -384,21 +384,21 @@ function paint(x0, y0, size, res) {
           shade -= gr * 0.04 * band;
         }
         // the fissure itself
-        const fw = 0.055 + (g2 + 0.5) * 0.03;
+        const fw = 0.024 + (g2 + 0.5) * 0.02;
         const fd = ad / gl - fw;
         const core = clamp01(-fd * res + 0.5) * fade;
         if (core > 0) {
-          const depth = clamp01(-fd / 0.05);
-          const k = 0.34 - depth * 0.16;
+          const depth = clamp01(-fd / 0.03);
+          const k = 0.52 - depth * 0.2;
           r += (r * k - r) * core;
           g += (g * k - g) * core;
           b += (b * k * 1.1 - b) * core;
         }
         // lit lip on one side of the fissure, shadowed on the other
-        if (fd > 0 && fd < 0.05) {
+        if (fd > 0 && fd < 0.04) {
           const sgn = cr > 0 ? 1 : -1;
           const facing = ((sgn * ddx) / gl) * l2x + ((sgn * ddy) / gl) * l2y;
-          shade += facing * 0.3 * (1 - fd / 0.05) * fade;
+          shade += facing * 0.22 * (1 - fd / 0.04) * fade;
         }
         // soft edge of the worn band
         if (cd > 0 && cd < 0.06) shade -= 0.06 * (1 - cd / 0.06) * fade;

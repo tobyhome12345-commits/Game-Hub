@@ -62,9 +62,9 @@ export function drawScene(ctx, view, S) {
 
   // ---- ledges + village ----
   const ls = W.ledges(box.x0 - 1, box.y0 - 1, box.x1 + 1, box.y1 + 1, lsTmp);
-  for (const L of ls) drawLedgeShadow(ctx, L);
+  for (const L of ls) if (L.kind !== 'camp') drawLedgeShadow(ctx, L);
   for (const l of LADDERS) if (l.x > box.x0 - 1 && l.x < box.x1 + 1 && l.y1 > box.y0 && l.y0 < box.y1) drawLadder(ctx, l);
-  for (const L of ls) drawLedge(ctx, L, t, night);
+  for (const L of ls) if (L.kind !== 'camp') drawLedge(ctx, L, t, night);
   drawVillage(ctx, box, t, night, lights, S.fx, S);
   if (LAMP.x > box.x0 - 6 && LAMP.x < box.x1 + 6 && LAMP.top + 4 > box.y0 && 40 < box.y1) drawLamp(ctx, S.lampLit, t, night, lights);
   drawMailboxes(ctx, S.wanted, t, box.x0 - 1, box.x1 + 1);

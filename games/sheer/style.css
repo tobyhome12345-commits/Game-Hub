@@ -1038,3 +1038,45 @@ body:not(.touch-mode) .touches {
     font-size: 0.95rem;
   }
 }
+
+/* ---------- carvings: read like stone, not paper ---------- */
+.letter.stone .paper {
+  color: #e9e4dc;
+  background:
+    radial-gradient(ellipse at 30% 20%, rgba(255, 255, 255, 0.12), transparent 60%),
+    linear-gradient(180deg, #6f665e, #514943);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55), inset 0 0 50px rgba(0, 0, 0, 0.35);
+  transform: none;
+}
+
+.letter.stone .paper small {
+  color: #ffd36a;
+}
+
+.letter.stone .paper h2,
+.letter.stone .paper p {
+  font-family: 'Outfit', system-ui, sans-serif;
+}
+
+.letter.stone .paper h2 {
+  font-size: 1.5rem;
+}
+
+.letter.stone .paper p {
+  font-size: 1.08rem;
+}
+
+/* ---------- shop item states ---------- */
+.item.owned {
+  opacity: 0.6;
+}
+
+.item.locked,
+.item.later {
+  opacity: 0.75;
+}
+
+.item .btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

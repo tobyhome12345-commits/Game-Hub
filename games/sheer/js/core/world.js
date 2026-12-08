@@ -39,8 +39,11 @@ export function createWorld() {
       if (t === ROCK.LOOSE && isGone(H, x, y)) return ROCK.NONE;
       return t;
     },
+    extra: [], // decks you add yourself (the Portaledge)
     ledges(x0, y0, x1, y1, out) {
-      return ledgesIn(x0, y0, x1, y1, out);
+      ledgesIn(x0, y0, x1, y1, out);
+      for (const L of W.extra) if (L.x1 > x0 && L.x0 < x1 && L.y >= y0 && L.y <= y1) out.push(L);
+      return out;
     },
     gust() {
       return H.gust.force;
