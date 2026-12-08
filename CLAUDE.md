@@ -169,6 +169,21 @@
     - **Look (`render/fox.js`):** ONE SkinnedMesh, 19 bones (built with `makeBuilder` from `render/skinBuilder.js`, shared with `gloom.js`). Gait blends walk/trot/gallop; still poses are the `POSE` table (bone offsets on top of standing; `*` = mirrored L/R). Spine/neck/head/tail bones use Euler order 'YXZ' (pitch first, then turn: a curled tail stays on the ground).
     - **Hero:** an underhand berry toss (`TOSS_L`), kneel to feed (palm up) / pet (hand on `act.at`).
     - **Check:** `node games/wildreach/tools/foxtest.mjs [--only=befriend,careless,follow,sit,hide,fuzz] [--runs=N] [--verbose]` → FOX OK (befriend 8/8 with 0 flees; careless walkers/runners never befriend; follow median ≈ 4 m with no long gaps; lake swim + cliff glide → back by your side; sits within petting reach; hides from fights; digs up all 9 seeds; growls before any camp notices you; fuzz 0 problems). `node games/wildreach/tools/foxpose.mjs` → FOX POSES OK (paws on the ground, nothing through it, in every pose and gait). `__wr.fox` / `__wr.foxView` / `__wr.foxApi` / `__wr.nameFox(name)` in `?test=1`.
+  - **Wildlife (`js/core/wildlife.js`, DOM-free; drawn by `render/wildlife.js`):** rabbit + deer groups round `HERDS` homes; all numbers in `WILD`.
+    - **Sim:** `stepWildlife(W, p, dt, fox)` runs after the fox in `simStep` (`fox` = your friend fox: rabbits keep `fox` m away). Groups further than `ACTIVE` m aren't stepped. Event: `wildFlee` (once per group scare) → `handleWild` (sound + sneak tip).
+    - **States:** graze / wander / alert / flee. `scareDist()` = how close you can get: far if running or in the air, closer walking or standing still, closest sneaking (crouched + slow). They turn alert inside `scare × alert` (watch you) and flee inside `scare`. One bolting startles neighbours within `alarm`.
+    - **Flee:** away from you (zig-zag), blended smoothly toward home once far out. If home is behind you, they swerve round you (no flip-flopping at the edge). Rabbits outrun a sprint (11 > 8.8 m/s).
+    - **Look:** ONE mesh per kind, drawn instanced (2 draw calls + 2 shadow for every animal on screen).
+      - Each animal's skeleton (`makeRig`: rabbit 12 bones, deer 16) is posed in JS, and its bone matrices go into one row of a float texture.
+      - The vertex shader skins each copy from row `gl_InstanceID` (`skinPatch`, also on a `MeshDepthMaterial` for shadows).
+      - Poses: the rabbit hops, grazes, sits up on alert and twitches its ears. The deer walks, then bounds (tail up), grazes and watches you on alert.
+      - Stags (`m.stag`) show antlers; on the others that bone is scaled to 0.
+      - After posing, the lowest foot (`feet` points) is put on the real ground.
+      - Off-screen animals only move their channels (`stepLook`).
+    - **Check:**
+      - `node games/wildreach/tools/wildtest.mjs` → WILDLIFE OK: sprinters never get close or catch one, sneakers reach ~3.6 m (rabbits) / 6 m (deer), fuzz 0 problems.
+      - `tools/wildpose.mjs` → WILD POSES OK: feet on the ground, nothing through it, nose in the grass when grazing.
+      - `__wr.wild` / `__wr.wildView` in `?test=1`.
   - **Staff poses (`render/heroFight.js`):** keyframes in chest space (`MOVES`: hand spot, staff direction, elbow pole, two-handed, body channels). The staff is placed first, then the hands are IK'd onto it (`gripHand` in `heroIK.js`). Drawing / putting it away goes over the right shoulder (`GRAB`, `RAISE`, `CURVE`); the left hand lets go via `REST_L`. Sneaking = `gait.setCrouch(k, knees)` (lower hips, shorter steps, knees out). The Dawnstaff mesh is `render/staff.js`; trails, the burst ring, stones and the aim arc are `render/fx.js`.
   - **Tests:** `node games/wildreach/tools/explorer.mjs` (all 5 shards reachable with base stamina — re-run after terrain, world or TUNING changes), `tools/fuzz.mjs [runs] [secs]` (0 problems), `tools/movetest.mjs`, `tools/glitch.mjs [fuzzRuns] [secs] [--verbose]` (climbs every block face, corner, cliff and prop + fuzz; flags pops, flicker, teleports, stuck; every face climb should end `top`). `?test=1` gives `window.__wr` (start, tp, input, cam, quality, draw, ready, pause, `advance(sec)` = step the game while paused for frame-by-frame shots…).
   - **Ruins rule:** visuals may sit INSIDE a block's collision box, never stick out.

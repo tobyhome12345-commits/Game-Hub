@@ -164,6 +164,23 @@ Promise.all([import('./core/fox.js'), import('./render/fox.js'), import('./rende
   // the den on the compass, until the fox is your friend
   hud.addMark(F.den.x, F.den.z, '🐾', '#ffb27a', () => !F || F.friend || F.trust > 0);
 });
+// ---------- rabbits and deer (also loaded on the side) ----------
+let wild = null; // the wildlife sim (core/wildlife.js)
+let wildApi = null;
+let wildView = null;
+Promise.all([import('./core/wildlife.js'), import('./render/wildlife.js')]).then(([wc, wv]) => {
+  wildApi = wc;
+  wild = wc.createWildlife(world, 13);
+  wildView = wv.createWildlifeView(wild);
+  scene.add(wildView.group);
+});
+function handleWild() {
+  for (const e of wild.events) {
+    audio.event(e, player);
+    if (Math.hypot(e.x - player.pos.x, e.z - player.pos.z) < 40) tip('wild', e.kind === 'deer' ? 'The deer bolted! Wild animals flee from running feet. Sneak (C) and move slowly to get close.' : 'Thump thump! The rabbits ran off. Sneak (C) and creep up slowly to get close.', 600);
+  }
+  wild.events.length = 0;
+}
 // can the fox pop up here without anyone seeing? (behind the camera, or far away)
 const _frustum = new Frustum();
 const _pm = new Matrix4();
@@ -649,6 +666,10 @@ function simStep() {
     foxApi.stepFox(F, player, DT, G);
     handleFox();
   }
+  if (wild) {
+    wildApi.stepWildlife(wild, player, DT, F && F.friend ? F.fox : null);
+    handleWild();
+  }
   handleEvents();
   checkPickups();
 }
@@ -711,6 +732,7 @@ function frame(now) {
       camera.position.copy(camOverride.pos);
       camera.lookAt(camOverride.look);
     } else rig.update(draw, player.state, dt);
+    if (wildView) wildView.update(dt, time, a, camera, draw);
     hud.update(dt, draw);
     hud.gloom(G, a, G && gloomApi.sealHere(G, player));
     if (F) {
@@ -735,6 +757,7 @@ function frame(now) {
         camera.position.copy(camOverride.pos);
         camera.lookAt(camOverride.look);
       }
+      if (wildView) wildView.update(0, time, 1, camera, draw);
     } else if (camOverride) {
       camera.position.copy(camOverride.pos);
       camera.lookAt(camOverride.look);
@@ -825,6 +848,12 @@ if (TEST) {
     get seedsView() {
       return seedsView;
     },
+    get wild() {
+      return wild;
+    },
+    get wildView() {
+      return wildView;
+    },
     nameFox: (n) => {
       $('fox-name').value = n;
       doneNaming();
@@ -872,6 +901,7 @@ if (TEST) {
         fx.update(DT, time + i * DT, player, hero, combat);
         if (gloomView) gloomView.update(DT, time + i * DT, 1, camera, renderer.domElement.height);
         if (aura) aura.update(DT, time + i * DT, camera, renderer.domElement.height);
+        if (wildView) wildView.update(DT, time + i * DT, 1, camera, visual(vis));
       }
       visual(prev);
       visual(draw);

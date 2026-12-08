@@ -70,7 +70,9 @@ Walking to five points was boring, so every Sky Shard gets guarded, and you choo
   grab them, and every 3 make your health bar grow.
 - ✅ **Growl warning:** your fox stops and growls when gloom creatures are close ahead (a paw-arrow on screen
   points at them), so you can sneak round or get your staff ready.
-- ⬜ Rabbits and deer roaming the meadow.
+- ✅ **Rabbits and deer:** little groups graze round the meadow. Run at them and they bolt from far away
+  (rabbits zig-zag and thump a warning, deer snort and bound off with their white tails up). Sneak (C) and
+  move slowly, and you can creep right up close; stand still and they sit up and watch you.
 
 ## 🔜 Ideas for the next chapters (in rough order)
 1. **World map** + markers, and fast travel between Waystones you've attuned.

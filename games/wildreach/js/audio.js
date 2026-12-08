@@ -495,6 +495,19 @@ export function createAudio() {
         case 'foxHide':
           tone({ freq: 1000, to: 640, type: 'sine', dur: 0.4, gain: 0.04 * near(e, p), attack: 0.05 });
           break;
+        case 'wildFlee': {
+          const k = near(e, p, 60);
+          if (e.kind === 'rabbit') {
+            // the warning thump of a hind foot, then a patter through the grass
+            for (const d of [0, 0.19]) tone({ freq: 120, to: 60, type: 'sine', dur: 0.12, gain: 0.16 * k, delay: d });
+            for (let i = 0; i < 7; i++) burst({ freq: 2600 + Math.random() * 900, q: 0.9, dur: 0.05, gain: 0.025 * k * (1 - i / 8), delay: 0.32 + i * 0.09 });
+          } else {
+            // a sharp snort, then hooves thudding away
+            burst({ freq: 1500, q: 0.6, dur: 0.22, gain: 0.09 * k, attack: 0.01, sweep: 0.45 });
+            for (let i = 0; i < 8; i++) tone({ freq: 95 + Math.random() * 20, to: 55, type: 'sine', dur: 0.09, gain: 0.12 * k * (1 - i / 9), delay: 0.25 + i * 0.13 + (i % 2) * 0.04 });
+          }
+          break;
+        }
         case 'foxSmell':
           // sniff sniff
           for (const d of [0, 0.14, 0.3]) burst({ freq: 3200, q: 1.5, dur: 0.07, gain: 0.035 * near(e, p), attack: 0.02, delay: d });
