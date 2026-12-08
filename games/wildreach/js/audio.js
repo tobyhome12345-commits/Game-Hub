@@ -370,6 +370,69 @@ export function createAudio() {
           tone({ freq: 880, to: 660, type: 'triangle', dur: 0.1, gain: 0.14 });
           tone({ freq: 700, to: 1800, type: 'sine', dur: 0.28, gain: 0.06, delay: 0.03 });
           break;
+        // ---- the Warden ----
+        case 'wardenSnore': {
+          // a long, rumbling breath in... and out
+          const k = near(e, p, 22);
+          if (k < 0.15) break;
+          burst({ type: 'lowpass', freq: 140, q: 1.2, dur: 1.3, gain: 0.14 * k, attack: 0.7, sweep: 1.4 });
+          tone({ freq: 48, to: 58, type: 'sawtooth', dur: 1.2, gain: 0.035 * k, attack: 0.6 });
+          burst({ type: 'lowpass', freq: 220, q: 0.8, dur: 1.0, gain: 0.09 * k, attack: 0.2, sweep: 0.5, delay: 1.4 });
+          break;
+        }
+        case 'wardenWake': {
+          const k = near(e, p, 40);
+          tone({ freq: 65, to: 110, type: 'sawtooth', dur: 1.0, gain: 0.08 * k, attack: 0.3 });
+          burst({ type: 'lowpass', freq: 260, q: 1, dur: 1.1, gain: 0.18 * k, attack: 0.4, sweep: 1.5 });
+          break;
+        }
+        case 'wardenRoar':
+        case 'wardenSummon': {
+          // a huge roar (calling up help: with an eerie wail over it)
+          const k = near(e, p, 60);
+          for (const [f, to, d] of [[92, 70, 0], [97, 72, 0.02], [140, 96, 0.04]]) tone({ freq: f, to, type: 'sawtooth', dur: 1.3, gain: 0.07 * k, attack: 0.1, delay: d });
+          burst({ type: 'lowpass', freq: 520, q: 0.7, dur: 1.3, gain: 0.3 * k, attack: 0.08, sweep: 0.6 });
+          if (e.type === 'wardenSummon') for (const [f, d] of [[330, 0.2], [311, 0.5]]) tone({ freq: f, to: f * 0.5, type: 'sine', dur: 1.1, gain: 0.05 * k, delay: d });
+          break;
+        }
+        case 'wardenWindup': {
+          // a claw drawn back: a rising growl. Rearing up: a deeper, longer one + stone grinding
+          const k = near(e, p, 40);
+          if (e.atk === 'slam') {
+            burst({ type: 'lowpass', freq: 110, q: 2.5, dur: 1.05, gain: 0.3 * k, attack: 0.6, sweep: 2.8 });
+            burst({ freq: 900, q: 4, dur: 0.6, gain: 0.04 * k, attack: 0.3, delay: 0.25 });
+          } else burst({ type: 'lowpass', freq: 150, q: 2.5, dur: 0.75, gain: 0.26 * k, attack: 0.35, sweep: 2.4 });
+          break;
+        }
+        case 'wardenSweep': {
+          const k = near(e, p, 35);
+          burst({ freq: 650, q: 0.9, dur: 0.38, gain: 0.22 * k, attack: 0.03, sweep: 0.35 });
+          break;
+        }
+        case 'wardenSmash': {
+          const k = near(e, p, 35);
+          burst({ freq: 480, q: 0.9, dur: 0.15, gain: 0.18 * k, attack: 0.02, sweep: 0.5 });
+          break;
+        }
+        case 'wardenSlam': {
+          // BOOM + cracking stone
+          const k = near(e, p, 60);
+          tone({ freq: 62, to: 28, type: 'sine', dur: 1.0, gain: 0.5 * k });
+          burst({ type: 'lowpass', freq: 340, q: 0.6, dur: 0.9, gain: 0.45 * k, sweep: 0.4 });
+          for (let i = 0; i < 5; i++) burst({ freq: 1800 + Math.random() * 1800, q: 5, dur: 0.06, gain: 0.06 * k, delay: 0.04 + i * 0.05 });
+          break;
+        }
+        case 'wardenExposed': {
+          // its crystal opens: a bright, glassy chord
+          const k = near(e, p, 40);
+          for (const [f, d] of [[1047, 0], [1319, 0.05], [1568, 0.1]]) tone({ freq: f, type: 'triangle', dur: 0.9, gain: 0.05 * k, delay: d });
+          break;
+        }
+        case 'wardenSleep': {
+          const k = near(e, p, 30);
+          burst({ type: 'lowpass', freq: 200, q: 0.8, dur: 0.9, gain: 0.1 * k, attack: 0.2, sweep: 0.5 });
+          break;
+        }
         case 'unbindStart':
           tone({ freq: 392, to: 523, type: 'sine', dur: 0.6, gain: 0.05, attack: 0.1 });
           break;

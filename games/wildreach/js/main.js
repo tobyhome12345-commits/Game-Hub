@@ -372,6 +372,11 @@ function handleGloom() {
     if (e.type === 'gloomWindup') tip('windup', 'When it crouches back, it\'s about to lunge: dodge roll (Q) to the side!');
     if (e.type === 'spitWindup') tip('spit', 'A Spitter swells up before it spits: hold R and throw a stone to knock it out of the air!');
     if (e.type === 'orbHit' || e.type === 'spit') tip('orb', 'Dodge roll (Q) through its orbs, or swing your staff just as one arrives to bat it straight back!', e.type === 'spit' ? 5500 : 0);
+    if (e.type === 'wardenSlam') rig.shake = Math.max(rig.shake, 0.45 * Math.max(0, 1 - Math.hypot(e.x - player.pos.x, e.z - player.pos.z) / 30));
+    if (e.type === 'wardenSnore' && Math.hypot(e.x - player.pos.x, e.z - player.pos.z) < 30) tip('warden', 'Shh… a huge Gloom Warden is asleep by the tower. Sneak (C) past it and climb, or wake it up for a boss fight!', 0);
+    if (e.type === 'wardenWindup') tip(e.atk === 'slam' ? 'slam' : 'sweep', e.atk === 'slam' ? 'It\'s rearing up for a SLAM: get clear, then jump (Space) or roll (Q) over the shockwave!' : 'A huge claw sweep is coming: dodge roll (Q) away from it!');
+    if (e.type === 'wardenExposed') tip('exposed', 'Its crystal is open: hit it NOW for extra damage!');
+    if (e.type === 'wardenSummon') tip('summon', 'The Warden called for help!');
     if (e.type === 'gloomDead') saveGloom();
     if (e.type === 'unbindStop' && e.seen) nag('Spotted! The seal closes up again.');
     if (e.type === 'sealBroken') {

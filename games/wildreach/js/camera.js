@@ -18,6 +18,7 @@ export function createCameraRig(camera, world) {
     shown: 6, // distance actually used after collision (smoothed)
     sens: 1,
     invert: false,
+    shake: 0, // a big thump nearby (metres of wobble, dies away)
   };
 
   // is this point inside a ruin block?
@@ -96,6 +97,13 @@ export function createCameraRig(camera, world) {
     let cy = rig.target.y + dirY * rig.shown;
     let cz = rig.target.z + dirZ * rig.shown;
     cy = Math.max(cy, groundHeight(cx, cz) + 0.35, SEA + 0.3);
+    if (rig.shake > 0.002) {
+      const k = rig.shake;
+      cx += (Math.random() - 0.5) * k;
+      cy += (Math.random() - 0.5) * k * 0.7;
+      cz += (Math.random() - 0.5) * k;
+      rig.shake *= Math.exp(-dt * 7);
+    } else rig.shake = 0;
     camera.position.set(cx, cy, cz);
     camera.lookAt(rig.target.x, rig.target.y, rig.target.z);
     const wantFov = state === 'glide' ? 68 : 60;

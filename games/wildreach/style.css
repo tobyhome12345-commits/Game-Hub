@@ -127,6 +127,13 @@ kbd.wide { min-width: 64px; }
 .gmark .hp i { display: block; height: 100%; background: linear-gradient(90deg, #b07cff, #e2c4ff); border-radius: inherit; }
 .gmark.only-hp .bg, .gmark.only-hp .ring, .gmark.only-hp b { display: none; }
 @keyframes gpop { from { transform: scale(1.8); } to { transform: none; } }
+.boss { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); display: grid; justify-items: center; gap: 4px; opacity: 0; transition: opacity 0.4s; pointer-events: none; }
+.boss.show { opacity: 1; }
+.boss b { font-size: 0.9rem; font-weight: 900; letter-spacing: 0.2em; text-transform: uppercase; color: #e6d4ff; text-shadow: 0 1px 4px #000, 0 0 10px #7d4bd6; }
+.boss-bar { position: relative; width: min(420px, 70vw); height: 12px; border-radius: 99px; background: rgba(18, 8, 32, 0.7); border: 1px solid rgba(200, 160, 255, 0.55); overflow: hidden; }
+.boss-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #5b2ca8, #b07cff); box-shadow: 0 0 12px #9a5cff; transition: width 0.25s; }
+.boss-half { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: rgba(255, 255, 255, 0.35); }
+.boss.open .boss-fill { background: linear-gradient(90deg, #b07cff, #ffd6ff); box-shadow: 0 0 18px #ffb8ff; }
 .unbind { position: absolute; left: 50%; bottom: 30%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 5px; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
 .unbind.show { opacity: 1; }
 .unbind small { font-weight: 700; color: #ffe7a8; text-shadow: 0 1px 3px #000; }

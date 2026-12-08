@@ -194,7 +194,56 @@ function makeBuilder(BI) {
   return { add, blend, limb, tube, blob, spike, tipGlow, tipCol, done };
 }
 
-function buildGeometry() {
+// the Gloom Warden: the same body (drawn 2.3× bigger) in stone armour, with a crystal
+// growing out of its back that blazes when it's open after a slam. Crystal vertices get
+// glow ≥ 2 (2 + brightness): the shader lights them with uCore instead of uEyes
+const WC = {
+  plate: new Color('#3d3849'),
+  edge: new Color('#6a6080'),
+  crystal: new Color('#a978ff'),
+  deep: new Color('#4b2a86'),
+};
+function wardenParts({ add, blend, limb, blob, spike, tipGlow, tipCol }) {
+  const back = (bx, by, bz) => (bz > 0.13 ? blend('hips', 'spine', smooth(0.3, 0.0, bz)) : blend('spine', 'chest', smooth(0.1, -0.2, bz)));
+  const plateCol = (cy) => (x, y, z, out) => out.copy(WC.plate).lerp(WC.edge, smooth(0.7, 1, Math.abs(y - cy) / 0.06) * 0.6);
+  // overlapping stone plates down the back (top of the body: y = 0.66 + (0.2 - z) * 0.32 + 0.18)
+  for (const [z, w, l] of [[-0.3, 0.25, 0.13], [-0.08, 0.24, 0.13], [0.14, 0.21, 0.12], [0.34, 0.15, 0.1]]) {
+    const y = 0.66 + (0.2 - z) * 0.32 + 0.15;
+    add(blob([0, y, z], w, 0.06, l, 12, 6), plateCol(y), back);
+  }
+  // the crystal: a cluster bursting out between the shoulder blades
+  const core = (base, dir, len, amt) => (x, y, z) => 2 + amt * (0.35 + 0.65 * tipGlow(base, dir, len, 1)(x, y, z));
+  for (const [dx, dz, ux, uy, uz, len, r] of [
+    [0, -0.14, 0, 1, 0.3, 0.42, 0.075],
+    [0.09, -0.08, 0.45, 0.85, 0.45, 0.3, 0.06],
+    [-0.09, -0.09, -0.45, 0.85, 0.4, 0.32, 0.06],
+    [0.05, 0.02, 0.2, 0.7, 0.9, 0.24, 0.05],
+    [-0.06, 0.0, -0.25, 0.75, 0.85, 0.22, 0.05],
+    [0, -0.24, 0, 0.8, -0.35, 0.2, 0.045],
+  ]) {
+    const base = [dx, 0.66 + (0.2 - (-0.12 + dz)) * 0.32 + 0.12, -0.12 + dz];
+    const dir = [ux, uy, uz];
+    add(spike(base, dir, len, r, 5), tipCol(base, dir, len, WC.deep, WC.crystal), (bx, by, bz) => blend('spine', 'chest', smooth(0.1, -0.2, bz)), core(base, dir, len, 1));
+  }
+  add(blob([0, 0.97, -0.13], 0.15, 0.05, 0.13, 10, 6), WC.deep, back, () => 2.5);
+  // shoulder plates with stone spikes, bracers, a heavy brow and plated haunches
+  for (const [s, sh, el, hip] of [
+    [-1, 'shL', 'elL', 'hipL'],
+    [1, 'shR', 'elR', 'hipR'],
+  ]) {
+    add(blob([s * 0.28, 0.9, -0.3], 0.17, 0.08, 0.18, 12, 7), plateCol(0.9), (bx, by) => blend('chest', sh, smooth(0.95, 0.85, by)));
+    for (const [oz, len] of [[-0.06, 0.16], [0.08, 0.12]]) {
+      const base = [s * 0.33, 0.95, -0.3 + oz];
+      const dir = [s * 0.7, 0.8, 0.25];
+      add(spike(base, dir, len, 0.035, 5), tipCol(base, dir, len, WC.plate, WC.edge), (bx, by) => blend('chest', sh, smooth(0.95, 0.85, by)));
+    }
+    add(limb([s * 0.295, 0.4, -0.3], [s * 0.3, 0.17, -0.31], 0.118, 0.1, 10), plateCol(0.29), el);
+    add(blob([s * 0.17, 0.6, 0.3], 0.135, 0.075, 0.16, 10, 6), plateCol(0.6), (bx, by) => blend('hips', hip, smooth(0.66, 0.5, by)));
+  }
+  add(blob([0, 0.985, -0.66], 0.19, 0.045, 0.11, 12, 6), plateCol(0.985), 'head');
+}
+
+function buildGeometry(warden = false) {
   const { add, blend, limb, tube, blob, spike, tipGlow, tipCol, done } = makeBuilder(BI);
 
   // ---- the body: one lofted shape from the tail root to the shoulders ----
@@ -242,7 +291,8 @@ function buildGeometry() {
     );
   }
   // ---- the mane: smoky spikes along the back and shoulders, swept backwards ----
-  {
+  if (warden) wardenParts({ add, blend, limb, tube, blob, spike, tipGlow, tipCol });
+  else {
     const M = [
       [-0.36, 0.0, 0.2, 0.06],
       [-0.3, -0.12, 0.17, 0.05],
@@ -350,7 +400,7 @@ float gn(vec3 x) {
 }`;
 function gloomMaterial() {
   const m = new MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 });
-  const u = { uEyes: { value: 1 }, uFade: { value: 0 }, uHurt: { value: 0 }, uRim: { value: 1 } };
+  const u = { uEyes: { value: 1 }, uFade: { value: 0 }, uHurt: { value: 0 }, uRim: { value: 1 }, uCore: { value: 0 } };
   m.userData.u = u;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
@@ -358,7 +408,7 @@ function gloomMaterial() {
       .replace('#include <common>', '#include <common>\nattribute float glow;\nvarying float vGlow;\nvarying vec3 vObj;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = glow;\nvObj = position;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform float uEyes, uFade, uHurt, uRim;\nvarying float vGlow;\nvarying vec3 vObj;\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\nuniform float uEyes, uFade, uHurt, uRim, uCore;\nvarying float vGlow;\nvarying vec3 vObj;\n${NOISE}`)
       .replace(
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
@@ -371,12 +421,15 @@ function gloomMaterial() {
   vec3 vio = vec3(0.6, 0.3, 1.0);
   float fr = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
   totalEmissiveRadiance += vio * (fr * fr * fr) * 0.5 * uRim;
-  totalEmissiveRadiance += mix(vio, vec3(1.0, 0.85, 1.0), clamp(vGlow - 0.9, 0.0, 0.1) * 3.0) * vGlow * uEyes * 1.6;
+  float gl = vGlow < 1.5 ? vGlow : 0.0;
+  float core = vGlow < 1.5 ? 0.0 : vGlow - 2.0; // (the Warden's crystal)
+  totalEmissiveRadiance += mix(vio, vec3(1.0, 0.85, 1.0), clamp(gl - 0.9, 0.0, 0.1) * 3.0) * gl * uEyes * 1.6;
+  totalEmissiveRadiance += mix(vio, vec3(1.0, 0.82, 1.0), clamp(uCore - 1.2, 0.0, 1.0) * core) * core * uCore * 1.8;
   totalEmissiveRadiance += vec3(1.0, 0.9, 1.0) * uHurt * 0.8;
   if (uFade > 0.0) totalEmissiveRadiance += vio * 3.0 * (1.0 - smoothstep(uFade * 1.05, uFade * 1.05 + 0.08, dn));`,
       );
   };
-  m.customProgramCacheKey = () => 'gloom-creature-1';
+  m.customProgramCacheKey = () => 'gloom-creature-2';
   return m;
 }
 
@@ -384,10 +437,13 @@ function gloomMaterial() {
 //  One Gloomling (bones + mesh), posed from the creature sim
 // ---------------------------------------------------------------
 let GEO = null;
-function makeGloomling() {
-  if (!GEO) GEO = buildGeometry();
+let WGEO = null;
+const WS = 2.3; // the Warden's size (× a Gloomling)
+function makeGloomling(warden = false) {
+  if (warden) WGEO ||= buildGeometry(true);
+  else GEO ||= buildGeometry();
   const mat = gloomMaterial();
-  const mesh = new SkinnedMesh(GEO, mat);
+  const mesh = new SkinnedMesh(warden ? WGEO : GEO, mat);
   mesh.castShadow = true;
   const bones = {};
   const list = [];
@@ -409,8 +465,12 @@ function makeGloomling() {
   for (const name of BONES) rest[name] = bones[name].position.clone();
   const root = new Group();
   root.add(mesh);
-  return { kind: 'gloomling', root, mesh, mat, bones, rest, phase: Math.random() * 6, wind: 0, lunge: 0, hurt: 0, alert: 0, run: 0, amp: 0, pitch: 0, head: 0, tilt: 0, dead: 0, t: Math.random() * 10 };
+  if (warden) root.scale.setScalar(WS);
+  const v = { kind: warden ? 'warden' : 'gloomling', scale: warden ? WS : 1, root, mesh, mat, bones, rest, phase: Math.random() * 6, wind: 0, lunge: 0, hurt: 0, alert: 0, run: 0, amp: 0, pitch: 0, head: 0, tilt: 0, dead: 0, t: Math.random() * 10 };
+  if (warden) Object.assign(v, { sleep: 1, sw: 0, sh: 0, sl: 0, sd: 0, open: 0, roar: 0, roarAt: null });
+  return v;
 }
+const makeWarden = () => makeGloomling(true);
 
 function pose(v, c, dt, alpha) {
   const B = v.bones;
@@ -424,11 +484,18 @@ function pose(v, c, dt, alpha) {
   const yaw = c.pyaw + wrap(c.yaw - c.pyaw) * alpha;
   v.root.position.set(x, y, z);
   v.root.rotation.y = yaw;
-  // smoothed pose channels
-  const sp = c.anim.speed;
+  // (called up by the Warden: it rises out of the ground)
+  if (v.rise !== undefined && v.rise < 1) {
+    v.rise = Math.min(1, v.rise + dt / 0.7);
+    v.root.position.y -= (1 - smooth(0, 1, v.rise)) * 1.1;
+  }
+  // smoothed pose channels (the Warden: its speed in its own size)
+  const S = v.scale;
+  const boss = c.K.boss;
+  const sp = c.anim.speed / S;
   v.amp += (clamp(sp / 1.2, 0, 1) - v.amp) * ease(10, dt);
   v.run += (smooth(2.2, 3.8, sp) - v.run) * ease(6, dt);
-  v.wind += ((c.state === 'windup' ? 1 : 0) - v.wind) * ease(c.state === 'windup' ? 9 : 14, dt);
+  v.wind += ((c.state === 'windup' && !boss ? 1 : 0) - v.wind) * ease(c.state === 'windup' ? 9 : 14, dt);
   v.lunge += ((c.state === 'lunge' ? 1 : 0) - v.lunge) * ease(c.state === 'lunge' ? 30 : 5, dt);
   v.hurt = Math.max(v.hurt - dt * 3, c.anim.hurt);
   v.alert += (c.anim.alert - v.alert) * ease(5, dt);
@@ -438,7 +505,7 @@ function pose(v, c, dt, alpha) {
   // the ground's slope along the body
   const fx = -Math.sin(yaw);
   const fz = -Math.cos(yaw);
-  const pitch = Math.atan2(groundHeight(x + fx * 0.45, z + fz * 0.45) - groundHeight(x - fx * 0.45, z - fz * 0.45), 0.9);
+  const pitch = Math.atan2(groundHeight(x + fx * 0.45 * S, z + fz * 0.45 * S) - groundHeight(x - fx * 0.45 * S, z - fz * 0.45 * S), 0.9 * S);
   v.pitch += (clamp(pitch, -0.6, 0.6) - v.pitch) * ease(8, dt);
 
   // ---- the gait: knuckle-walk (diagonal pairs) blending into a bounding run ----
@@ -549,6 +616,120 @@ function pose(v, c, dt, alpha) {
   v.mesh.castShadow = !c.dead;
 }
 
+// the Warden: a Gloomling's pose (walk, hurt, beaten) plus sleeping, getting up, the claw
+// sweep, rearing up and slamming, stuck while its crystal is open, and a roar
+function poseWarden(v, c, dt, alpha) {
+  pose(v, c, dt, alpha);
+  const B = v.bones;
+  const K = c.K;
+  const t = v.t;
+  // channels
+  const up = c.state === 'wake' ? c.t / K.getUp : 1;
+  v.sleep += ((c.state === 'sleep' ? 1 : c.state === 'wake' ? 1 - smooth(0.1, 0.8, up) : 0) - v.sleep) * ease(c.state === 'sleep' ? 2 : 10, dt);
+  const sweepW = c.state === 'windup' && c.atk === 'sweep';
+  const slamW = c.state === 'windup' && c.atk === 'slam';
+  const sweepS = c.state === 'strike' && c.atk === 'sweep';
+  const down = (c.state === 'strike' && c.atk === 'slam') || c.state === 'exposed';
+  v.sw += ((sweepW ? 1 : 0) - v.sw) * ease(sweepW ? 7 : 12, dt);
+  v.sh += ((sweepS ? 1 : 0) - v.sh) * ease(sweepS ? 28 : 5, dt);
+  v.sl += ((slamW ? 1 : 0) - v.sl) * ease(slamW ? 4.5 : 16, dt);
+  v.sd += ((down ? 1 : 0) - v.sd) * ease(down ? 35 : 4, dt);
+  v.open += ((c.state === 'exposed' ? 1 : 0) - v.open) * ease(8, dt);
+  if (c.anim.roar !== undefined && c.anim.roar !== v.roarAt) {
+    v.roarAt = c.anim.roar;
+    v.roarT = 1.3;
+  }
+  v.roarT = Math.max(0, (v.roarT || 0) - dt);
+  v.roar += ((v.roarT > 0.15 ? 1 : 0) - v.roar) * ease(v.roarT > 0.15 ? 10 : 4, dt);
+
+  // ---- asleep: lying on its belly, head on its folded arms, legs tucked, tail curled round ----
+  const s = v.sleep;
+  if (s > 0.001) {
+    const br = Math.sin((t / 3.2) * Math.PI * 2); // (one slow breath per snore)
+    B.hips.position.y -= 0.34 * s;
+    B.hips.rotation.x += -0.06 * s;
+    B.chest.rotation.x += (-0.12 + br * 0.05) * s;
+    B.chest.scale.setScalar(1 + br * 0.03 * s);
+    B.neck.rotation.x -= 0.12 * s;
+    B.head.rotation.x -= 0.3 * s;
+    B.head.rotation.z += 0.18 * s;
+    B.jaw.rotation.x -= Math.max(0, br) * 0.12 * s;
+    for (const [sh, el, side] of [[B.shL, B.elL, -1], [B.shR, B.elR, 1]]) {
+      sh.rotation.x += 1.3 * s;
+      sh.rotation.z += side * -0.12 * s;
+      el.rotation.x -= 1.5 * s;
+    }
+    for (const [hp, kn] of [[B.hipL, B.kneeL], [B.hipR, B.kneeR]]) {
+      hp.rotation.x += 0.85 * s;
+      kn.rotation.x -= 1.4 * s;
+    }
+    B.tail1.rotation.y += 1.0 * s;
+    B.tail1.rotation.x += 0.45 * s;
+    B.tail2.rotation.y += 0.8 * s;
+  } else B.chest.scale.setScalar(1);
+  // (getting up: a shake of the head at the end)
+  if (c.state === 'wake' && up > 0.7) B.head.rotation.y += Math.sin(t * 22) * 0.18 * (1 - up) * 3;
+
+  // ---- the claw sweep: the right arm drawn back, then whipped across ----
+  const w = v.sw;
+  const h = v.sh;
+  if (w > 0.001 || h > 0.001) {
+    const tr = Math.sin(t * 40) * 0.02 * w;
+    B.hips.position.y -= 0.06 * w;
+    B.chest.rotation.y += -0.45 * w + 0.6 * h;
+    B.chest.rotation.x += tr;
+    B.shR.rotation.x += -0.9 * w + 1.4 * h;
+    B.shR.rotation.z += 0.55 * w - 0.35 * h;
+    B.elR.rotation.x += -0.8 * w - 0.15 * h;
+    B.shL.rotation.x += 0.3 * w - 0.2 * h;
+    B.head.rotation.y += -0.2 * w + 0.3 * h;
+    B.jaw.rotation.x -= 0.25 * w + 0.35 * h;
+  }
+  // ---- the slam: rears up on its back legs, both fists high... then down they come ----
+  const l = v.sl;
+  const d = v.sd;
+  if (l > 0.001 || d > 0.001) {
+    const tr = Math.sin(t * 44) * 0.025 * l;
+    B.hips.position.y += 0.16 * l - 0.12 * d;
+    B.hips.rotation.x += 0.6 * l - 0.32 * d;
+    B.chest.rotation.x += 0.25 * l - 0.3 * d + tr;
+    for (const [hp, kn] of [[B.hipL, B.kneeL], [B.hipR, B.kneeR]]) {
+      hp.rotation.x += -0.6 * l + 0.25 * d;
+      kn.rotation.x -= 0.25 * l + 0.3 * d;
+    }
+    for (const [sh, el, side] of [[B.shL, B.elL, -1], [B.shR, B.elR, 1]]) {
+      sh.rotation.x += 2.25 * l + 1.2 * d * (1 - l);
+      sh.rotation.z += side * (0.35 * l + 0.2 * d);
+      el.rotation.x -= 1.15 * l + 0.1 * d; // (fists folded back over its head, like a hammer)
+    }
+    B.head.rotation.x += -0.25 * l - 0.15 * d;
+    B.jaw.rotation.x -= 0.45 * l;
+    B.tail1.rotation.x -= 0.5 * l;
+  }
+  // ---- stuck after a slam: claws in the ground, struggling ----
+  const o = v.open;
+  if (o > 0.001) {
+    B.chest.rotation.z += Math.sin(t * 11) * 0.06 * o;
+    B.head.rotation.y += Math.sin(t * 7) * 0.2 * o;
+    B.jaw.rotation.x -= 0.2 * o;
+  }
+  // ---- the roar (waking up angry, calling its helpers) ----
+  const r = v.roar;
+  if (r > 0.001) {
+    B.chest.rotation.x += 0.22 * r;
+    B.neck.rotation.x += 0.15 * r;
+    B.head.rotation.x += 0.45 * r + Math.sin(t * 30) * 0.03 * r;
+    B.jaw.rotation.x -= 0.7 * r;
+    B.shL.rotation.z -= 0.5 * r;
+    B.shR.rotation.z += 0.5 * r;
+  }
+  // the material: eyes shut while it sleeps; the crystal smoulders, flares as it rears up, blazes when open
+  const u = v.mat.userData.u;
+  const dead = v.dead;
+  u.uEyes.value = (1 + 0.5 * v.alert + 1.2 * (w + l) + 0.8 * r) * (1 - 0.92 * s) * (1 - 0.9 * dead);
+  u.uCore.value = (0.35 + 0.15 * Math.sin(t * 1.9) + 0.6 * l + o * (1.7 + 0.35 * Math.sin(t * 16))) * (1 - 0.8 * s) * (1 - dead);
+  u.uRim.value = 0.8 + 0.5 * (w + l) + 0.4 * o;
+}
 
 // ---------------------------------------------------------------
 //  The Gloom Spitter: a floating jelly (one skinned mesh, 11 bones)
@@ -756,6 +937,47 @@ function makeOrbs() {
   mesh.frustumCulled = false;
   mesh.renderOrder = 3;
   return { mesh, last: new Map(), pops: [] };
+}
+
+// ---------------------------------------------------------------
+//  The Warden's shockwaves: a glowing wall rolling out along the ground
+// ---------------------------------------------------------------
+function makeRings(n) {
+  const geo = new CylinderGeometry(1, 1, 0.7, 64, 1, true).translate(0, 0.35, 0);
+  const list = [];
+  for (let i = 0; i < n; i++) {
+    const mat = new ShaderMaterial({
+      uniforms: { uFade: { value: 1 }, uTime: { value: 0 } },
+      vertexShader: /* glsl */ `
+        varying float vH; varying vec3 vP;
+        void main() {
+          vH = position.y / 0.7; vP = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform float uFade, uTime; varying float vH; varying vec3 vP;
+        void main() {
+          // bright at the ground, ragged and fading toward the top
+          float a = atan(vP.z, vP.x);
+          float rag = 0.75 + 0.25 * sin(a * 23.0 + uTime * 9.0) * sin(a * 7.0 - uTime * 5.0);
+          float k = (1.0 - smoothstep(0.0, rag, vH)) * uFade;
+          vec3 col = mix(vec3(0.5, 0.18, 1.0), vec3(1.0, 0.8, 1.0), (1.0 - vH) * (1.0 - vH) * 0.7);
+          gl_FragColor = vec4(col * k * 1.4, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+      transparent: true,
+      depthWrite: false,
+      side: 2,
+      blending: AdditiveBlending,
+    });
+    const mesh = new Mesh(geo, mat);
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 3;
+    list.push(mesh);
+  }
+  return list;
 }
 
 // ---------------------------------------------------------------
@@ -983,14 +1205,16 @@ export function createGloomView(G) {
   const group = new Group();
   group.name = 'gloom';
   const views = new Map(); // creature id -> view
-  const pools = { gloomling: [], spitter: [] };
-  const MAKE = { gloomling: makeGloomling, spitter: makeSpitter };
-  const POSE = { gloomling: pose, spitter: poseSpitter };
+  const pools = { gloomling: [], spitter: [], warden: [] };
+  const MAKE = { gloomling: () => makeGloomling(), spitter: makeSpitter, warden: makeWarden };
+  const POSE = { gloomling: pose, spitter: poseSpitter, warden: poseWarden };
   const MAX = 10;
   const smoke = makeSmoke(MAX);
   group.add(smoke.points);
   const orbs = makeOrbs();
   group.add(orbs.mesh);
+  const rings = makeRings(3);
+  for (const m of rings) group.add(m);
   const _m = new Matrix4();
   const _col = new Color();
   const seals = new Map();
@@ -1022,6 +1246,7 @@ export function createGloomView(G) {
           if (v.slot >= 0) slots[v.slot] = v;
           views.set(c.id, v);
           group.add(v.root);
+          v.rise = c.def.add && c.born !== undefined && G.time - c.born < 0.7 ? 0 : undefined;
           if (c.px === undefined) Object.assign(c, { px: c.x, py: c.y, pz: c.z, pyaw: c.yaw });
         }
         seen.add(c.id);
@@ -1036,6 +1261,8 @@ export function createGloomView(G) {
         if (v.slot >= 0) slots[v.slot] = null;
         v.c = null;
         v.wind = v.lunge = v.hurt = v.dead = v.spit = 0;
+        v.rise = undefined;
+        if (v.kind === 'warden') Object.assign(v, { sleep: 1, sw: 0, sh: 0, sl: 0, sd: 0, open: 0, roar: 0, roarT: 0 });
         pools[v.kind].push(v);
       }
       // ---- orbs (drawn a touch behind the sim step, like the creatures) + pop flashes ----
@@ -1084,6 +1311,22 @@ export function createGloomView(G) {
           O.mesh.instanceColor.needsUpdate = true;
         }
       }
+      // ---- the Warden's shockwaves ----
+      {
+        const R = G.rings;
+        const r1 = 9.5;
+        for (let i = 0; i < rings.length; i++) {
+          const m = rings[i];
+          const g = R[i];
+          m.visible = !!g;
+          if (!g) continue;
+          const r = g.r + 9 * dt * alpha; // (a touch ahead, like everything else between steps)
+          m.position.set(g.x, g.y - 0.12, g.z);
+          m.scale.set(r, 1 - 0.5 * (r / r1), r);
+          m.material.uniforms.uFade.value = 1 - smooth(0.55, 1, r / r1);
+          m.material.uniforms.uTime.value = time;
+        }
+      }
       // ---- smoke ----
       const S = smoke.st;
       for (let s = 0; s < MAX; s++) {
@@ -1102,9 +1345,10 @@ export function createGloomView(G) {
             // a new puff from the back, the mane or a foot (a Spitter: the crown and the tendrils)
             const r = v.root;
             const sp = v.kind === 'spitter';
-            const lx = (Math.random() - 0.5) * (sp ? 0.5 : 0.4);
-            const lz = (Math.random() - 0.5) * (sp ? 0.5 : 0.8) - 0.05;
-            const ly = sp ? (k % 3 === 0 ? -0.5 : 0.6 + Math.random() * 0.15) : k % 4 === 0 ? 0.05 : 0.75 + Math.random() * 0.2;
+            const sc = v.scale || 1;
+            const lx = (Math.random() - 0.5) * (sp ? 0.5 : 0.4) * sc;
+            const lz = ((Math.random() - 0.5) * (sp ? 0.5 : 0.8) - 0.05) * sc;
+            const ly = sp ? (k % 3 === 0 ? -0.5 : 0.6 + Math.random() * 0.15) : (k % 4 === 0 ? 0.05 : 0.75 + Math.random() * 0.2) * sc;
             const cs = Math.cos(r.rotation.y);
             const sn = Math.sin(r.rotation.y);
             S.sx[i] = r.position.x + lx * cs + lz * sn;
@@ -1115,10 +1359,10 @@ export function createGloomView(G) {
           }
           const a = S.age[i];
           smoke.pos[i * 3] = S.sx[i] + S.dx[i] * a;
-          smoke.pos[i * 3 + 1] = S.sy[i] + a * 0.75;
+          smoke.pos[i * 3 + 1] = S.sy[i] + a * 0.75 * (v.scale || 1);
           smoke.pos[i * 3 + 2] = S.sz[i] + S.dz[i] * a;
           smoke.alpha[i] = Math.sin(Math.PI * a) * 0.3 * fade;
-          smoke.size[i] = 0.16 + a * 0.34;
+          smoke.size[i] = (0.16 + a * 0.34) * (v.scale > 1 ? 1.8 : 1);
         }
       }
       smoke.geo.attributes.position.needsUpdate = true;

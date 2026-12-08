@@ -57,7 +57,9 @@ const CAMPS = {
   forest: { name: 'Mossback Rock', route: [L(-262, -40)], start: () => ({ x: -236 + (rnd() - 0.5) * 6, z: 1210 + (rnd() - 0.5) * 8, yaw: Math.PI / 2 }) },
   ledge: { name: 'Cliffside Ledge', route: [L(112, cz.z1 + 5)], start: () => ({ ...L(112 + (rnd() - 0.5) * 8, cz.z1 + 16 + rnd() * 4), yaw: 0 }) },
   isle: { name: 'Mirror Lake Arch', route: [L(205, 40)], start: () => ({ ...L(194 + (rnd() - 0.5) * 6, 40 + (rnd() - 0.5) * 8), yaw: -Math.PI / 2 }) },
-  needle: { name: 'the Needle', route: [L(-140, 62), L(-158, 72)], start: () => ({ ...L(-128 + (rnd() - 0.5) * 8, 60 + (rnd() - 0.5) * 12), yaw: Math.PI / 2 }), noMash: true },
+  needle: { name: 'the Needle', route: [L(-140, 62), L(-158, 72)], start: () => ({ ...L(-128 + (rnd() - 0.5) * 8, 60 + (rnd() - 0.5) * 12), yaw: Math.PI / 2 }), noMash: 'the Spitter needs stones' },
+  // (on the plateau at the top of Sunward Cliff, south of the tower: where you come up)
+  watch: { name: 'the Old Watch', route: [], start: () => ({ ...L(40 + (rnd() - 0.5) * 10, -180 + (rnd() - 0.5) * 4), yaw: 0 }), noMash: 'the Warden must be dodged' },
 };
 const CAMP_IDS = Object.keys(CAMPS).filter((k) => !CAMP || k === CAMP);
 
@@ -264,7 +266,15 @@ function fight(seed, campId, roll, start) {
     const d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z);
     const dy = c.y - p.pos.y;
     const inp = {};
-    const wind = left.find((q) => q.state === 'windup' && q.K.attack && q.t > q.K.attack.wind - 0.16 && Math.hypot(q.x - p.pos.x, q.z - p.pos.z) < 4.5 && Math.abs(q.y - p.pos.y) < 1.4);
+    const wind = left.find((q) => q.state === 'windup' && Math.abs(q.y - p.pos.y) < 1.4 && (q.K.attack ? q.t > q.K.attack.wind - 0.16 && Math.hypot(q.x - p.pos.x, q.z - p.pos.z) < 4.5 : q.atk === 'sweep' && q.t > q.K.sweep.wind - 0.3 && Math.hypot(q.x - p.pos.x, q.z - p.pos.z) < q.K.sweep.reach + 1.2));
+    // the Warden: run out from under a slam, jump its shockwave, hit its crystal while it's open
+    const boss = left.find((q) => q.K.boss);
+    const bd = boss ? Math.hypot(boss.x - p.pos.x, boss.z - p.pos.z) : 99;
+    const slamming = boss && boss.state === 'windup' && boss.atk === 'slam' && bd < 5.5;
+    const wave = S.G.rings.find((g) => !g.hit && Math.hypot(p.pos.x - g.x, p.pos.z - g.z) - g.r > 0.2 && Math.hypot(p.pos.x - g.x, p.pos.z - g.z) - g.r < 1.3);
+    const open = boss && boss.state === 'exposed' && Math.abs(boss.y - p.pos.y) < 1.4;
+    // (a careful fighter stops swinging when the Warden draws its claw back: a swing would block the roll)
+    const hold = roll && boss && boss.state === 'windup' && boss.atk === 'sweep' && bd < boss.K.sweep.reach + 1.2;
     const goal = route[Math.min(leg, route.length - 1)];
     if (goal && leg < route.length - 1 && Math.hypot(goal.x - p.pos.x, goal.z - p.pos.z) < 1.5) leg++;
     const orb = roll && incoming(S);
@@ -275,6 +285,24 @@ function fight(seed, campId, roll, start) {
       Object.assign(inp, throwPlan, { aim: throwT === 0, aimHeld: throwT < 0.22 });
       throwT += DT;
       if (throwT > 0.5) throwPlan = null;
+    } else if (roll && wave && p.state === 'ground') {
+      // the shockwave's nearly here: jump it
+      inp.camYaw = yawTo(p, boss ? boss.x : wave.x, boss ? boss.z : wave.z);
+      inp.jump = true;
+    } else if (roll && slamming && p.state === 'ground') {
+      // it's rearing up: get out from under its fists (straight away from it)
+      inp.camYaw = safeYaw(p, yawTo(p, boss.x, boss.z) + Math.PI);
+      inp.ay = 1;
+      inp.sprint = true;
+    } else if (roll && open && p.state === 'ground') {
+      // its crystal's open: in and hit it!
+      inp.camYaw = yawTo(p, boss.x, boss.z);
+      inp.ay = bd > 2 ? 1 : 0;
+      inp.sprint = bd > 3;
+      if (bd < 3 && S.t - atkT > 0.14) {
+        inp.attack = true;
+        atkT = S.t;
+      }
     } else if (roll && wind && S.t - rollT > 0.7 && p.stamina > TUNING.combat.roll.cost && p.state === 'ground') {
       // roll out sideways (stick pointing 90° off the line to it)
       inp.camYaw = yawTo(p, wind.x, wind.z);
@@ -313,9 +341,9 @@ function fight(seed, campId, roll, start) {
       // keep going (up the wall / across the water)
       inp.camYaw = yawTo(p, goal.x, goal.z);
       inp.ay = 1;
-    } else if (level.length && d < 2.3 && Math.abs(dy) < 1.3 && p.state === 'ground') {
+    } else if (level.length && d < 2.3 + (c.K.boss ? 0.7 : 0) && Math.abs(dy) < 1.3 && p.state === 'ground') {
       inp.camYaw = yawTo(p, c.x, c.z);
-      if (S.t - atkT > 0.14) {
+      if (S.t - atkT > 0.14 && !hold) {
         inp.attack = true;
         atkT = S.t;
       }
@@ -338,6 +366,7 @@ function fight(seed, campId, roll, start) {
     }
     if (seed === TRACE && Math.floor(S.t) !== Math.floor(S.t - DT)) console.log(`      t${S.t.toFixed(0)} ${p.state} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) hp${p.health.toFixed(0)} leg${leg} | ${left.map((q) => `${q.id} ${q.state} (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`).join('; ')}`);
     step(S, inp);
+    if (seed === TRACE) for (const e of S.G.events) if (/warden(Windup|Sweep|Smash|Slam)|gloomBite/.test(e.type)) console.log(`        ${S.t.toFixed(2)} ${e.type}${e.atk ? ' ' + e.atk : ''} | bot stam ${p.stamina.toFixed(0)} act ${p.act ? p.act.kind + ' ' + p.act.t.toFixed(2) : '-'} sinceRoll ${(S.t - rollT).toFixed(2)} d ${boss ? Math.hypot(boss.x - p.pos.x, boss.z - p.pos.z).toFixed(1) : '-'} safe ${(p.safeUntil - p.time).toFixed(2)}`);
   }
   if (VERBOSE) console.log(`    fight ${campId} ${seed}: t ${S.t.toFixed(0)} hp ${p.health.toFixed(0)} stones ${stones} kos ${S.kos} broken ${S.broken} player ${p.state} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) left: ${alive(S, campId).map((c) => `${c.id} ${c.state} hp${c.hp.toFixed(0)} (${c.x.toFixed(1)}, ${c.y.toFixed(1)}, ${c.z.toFixed(1)})`).join('; ')}`);
   return { ok: !alive(S, campId).length && !S.kos && (!camp.seal || S.broken === 'fight'), t: S.t, hp: S.minHp, hurt: S.hurt, kos: S.kos };
@@ -655,14 +684,83 @@ function sneakNeedle(seed) {
   return { ok: S.broken === 'sneak' && S.alerts === 0, t: S.t - wait, stones: 0, alerts: S.alerts, broken: S.broken };
 }
 
-const SNEAK = { forest: sneakForest, ledge: sneakLedge, isle: sneakIsle, needle: sneakNeedle };
+// the Old Watch: wait at the south edge of the plateau until the guard at the south lookout sets
+// off east (its back to you; the other one is round the far side, the tower between you). Creep
+// past the sleeping Warden (not too close: it still half hears), climb the tower's south face and
+// unbind the seal on top (from up there the tower's own edge hides you from the ring below)
+function sneakWatch(seed) {
+  const st = CAMPS.watch.start();
+  const S = setup(seed, st.x, st.z, st.yaw);
+  const p = S.p;
+  const sh = world.shards.find((q) => q.id === 'watch');
+  const tw = world.tower;
+  const hide = { x: tw.x + 3, z: tw.z + 34 };
+  const base = { x: tw.x + 2.6, z: tw.z + 5.5 };
+  const top = tw.y + tw.hy;
+  const wait = rnd() * 80; // (anywhere in the guards' round)
+  while (S.t < wait) step(S, { camYaw: st.yaw });
+  const state = { phase: 'approach', log: [] };
+  const angle = (x, z) => Math.atan2(x - tw.x, z - tw.z); // (round the tower: 0 = south, + = east)
+  while (S.t < wait + 300 && !S.broken && !S.kos) {
+    const inp = {};
+    if (!p.sneak && p.state === 'ground' && state.phase !== 'climb') inp.sneak = true;
+    const g = alive(S, 'watch');
+    const ring = g.filter((c) => !c.K.boss);
+    const boss = g.find((c) => c.K.boss);
+    if (state.phase === 'approach') {
+      Object.assign(inp, { camYaw: safeYaw(p, yawTo(p, hide.x, hide.z)), ay: 1 });
+      if (Math.hypot(hide.x - p.pos.x, hide.z - p.pos.z) < 1.2) state.phase = 'watch';
+    } else if (state.phase === 'watch') {
+      inp.camYaw = yawTo(p, tw.x, tw.z);
+      // one just left the south lookout, walking away east
+      const gone = ring.some((c) => {
+        const a = angle(c.x, c.z);
+        return a > 0.1 && a < 0.7 && c.anim.speed > 0.5;
+      });
+      if (p.stamina > p.staminaMax - 1 && boss && boss.state === 'sleep' && gone && ring.every((c) => !uneasy(c))) {
+        state.phase = 'creep1';
+        state.log.push(`go ${S.t.toFixed(1)}`);
+      }
+    } else if (state.phase === 'creep1') {
+      Object.assign(inp, { camYaw: yawTo(p, base.x, base.z), ay: 1 });
+      if (Math.hypot(base.x - p.pos.x, base.z - p.pos.z) < 1.5) {
+        state.phase = 'climb';
+        state.log.push(`at the tower ${S.t.toFixed(1)}`);
+      }
+    } else if (state.phase === 'climb') {
+      Object.assign(inp, { camYaw: yawTo(p, sh.x, sh.z), ay: 1 });
+      // (onto the plinth: hop up it when stuck)
+      const dTo = Math.hypot(sh.x - p.pos.x, sh.z - p.pos.z);
+      if (dTo < (state.best ?? 1e9) - 0.3 || p.state !== 'ground') {
+        state.best = Math.min(dTo, state.best ?? 1e9);
+        state.stuckT = 0;
+      } else state.stuckT = (state.stuckT || 0) + DT;
+      if (state.stuckT > 0.8 && p.state === 'ground') {
+        inp.jump = true;
+        state.stuckT = 0;
+        state.best = 1e9;
+      }
+      if (p.state === 'ground' && p.pos.y > top - 0.5) {
+        state.phase = 'creep';
+        state.log.push(`on top ${S.t.toFixed(1)}`);
+      }
+    } else creepAndUnbind(S, inp, sh, state);
+    if (seed === TRACE && Math.floor(S.t * 2) !== Math.floor((S.t - DT) * 2)) console.log(`      t${S.t.toFixed(1)} ${state.phase} ${p.state}${p.sneak ? ' crouched' : ''} st${p.stamina.toFixed(0)} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) | ${g.map((q) => `${q.id} ${q.state} spot ${q.spot.toFixed(2)} vis ${q.vis.toFixed(2)}${q.K.boss ? ` drowse ${q.drowse.toFixed(2)}` : ''} (${q.x.toFixed(1)}, ${q.z.toFixed(1)}) a ${angle(q.x, q.z).toFixed(1)}`).join('; ')}`);
+    step(S, inp);
+  }
+  if (VERBOSE) console.log(`    sneak watch ${seed}: ${state.log.join(', ')} | alerts ${S.alerts} broken ${S.broken} spots ${alive(S, 'watch').map((c) => `${c.id} ${c.state} ${c.spot.toFixed(2)}`).join('/')}`);
+  return { ok: S.broken === 'sneak' && S.alerts === 0, t: S.t - wait, stones: 0, alerts: S.alerts, broken: S.broken };
+}
+
+const SNEAK = { forest: sneakForest, ledge: sneakLedge, isle: sneakIsle, needle: sneakNeedle, watch: sneakWatch };
 
 // ---------- fuzz: random play round the camps ----------
 function fuzz(seed, secs) {
   const led = world.shards.find((q) => q.id === 'ledge');
   const isl = world.shards.find((q) => q.id === 'isle');
   const ndl = world.shards.find((q) => q.id === 'needle');
-  const spots = [{ x: -240, z: 1210 }, L(60, -50), { x: -275, z: 1190 }, { x: -262, z: 1225 }, { x: led.x - 2, z: led.z }, { x: isl.x + 3, z: isl.z }, { x: ndl.x + 13, z: ndl.z + 2 }, { x: ndl.x - 1, z: ndl.z }];
+  const tw = world.tower;
+  const spots = [{ x: -240, z: 1210 }, L(60, -50), { x: -275, z: 1190 }, { x: -262, z: 1225 }, { x: led.x - 2, z: led.z }, { x: isl.x + 3, z: isl.z }, { x: ndl.x + 13, z: ndl.z + 2 }, { x: ndl.x - 1, z: ndl.z }, { x: tw.x + 5, z: tw.z + 13 }, { x: tw.x - 12, z: tw.z - 6 }];
   const s = spots[seed % spots.length];
   const S = setup(seed, s.x + (rnd() - 0.5) * 6, s.z + (rnd() - 0.5) * 6, rnd() * 6.28);
   const p = S.p;
@@ -723,7 +821,7 @@ for (const id of CAMP_IDS) {
     for (let i = 0; i < RUNS; i++) res.push(fight(200 + i, id, false, C.start()));
     const ok = res.filter((r) => r.ok).length;
     const dmg = res.map((r) => r.hurt).sort((a, b) => a - b);
-    console.log(`masher   ${C.name.padEnd(17)} cleared ${ok}/${RUNS}   damage taken median ${dmg[dmg.length >> 1].toFixed(0)}  KOs ${res.reduce((a, r) => a + r.kos, 0)}${C.noMash ? '   (should mostly fail: the Spitter needs stones)' : ''}`);
+    console.log(`masher   ${C.name.padEnd(17)} cleared ${ok}/${RUNS}   damage taken median ${dmg[dmg.length >> 1].toFixed(0)}  KOs ${res.reduce((a, r) => a + r.kos, 0)}${C.noMash ? `   (should mostly fail: ${C.noMash})` : ''}`);
     allOk &&= C.noMash ? ok <= RUNS / 2 : ok >= RUNS / 2;
   }
   if (R('careless')) {

@@ -34,6 +34,8 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
     chargeFill: $('charge-fill'),
     unbind: $('unbind'),
     unbindFill: $('unbind-fill'),
+    boss: $('boss'),
+    bossFill: $('boss-fill'),
   };
 
   // ---------- compass ----------
@@ -213,7 +215,7 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
       const c = it.c;
       const x = c.px + (c.x - c.px) * alpha;
       const z = c.pz + (c.z - c.pz) * alpha;
-      v.set(x, c.y + 1.4, z).project(camera);
+      v.set(x, c.y + (c.K.boss ? 2.9 : c.K.fly ? 1.0 : 1.4), z).project(camera);
       const behind = v.z > 1;
       const onScreen = !behind && Math.abs(v.x) < 0.94 && Math.abs(v.y) < 0.9;
       const alert = c.spot >= 1;
@@ -259,6 +261,29 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
         m.hp.style.width = `${w}%`;
         m.w = w;
       }
+    }
+  }
+  // the Warden's health (once it's awake and you're near)
+  let bossOn = false;
+  let bossW = -1;
+  let bossOpen = false;
+  function updateBoss(G) {
+    const c = G && G.list.find((q) => q.K.boss && !q.dead && q.camp.active && q.state !== 'sleep');
+    const on = !!c && Math.hypot(c.x - player.pos.x, c.z - player.pos.z) < c.camp.leash + 12;
+    if (on !== bossOn) {
+      el.boss.classList.toggle('show', on);
+      bossOn = on;
+    }
+    if (!on) return;
+    const w = Math.round((Math.max(0, c.hp) / c.K.hp) * 100);
+    if (w !== bossW) {
+      el.bossFill.style.width = `${w}%`;
+      bossW = w;
+    }
+    const open = c.state === 'exposed';
+    if (open !== bossOpen) {
+      el.boss.classList.toggle('open', open);
+      bossOpen = open;
     }
   }
   // the seal you're unbinding
@@ -324,6 +349,7 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
     gloom(G, alpha, camp) {
       updateGloom(G, alpha);
       updateUnbind(camp);
+      updateBoss(G);
     },
     update(dt, pos = player.pos) {
       updateCompass();

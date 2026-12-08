@@ -84,6 +84,40 @@ export const GLOOM = {
     stagger: 1.7, // a hit knocks it reeling: it drops out of the air (the staff can reach it now)
     drop: 7, // how fast it drops while reeling (m/s)
   },
+  // the Gloom Warden: a huge armoured Gloomling that sleeps at the foot of the Old Watch
+  warden: {
+    boss: true,
+    sleeps: true, // starts asleep: blind, and only half hears (`hear`); noise, a hit or a friend's call wakes it
+    hp: 520,
+    r: 0.95,
+    mid: 1.0,
+    eye: 2.0,
+    stoneDmg: 6,
+    walk: 1.2,
+    run: 3.6, // big and slow (you're faster)
+    accel: 6,
+    view: 30,
+    fov: 1.1,
+    hear: 0.5, // asleep, it hears noises this much of their usual reach
+    armour: 0.5, // its stone plates: hits only do this much...
+    exposed: 1.6, // ...but after a slam its back crystal is open: ×1.6 (from the full hit)
+    getUp: 1.5, // s to get up after waking
+    sweep: { range: 3.2, wind: 0.8, lock: 0.25, strike: 0.3, hit: [0.05, 0.2], reach: 3.6, arc: 2.4, dmg: 25, push: 9, recover: 0.75, cool: 0.8 },
+    slam: {
+      range: 8, // it slams when you're this close (and mostly when you keep your distance)
+      wind: 1.1, // it rears up on its back legs
+      lock: 0.3,
+      strike: 0.25,
+      fist: 2.1, // right under its fists (m from the impact, 1.4 m in front of it)
+      fistDmg: 30,
+      ring: { r0: 1.2, r1: 9.5, speed: 9, w: 0.45, dmg: 20, push: 6 }, // the shockwave: jump it or roll through
+      open: 1.8, // exposed for this long (claws stuck in the ground)
+      recover: 0.5,
+      cool: 3.5,
+    },
+    summon: 0.5, // at half health it calls two Gloomlings (once)
+    stagger: 0.4, // (only heavy hits make it flinch)
+  },
   notice: {
     rate: 1.6, // per second, plain view at ~4 m
     decay: 0.2,
@@ -380,6 +414,28 @@ export function buildCamps(world) {
     guards.push({ id: 'needle-spitter', kind: 'spitter', patrol: flyRing(s.x, s.z, 12.5, foot + 18, 9, 3, 5, 0.3) });
     camps.push({ id: 'needle', name: 'the Needle', shard: 'needle', x: s.x, z: s.z, leash: 30, tokens: 1, guards, seal: { x: s.x, y: s.y, z: s.z } });
   }
+  // The Old Watch: the Warden sleeps at the south foot of the tower (the side you come up the
+  // cliff), two Gloomlings walk a ring round it and stop at 4 lookouts (S, E, N, W) to watch the
+  // plateau. They're always on opposite sides: when both look out east and west, the south is clear
+  {
+    const s = world.shards.find((q) => q.id === 'watch');
+    const tw = world.tower;
+    // its bed: south of the tower, clear of the plinth and the fallen stones
+    let bed = { x: tw.x, z: tw.z + 9 };
+    for (const dz of [9, 10, 11, 8.5, 12]) {
+      if (standable(world, tw.x, tw.z + dz, GLOOM.warden.r + 0.2)) {
+        bed = { x: tw.x, z: tw.z + dz };
+        break;
+      }
+    }
+    const ring = ringPatrol(world, tw.x, tw.z, 15, 12, null, 3, 4, 0);
+    const guards = [
+      { id: 'watch-warden', kind: 'warden', patrol: [{ ...bed, face: Math.PI, wait: 1e9 }] },
+      { id: 'watch-1', kind: 'gloomling', patrol: [...ring.slice(1), ring[0]] },
+      { id: 'watch-2', kind: 'gloomling', patrol: [...ring.slice(7), ...ring.slice(0, 7)] },
+    ];
+    camps.push({ id: 'watch', name: 'the Old Watch', shard: 'watch', x: s.x, z: s.z, leash: 34, tokens: 1, guards, seal: { x: s.x, y: s.y, z: s.z }, boss: 'watch-warden' });
+  }
   return camps;
 }
 
@@ -389,7 +445,7 @@ export function buildCamps(world) {
 //  save = { camps: { [id]: { defeated: [guard ids], broken: bool, cleared: bool } } }
 export function createGloom(world, save = {}, seed = 7) {
   const camps = buildCamps(world);
-  const G = { camps, list: [], orbs: [], events: [], noises: [], time: 0, rand: rng(seed), tension: 0, calls: [], hasStaff: false, nextOrb: 1 };
+  const G = { world, camps, list: [], orbs: [], rings: [], events: [], noises: [], time: 0, rand: rng(seed), tension: 0, calls: [], hasStaff: false, nextOrb: 1 };
   for (const camp of camps) {
     const s = save.camps?.[camp.id] || {};
     camp.defeated = new Set(s.defeated || []);
@@ -414,15 +470,16 @@ function spawn(camp, g) {
   const p0 = g.patrol[0];
   return {
     id: g.id, kind: g.kind, camp, def: g, K,
-    x: p0.x, y: homeY(p0), z: p0.z, yaw: 0, yawWant: 0, vx: 0, vy: 0, vz: 0, steer: 0, side: 1,
-    px: p0.x, py: homeY(p0), pz: p0.z, pyaw: 0, // (last step's: the renderer draws in between)
-    hp: K.hp, state: 'patrol', t: 0, pi: 0, wait: 0, waitAt: 0, leftEnd: null, leftAt: -1, look: 0,
+    x: p0.x, y: homeY(p0), z: p0.z, yaw: p0.face ?? 0, yawWant: p0.face ?? 0, vx: 0, vy: 0, vz: 0, steer: 0, side: 1,
+    px: p0.x, py: homeY(p0), pz: p0.z, pyaw: p0.face ?? 0, // (last step's: the renderer draws in between)
+    hp: K.hp, state: K.sleeps ? 'sleep' : 'patrol', t: 0, pi: 0, wait: 0, waitAt: 0, leftEnd: null, leftAt: -1, look: 0,
     spot: 0, vis: 0, guess: null, seen: null, lostT: 0, senseT: 0,
     atkDir: 0, bit: false, coolUntil: 0, token: false, stuckT: 0, patStuck: 0, bestD: Infinity, waitT: 0,
     stagger: 0, dead: false, fade: 0, alive: true,
     // what the renderer reads: how far into the wind-up / lunge (0..1), the head's look
     anim: { wind: 0, lunge: 0, hurt: 0, speed: 0, headYaw: 0, alert: 0, spit: 0 },
     aim: null, // (a Spitter: where it's about to spit)
+    drowse: 0, atk: null, summoned: false, // (the Warden: how close to waking, which attack, called for help yet)
   };
 }
 
@@ -443,11 +500,20 @@ export function sealed(G, shardId) {
 export function resetGloom(G) {
   for (const c of G.list) {
     if (c.dead) continue;
+    if (c.def.add) {
+      // (called up by the Warden: they melt away)
+      c.dead = true;
+      c.alive = false;
+      continue;
+    }
     const p0 = c.def.patrol[0];
     const y = homeY(p0);
-    Object.assign(c, { x: p0.x, z: p0.z, y, px: p0.x, pz: p0.z, py: y, pyaw: c.yaw, vx: 0, vy: 0, vz: 0, hp: c.K.hp, state: 'patrol', t: 0, pi: 0, spot: 0, guess: null, seen: null, stagger: 0, token: false, waitT: 0, aim: null });
+    const face = p0.face ?? c.yaw;
+    Object.assign(c, { x: p0.x, z: p0.z, y, px: p0.x, pz: p0.z, py: y, yaw: face, pyaw: face, vx: 0, vy: 0, vz: 0, hp: c.K.hp, state: c.K.sleeps ? 'sleep' : 'patrol', t: 0, pi: 0, spot: 0, guess: null, seen: null, stagger: 0, token: false, waitT: 0, aim: null, drowse: 0, atk: null, summoned: false });
   }
+  for (let i = G.list.length - 1; i >= 0; i--) if (G.list[i].def.add) G.list.splice(i, 1);
   G.orbs.length = 0;
+  G.rings.length = 0;
   for (const camp of G.camps) {
     camp.inUse = 0;
     camp.unbind = 0;
@@ -527,6 +593,10 @@ function rememberGuess(G, c, x, z, bump) {
   }
   c.guess = { x, z, t: G.time };
   c.spot = Math.min(0.9, Math.max(c.spot, GLOOM.notice.suspect) + bump);
+  if (c.state === 'sleep' || c.state === 'wake') {
+    if (c.state === 'sleep') wakeUp(G, c);
+    return;
+  }
   if (c.state === 'patrol' || c.state === 'return' || c.state === 'search') {
     c.state = 'suspect';
     c.t = 0;
@@ -544,13 +614,20 @@ function alert(G, c, p) {
   const was = c.state;
   c.spot = 1;
   remember(G, c, p);
-  if (was === 'chase' || was === 'windup' || was === 'lunge' || was === 'recover' || was === 'wait' || was === 'hurt') return;
-  c.state = 'chase';
-  c.t = 0;
+  if (was === 'chase' || was === 'windup' || was === 'lunge' || was === 'strike' || was === 'exposed' || was === 'recover' || was === 'wait' || was === 'hurt' || was === 'wake') return;
+  if (was === 'sleep') wakeUp(G, c); // (it gets up first, then comes for you)
+  else {
+    c.state = 'chase';
+    c.t = 0;
+  }
   c.bestD = Infinity;
   c.stuckT = 0;
   G.events.push({ type: 'gloomAlert', id: c.id, x: c.x, y: c.y, z: c.z });
-  // it howls: friends nearby come and look (late, and a few metres off)
+  callFriends(G, c, p);
+}
+
+// it howls: friends nearby come and look (late, and a few metres off)
+function callFriends(G, c, p) {
   for (const o of G.list) {
     if (o === c || o.dead || o.camp !== c.camp || o.spot >= 1) continue;
     if (Math.hypot(o.x - c.x, o.z - c.z) > 28) continue;
@@ -561,11 +638,53 @@ function alert(G, c, p) {
   }
 }
 
+// the Warden wakes up (it gets up for `getUp` s, then looks for you)
+function wakeUp(G, c) {
+  c.state = 'wake';
+  c.t = 0;
+  c.drowse = 0;
+  G.events.push({ type: 'wardenWake', id: c.id, x: c.x, y: c.y, z: c.z });
+}
+
+// at half health the Warden howls up two Gloomlings beside it (they come for where IT last saw you)
+function summon(G, c) {
+  c.summoned = true;
+  c.anim.roar = G.time;
+  G.events.push({ type: 'wardenSummon', id: c.id, x: c.x, y: c.y + 1.5, z: c.z });
+  for (const s of [-1, 1]) {
+    // (either side of it, on ground they can stand on; else right behind it)
+    const fx = -Math.sin(c.yaw);
+    const fz = -Math.cos(c.yaw);
+    let x = c.x - fz * s * 2.2 - fx * 0.6;
+    let z = c.z + fx * s * 2.2 - fz * 0.6;
+    if (!G.world || !standable(G.world, x, z) || !stepOk(c.x, c.z, c.y, x, z)) {
+      x = c.x - fx * (1.6 + 0.8 * (s + 1));
+      z = c.z - fz * (1.6 + 0.8 * (s + 1));
+      if (!G.world || !standable(G.world, x, z)) {
+        x = c.x;
+        z = c.z;
+      }
+    }
+    const def = { id: `${c.id}-add${s > 0 ? 2 : 1}`, kind: 'gloomling', patrol: [{ x, z }], add: true };
+    const a = spawn(c.camp, def);
+    a.yaw = a.pyaw = c.yaw;
+    a.state = 'chase';
+    a.spot = 1;
+    a.seen = c.seen ? { ...c.seen } : null;
+    a.coolUntil = G.time + 0.8;
+    a.anim.hurt = 0.4; // (it rises out of the ground: the renderer fades it in)
+    a.born = G.time;
+    G.list.push(a);
+  }
+}
+
 // ---------------------------------------------------------------
 //  Hits on the creatures (from the player's strikes)
 // ---------------------------------------------------------------
 function damage(G, c, p, dmg, push, dirx, dirz, kind, from) {
   if (c.dead) return;
+  const K = c.K;
+  if (K.boss) return bossDamage(G, c, p, dmg, push, dirx, dirz, kind, from);
   c.hp -= dmg;
   G.events.push({ type: 'gloomHit', id: c.id, x: c.x, y: c.y + 0.5, z: c.z, dmg, kind, dead: c.hp <= 0 });
   if (c.hp <= 0) {
@@ -601,6 +720,51 @@ function damage(G, c, p, dmg, push, dirx, dirz, kind, from) {
   else alert(G, c, p);
 }
 
+// the Warden: armoured (hits do less), except while its crystal is open after a slam (much more).
+// It's never knocked about: only a heavy hit (the third swing, a burst) makes it flinch, and
+// nothing stops a wind-up or a slam once it has started
+function bossDamage(G, c, p, dmg, push, dirx, dirz, kind, from) {
+  const K = c.K;
+  const open = c.state === 'exposed';
+  const n = Math.round(dmg * (open ? K.exposed : K.armour));
+  c.hp -= n;
+  G.events.push({ type: 'gloomHit', id: c.id, x: c.x, y: c.y + 1.4, z: c.z, dmg: n, kind, dead: c.hp <= 0, crit: open });
+  if (c.hp <= 0) {
+    kill(G, c, true);
+    return;
+  }
+  c.anim.hurt = open ? 1 : 0.6;
+  if (!c.summoned && c.hp <= K.hp * K.summon) summon(G, c);
+  // asleep: that woke it up! (a swing: you're right there; a stone: it knows roughly where from)
+  if (c.state === 'sleep' || c.state === 'wake') {
+    if (kind === 'stone') {
+      const err = 0.15 * Math.hypot(from.x - c.x, from.z - c.z) + 0.5;
+      const a = G.rand() * Math.PI * 2;
+      c.guess = { x: from.x + Math.cos(a) * err, z: from.z + Math.sin(a) * err, t: G.time };
+      c.spot = Math.max(c.spot, 0.9);
+      if (c.state === 'sleep') wakeUp(G, c);
+    } else alert(G, c, p);
+    return;
+  }
+  const busy = c.state === 'windup' || c.state === 'strike' || c.state === 'exposed';
+  if (!busy && push >= 7) {
+    if (c.token) {
+      c.token = false;
+      c.camp.inUse--;
+    }
+    c.vx = dirx * push * 0.15;
+    c.vz = dirz * push * 0.15;
+    c.stagger = K.stagger;
+    c.state = 'hurt';
+    c.t = 0;
+  }
+  if (kind === 'stone' && c.spot < 1) {
+    const err = 0.15 * Math.hypot(from.x - c.x, from.z - c.z) + 0.5;
+    const a = G.rand() * Math.PI * 2;
+    rememberGuess(G, c, from.x + Math.cos(a) * err, from.z + Math.sin(a) * err, 0.4);
+  } else if (kind !== 'stone') alert(G, c, p);
+}
+
 function kill(G, c, byPlayer) {
   c.dead = true;
   c.state = 'dead';
@@ -613,7 +777,7 @@ function kill(G, c, byPlayer) {
   G.events.push({ type: 'gloomDead', id: c.id, x: c.x, y: c.y + 0.4, z: c.z, byPlayer });
   // the last guard: the seal shatters
   const camp = c.camp;
-  if (byPlayer && !camp.broken && camp.guards.every((g) => camp.defeated.has(g.id))) {
+  if (byPlayer && !camp.broken && camp.guards.every((g) => camp.defeated.has(g.id)) && !G.list.some((o) => o.camp === camp && !o.dead)) {
     camp.broken = true;
     G.events.push({ type: 'sealBroken', camp: camp.id, how: 'fight', ...(camp.seal || { x: c.x, y: c.y, z: c.z }) });
   }
@@ -803,6 +967,21 @@ function nudge(world, c, dx, dz) {
   c.z = z;
   c.y = groundHeight(x, z);
 }
+// the Warden shoves you out of its way (a few cm a step, only onto ground you could stand on)
+function shove(world, p, dx, dz) {
+  if (p.state !== 'ground') return false;
+  const d = Math.hypot(dx, dz);
+  if (d > 0.12) {
+    dx *= 0.12 / d;
+    dz *= 0.12 / d;
+  }
+  const x = p.pos.x + dx;
+  const z = p.pos.z + dz;
+  if (Math.abs(groundHeight(x, z) - p.pos.y) > 0.4 || !standable(world, x, z, 0.3)) return false;
+  p.pos.x = x;
+  p.pos.z = z;
+  return true;
+}
 function separate(world, G, p) {
   const L2 = G.list;
   for (let i = 0; i < L2.length; i++) {
@@ -825,7 +1004,10 @@ function separate(world, G, p) {
     const dz = a.z - p.pos.z;
     const d = Math.hypot(dx, dz);
     const m = a.K.r + 0.35;
-    if (d < m && d > 1e-6 && Math.abs(p.pos.y - a.y) < 1.5) nudge(world, a, (dx / d) * (m - d), (dz / d) * (m - d));
+    if (d < m && d > 1e-6 && Math.abs(p.pos.y - a.y) < 1.5) {
+      if (a.K.boss && shove(world, p, (-dx / d) * (m - d), (-dz / d) * (m - d))) continue; // (it's too big to push about)
+      nudge(world, a, (dx / d) * (m - d), (dz / d) * (m - d));
+    }
   }
 }
 
@@ -1206,6 +1388,40 @@ function stepOrbs(world, G, p, dt) {
 //  One step for everything
 // ---------------------------------------------------------------
 //  noises: this step's noises (combat.js's stones etc.), each { x, y, z, loud, kind }
+// a big hit sends you flying (and flinching, unless you're mid-roll)
+function knock(p, fx, fz, push) {
+  p.vel.x += fx * push;
+  p.vel.z += fz * push;
+  if (p.state === 'ground' && (!p.act || p.act.kind !== 'roll')) {
+    if (p.act && p.act.kind === 'charge') p.events.push({ type: 'chargeStop' });
+    p.act = { kind: 'hit', t: 0, dur: TUNING.combat.hit.dur, vx: 0, vz: 0, face: null, turn: 14 };
+  }
+}
+
+// the Warden's shockwaves: a ring rolling out along the ground. Jump it (in the air over it,
+// it misses), roll through it, or be up on a wall / a block
+function stepRings(G, p, dt) {
+  const R = GLOOM.warden.slam.ring;
+  for (let i = G.rings.length - 1; i >= 0; i--) {
+    const g = G.rings[i];
+    g.prev = g.r;
+    g.r += R.speed * dt;
+    if (g.r >= R.r1) {
+      G.rings.splice(i, 1);
+      continue;
+    }
+    if (g.hit || p.state === 'down' || p.state === 'climb' || p.state === 'mantle' || p.state === 'glide' || p.state === 'swim') continue;
+    const d = Math.hypot(p.pos.x - g.x, p.pos.z - g.z);
+    if (d < g.prev - R.w || d > g.r + R.w) continue;
+    if (p.pos.y - groundHeight(p.pos.x, p.pos.z) > 0.3 || Math.abs(p.pos.y - g.y) > 1.5) continue;
+    g.hit = true;
+    if (hurt(p, R.dmg, 'gloom')) {
+      knock(p, (p.pos.x - g.x) / (d || 1), (p.pos.z - g.z) / (d || 1), R.push);
+      G.events.push({ type: 'gloomBite', id: g.from, x: p.pos.x, y: p.pos.y + 1, z: p.pos.z, big: true });
+    }
+  }
+}
+
 export function stepGloom(world, G, p, dt, cb) {
   G.time += dt;
   G.events.length = 0;
@@ -1264,10 +1480,20 @@ export function stepGloom(world, G, p, dt, cb) {
     c.senseT -= dt;
     if (c.senseT <= 0) {
       c.senseT += 0.1;
-      c.vis = p.state === 'down' || dp > K.view + 2 ? 0 : canSee(world, c, p);
+      const blind = c.state === 'sleep' || (c.state === 'wake' && c.t < K.getUp * 0.5); // (eyes shut / still opening)
+      c.vis = p.state === 'down' || dp > K.view + 2 || blind ? 0 : canSee(world, c, p);
       if (c.vis > 0 && c.spot >= 1) remember(G, c, p);
-      // footsteps: a guess
-      if (steps > 0 && dp < steps && c.spot < 1) {
+      // footsteps: a guess (asleep, only close by, and it takes a few to wake it)
+      if (c.state === 'sleep') {
+        if (steps > 0 && dp < steps * K.hear) {
+          c.drowse += 0.35;
+          if (c.drowse >= 1) {
+            const err = 0.15 * dp + 0.5;
+            const a = G.rand() * Math.PI * 2;
+            rememberGuess(G, c, p.pos.x + Math.cos(a) * err, p.pos.z + Math.sin(a) * err, 0.12);
+          }
+        }
+      } else if (steps > 0 && dp < steps && c.spot < 1) {
         const err = 0.15 * dp + 0.5;
         const a = G.rand() * Math.PI * 2;
         rememberGuess(G, c, p.pos.x + Math.cos(a) * err, p.pos.z + Math.sin(a) * err, 0.12);
@@ -1278,13 +1504,19 @@ export function stepGloom(world, G, p, dt, cb) {
     // noises: a guess at where the noise was
     for (const n of noises) {
       const d = Math.hypot(n.x - c.x, n.z - c.z);
+      if (c.state === 'sleep') {
+        // (half asleep: a loud bang wakes it, a stone's clack only stirs it)
+        if (d > n.loud * K.hear) continue;
+        c.drowse += n.kind === 'stone' ? 0.6 : 1;
+        if (c.drowse < 1) continue;
+      }
       if (d > n.loud || c.spot >= 1) continue;
       const err = (n.kind === 'stone' ? 0.06 : 0.15) * d + 0.4;
       const a = G.rand() * Math.PI * 2;
       rememberGuess(G, c, n.x + Math.cos(a) * err, n.z + Math.sin(a) * err, n.kind === 'stone' ? 0.1 : 0.2);
     }
     // the notice meter
-    if (c.state !== 'hurt') {
+    if (c.state !== 'hurt' && c.state !== 'sleep') {
       const rate = noticeRate(c, p, c.vis);
       if (c.spot < 1) {
         c.spot = clamp(c.spot + (rate - (rate > 0 ? GLOOM.notice.decay * 0.5 : GLOOM.notice.decay)) * dt, 0, 1);
@@ -1316,6 +1548,15 @@ export function stepGloom(world, G, p, dt, cb) {
           // a pause to look around, then the next point
           if (c.wait === 0) c.waitAt = G.time;
           c.wait += dt;
+          if (K.sleeps && c.wait > 3 && c.spot < 0.3) {
+            // (home, and all quiet: it lies back down)
+            c.state = 'sleep';
+            c.t = 0;
+            c.wait = 0;
+            c.drowse = 0;
+            G.events.push({ type: 'wardenSleep', id: c.id, x: c.x, y: c.y, z: c.z });
+            break;
+          }
           c.look = Math.sin(c.wait * 1.3) * 0.9;
           if (pt.face !== undefined) {
             // a lookout: face that way, scanning a little
@@ -1350,6 +1591,26 @@ export function stepGloom(world, G, p, dt, cb) {
         if (c.spot > 0) c.spot = Math.max(0, c.spot - dt * 0.05);
         break;
       }
+      case 'sleep': // (curled up at the foot of the tower, snoring)
+        c.drowse = Math.max(0, c.drowse - dt * 0.12);
+        c.spot = Math.max(0, c.spot - dt * 0.1);
+        if (Math.floor(c.t / 3.2) !== Math.floor((c.t - dt) / 3.2)) G.events.push({ type: 'wardenSnore', id: c.id, x: c.x, y: c.y + 1, z: c.z });
+        break;
+      case 'wake': // getting up (it can't do anything yet)
+        if (c.t >= K.getUp) {
+          c.t = 0;
+          if (c.spot >= 1) {
+            c.state = 'chase';
+            G.events.push({ type: 'wardenRoar', id: c.id, x: c.x, y: c.y + 1.6, z: c.z });
+            c.anim.roar = G.time;
+            G.events.push({ type: 'gloomAlert', id: c.id, x: c.x, y: c.y, z: c.z });
+            callFriends(G, c, p);
+          } else if (c.guess) {
+            c.state = 'suspect';
+            G.events.push({ type: 'gloomSuspect', id: c.id, x: c.x, y: c.y, z: c.z });
+          } else c.state = 'patrol';
+        }
+        break;
       case 'suspect': // "?": stop and stare at where the noise / glimpse was
         if (c.guess) face = Math.atan2(-(c.guess.x - c.x), -(c.guess.z - c.z));
         if (c.t > 0.9) {
@@ -1438,6 +1699,39 @@ export function stepGloom(world, G, p, dt, cb) {
           c.stuckT = Math.max(0, c.stuckT - dt * 0.5);
           if (c.stuckT === 0) c.waitT = 0;
         }
+        if (K.boss) {
+          // the Warden: a claw sweep up close, a ground slam when you keep your distance
+          // (and now and then up close too); one attack at a time per camp
+          const W = K.sweep;
+          const S = K.slam;
+          const can = c.vis > 0 && Math.abs(p.pos.y - c.y) < 1.6 && (p.state === 'ground' || p.state === 'air') && G.time > c.coolUntil && (c.token || camp.inUse < camp.tokens);
+          const slamReady = G.time > (c.slamAt || 0);
+          let atk = null;
+          if (can && dp < W.range) atk = c.nextAtk === 'slam' && slamReady ? 'slam' : 'sweep';
+          else if (can && dp < S.range && slamReady) atk = 'slam';
+          if (atk) {
+            if (!c.token) {
+              c.token = true;
+              camp.inUse++;
+            }
+            c.state = 'windup';
+            c.atk = atk;
+            c.t = 0;
+            c.atkDir = Math.atan2(-dxp, -dzp);
+            G.events.push({ type: 'wardenWindup', id: c.id, atk, x: c.x, y: c.y, z: c.z });
+            break;
+          }
+          if (!c.token && camp.inUse >= camp.tokens && dp < 6) {
+            const a = Math.atan2(c.x - goal.x, c.z - goal.z) + c.side * 0.5;
+            target = { x: goal.x + Math.sin(a) * 4.5, z: goal.z + Math.cos(a) * 4.5 };
+            speed = K.walk * 1.4;
+            face = Math.atan2(-(goal.x - c.x), -(goal.z - c.z));
+          } else {
+            target = dg > 2.4 ? goal : null;
+            speed = K.run;
+          }
+          break;
+        }
         // attack: one at a time per camp
         // (not while you hang on a wall or pull yourself up: it waits at the top for you)
         const close = dp < A.range && c.vis > 0 && Math.abs(p.pos.y - c.y) < 1.4 && (p.state === 'ground' || p.state === 'air');
@@ -1464,6 +1758,21 @@ export function stepGloom(world, G, p, dt, cb) {
         break;
       }
       case 'windup': {
+        if (K.boss) {
+          // the Warden: a claw drawn back (sweep), or rearing up with both fists high (slam)
+          const W = K[c.atk];
+          if (c.t < W.wind - W.lock && c.vis > 0) c.atkDir = Math.atan2(-dxp, -dzp);
+          face = c.atkDir;
+          c.anim.wind = c.t / W.wind;
+          c.anim.atk = c.atk;
+          if (c.t >= W.wind) {
+            c.state = 'strike';
+            c.t = 0;
+            c.bit = false;
+            G.events.push({ type: c.atk === 'slam' ? 'wardenSmash' : 'wardenSweep', id: c.id, x: c.x, y: c.y, z: c.z });
+          }
+          break;
+        }
         // crouch back, eyes flare; the aim locks just before the lunge
         if (c.t < A.wind - A.lock && c.vis > 0) c.atkDir = Math.atan2(-dxp, -dzp); // (it tracks you while it can see you)
         face = c.atkDir;
@@ -1478,6 +1787,64 @@ export function stepGloom(world, G, p, dt, cb) {
         }
         break;
       }
+      case 'strike': {
+        // the Warden's blow lands
+        const W = K[c.atk];
+        face = c.atkDir;
+        c.anim.wind = 0;
+        c.anim.strike = c.t / W.strike;
+        const fx = -Math.sin(c.atkDir);
+        const fz = -Math.cos(c.atkDir);
+        if (c.atk === 'sweep') {
+          // a wide claw sweep: anything in the arc in front, within reach
+          if (!c.bit && c.t >= W.hit[0] && c.t <= W.hit[1]) {
+            const ang = Math.abs(wrap(Math.atan2(-dxp, -dzp) - c.atkDir));
+            if (dp < W.reach && ang < W.arc / 2 && Math.abs(p.pos.y + 0.8 - c.y - 1) < 1.8) {
+              c.bit = true;
+              if (hurt(p, W.dmg, 'gloom')) {
+                // (flung away from it and a little sideways, the way the claw went)
+                const d = dp || 1;
+                knock(p, (dxp / d) * 0.8 + fz * 0.35, (dzp / d) * 0.8 - fx * 0.35, W.push);
+                G.events.push({ type: 'gloomBite', id: c.id, x: p.pos.x, y: p.pos.y + 1, z: p.pos.z, big: true });
+              }
+            }
+          }
+        } else if (!c.bit && c.t >= 0.1) {
+          // the slam: both fists hit the ground and a shockwave rolls out
+          c.bit = true;
+          const ix = c.x + fx * 1.4;
+          const iz = c.z + fz * 1.4;
+          const ring = { x: ix, y: groundHeight(ix, iz), z: iz, r: K.slam.ring.r0, prev: K.slam.ring.r0, hit: false, from: c.id };
+          G.rings.push(ring);
+          G.events.push({ type: 'wardenSlam', id: c.id, x: ix, y: ring.y, z: iz });
+          const d = Math.hypot(p.pos.x - ix, p.pos.z - iz);
+          if (d < K.slam.fist && Math.abs(p.pos.y - ring.y) < 1.5 && p.state !== 'climb') {
+            ring.hit = true; // (the fists got you: the wave doesn't too)
+            if (hurt(p, K.slam.fistDmg, 'gloom')) {
+              knock(p, (p.pos.x - ix) / (d || 1), (p.pos.z - iz) / (d || 1), K.slam.ring.push);
+              G.events.push({ type: 'gloomBite', id: c.id, x: p.pos.x, y: p.pos.y + 1, z: p.pos.z, big: true });
+            }
+          }
+        }
+        if (c.t >= W.strike) {
+          c.t = 0;
+          if (c.atk === 'slam') {
+            // stuck for a moment, claws in the ground: its back crystal opens (hit it!)
+            c.state = 'exposed';
+            c.slamAt = G.time + K.slam.cool;
+            G.events.push({ type: 'wardenExposed', id: c.id, x: c.x, y: c.y + 1.6, z: c.z });
+          } else c.state = 'recover';
+        }
+        break;
+      }
+      case 'exposed':
+        face = c.atkDir;
+        c.anim.strike = 0;
+        if (c.t >= K.slam.open) {
+          c.state = 'recover';
+          c.t = 0;
+        }
+        break;
       case 'lunge': {
         c.anim.wind = 0;
         c.anim.lunge = c.t / A.lunge;
@@ -1506,6 +1873,21 @@ export function stepGloom(world, G, p, dt, cb) {
         break;
       }
       case 'recover':
+        if (K.boss) {
+          const W = K[c.atk] || K.sweep;
+          c.anim.strike = 0;
+          if (c.t >= W.recover) {
+            if (c.token) {
+              c.token = false;
+              camp.inUse--;
+            }
+            c.coolUntil = G.time + W.cool + G.rand() * 0.5;
+            c.nextAtk = G.rand() < 0.35 ? 'slam' : 'sweep'; // (up close, now and then a slam instead)
+            c.state = 'chase';
+            c.t = 0;
+          }
+          break;
+        }
         c.anim.lunge = 0;
         c.vx *= Math.exp(-dt * 8);
         c.vz *= Math.exp(-dt * 8);
@@ -1542,7 +1924,11 @@ export function stepGloom(world, G, p, dt, cb) {
     else if (target) c.yawWant = c.steer;
     else if (c.state === 'chase' && c.seen) c.yawWant = Math.atan2(-(c.seen.x - c.x), -(c.seen.z - c.z));
     c.replan = false;
-    const turn = c.state === 'windup' ? (c.t < A.wind - A.lock ? 12 : 0) : c.state === 'lunge' ? 0 : 7;
+    const turn = K.boss
+      ? c.state === 'windup'
+        ? c.t < K[c.atk].wind - K[c.atk].lock ? 5 : 0
+        : c.state === 'strike' || c.state === 'exposed' || c.state === 'sleep' || c.state === 'wake' ? 0 : 3.5 // (big: it turns slowly)
+      : c.state === 'windup' ? (c.t < A.wind - A.lock ? 12 : 0) : c.state === 'lunge' ? 0 : 7;
     if (c.yawWant !== undefined && turn) c.yaw += wrap(c.yawWant - c.yaw) * (1 - Math.exp(-dt * turn));
     // (the head looks where it's listening / at you)
     c.anim.headYaw = c.spot >= 1 && c.vis > 0 ? clamp(wrap(Math.atan2(-dxp, -dzp) - c.yaw), -0.8, 0.8) : c.look || 0;
@@ -1556,6 +1942,7 @@ export function stepGloom(world, G, p, dt, cb) {
   }
   separate(world, G, p);
   stepOrbs(world, G, p, dt);
+  stepRings(G, p, dt);
   G.tension = tension;
   p.aimHelp = help ? { x: help.x, z: help.z } : null;
   // dissolved ones are gone for good
