@@ -14,9 +14,15 @@
 //  creatures never notice it; when one is fighting near you it runs off
 //  and hides (it never gets hurt).
 //
+//  Sun Seeds: a friend fox smells any buried seed (world.seeds) within
+//  `seeds.smell` m, runs over and digs it up (F.dug); main.js lets you
+//  pick it up. Growl: gloom creatures close ahead of you (or very
+//  close) make it stop, face them and growl (once per camp a while).
+//
 //  Everything here is plain data + numbers so Node bots can run it.
 //  Events (F.events): foxNotice, foxFlee, foxCome, foxEat, foxTrust {n},
-//  foxFriend, foxPet, foxPop, foxHide, berries {n}, berryLand.
+//  foxFriend, foxPet, foxPop, foxHide, berries {n}, berryLand,
+//  foxSmell, foxDig, seedDug {id}, foxGrowl {cx, cz}.
 // =============================================================
 
 import { groundHeight, START } from './terrain.js';
@@ -47,6 +53,10 @@ export const FOX = {
   follow: { slot: 2.6, close: 1.15, stop: 0.7, pop: 38, popAfter: 2.5, stuck: 5, ledge: 2.5, cutOff: 4 },
   sit: 1.2, // s after you stop, it sits
   lie: 16, // s sitting, it lies down
+  // ---- Sun Seeds ----
+  seeds: { smell: 14, dig: 2.4, giveUp: 16, far: 40, retry: 20 },
+  // ---- the growl: a gloom creature within `r` m of you and you're heading its way (or within `near` m) ----
+  growl: { r: 26, near: 14, ahead: 0.5, time: 1.7, again: 40, gap: 6 },
   pet: 1.9, // m: close enough to pet / feed by hand
   petAt: 0.8, // m: it comes this close for a pat
   hide: 26, // m: a gloom creature fighting this close to you = it hides
@@ -79,6 +89,10 @@ export function createFox(world, save = {}, seed = 3) {
     name: save.name || 'Pip',
     berries: save.berries || 0,
     picked: new Set(), // bushes already picked (this visit to the island)
+    dug: new Set(save.dug || []), // Sun Seeds dug up
+    skip: {}, // seed id → time it can try again (couldn't get there)
+    growled: {}, // camp id → when it last growled about it
+    growlGap: 0,
     flying: null, // a tossed berry in the air
     landed: null, // ... and where it landed
     canPop: () => true, // main.js: "is this spot out of the camera's view?"
@@ -89,8 +103,9 @@ export function createFox(world, save = {}, seed = 3) {
     px: 0, py: 0, pz: 0, pyaw: 0,
     vx: 0, vz: 0, yaw: 0, steer: 0, side: 1, steerT: 0,
     state: 'roam', t: 0, goal: null, idle: 0, restUntil: 0, stuck: 0, popT: 0, stillT: 0, sitAt: null, calmT: 0, quietT: 0,
-    hideAt: null, fightT: 0, cutT: 0,
-    anim: { speed: 0, sit: 0, lie: 0, cower: 0, eat: 0, happy: 0, alert: 0, sniff: 0, look: { x: 0, y: 0, z: 0 }, looking: false },
+    hideAt: null, fightT: 0, cutT: 0, seed: null, growlAt: null,
+    hy: 0.15, // (rocks are checked low down: it's a small animal, a low rock's top is narrow)
+    anim: { speed: 0, sit: 0, lie: 0, cower: 0, eat: 0, happy: 0, alert: 0, sniff: 0, dig: 0, growl: 0, look: { x: 0, y: 0, z: 0 }, looking: false },
   };
   const f = F.fox;
   f.yaw = 1.2;
@@ -99,7 +114,7 @@ export function createFox(world, save = {}, seed = 3) {
 }
 
 export function foxSave(F) {
-  return { trust: F.trust, friend: F.friend, name: F.name, berries: F.berries };
+  return { trust: F.trust, friend: F.friend, name: F.name, berries: F.berries, dug: [...F.dug] };
 }
 
 // put the fox down at (x, z) (a friend after a knock-out, or for tests)
@@ -153,7 +168,7 @@ export function foxPrompt(F, p) {
   const f = F.fox;
   const d = Math.hypot(f.x - p.pos.x, f.z - p.pos.z);
   if (F.friend) {
-    if (d < FOX.pet && f.state !== 'hide' && Math.abs(f.y - p.pos.y) < 1) return { kind: 'pet', label: `Pet ${F.name}` };
+    if (d < FOX.pet && (f.state === 'follow' || f.state === 'sit' || f.state === 'lie' || f.state === 'pet') && Math.abs(f.y - p.pos.y) < 1) return { kind: 'pet', label: `Pet ${F.name}` };
   } else if (f.state === 'wait' && F.berries > 0 && !F.flying && !F.landed) {
     if (F.trust >= FOX.trust - 1) {
       if (d < FOX.pet + 0.5) return { kind: 'feed', label: 'Offer a berry from your hand' };
@@ -234,6 +249,7 @@ export function stepFox(F, p, dt, G = null) {
     return;
   }
   const ps = Math.hypot(p.vel.x, p.vel.z);
+  F.G = G || { list: [] };
   if (F.friend) friend(F, p, dt, d, ps, G);
   else wild(F, p, dt, d, ps);
   // the head follows what it's looking at
@@ -523,7 +539,77 @@ function friend(F, p, dt, d, ps, G) {
     }
   } else f.popT = 0;
 
+  // a gloom creature close ahead: stop and growl at it
+  if (G && (f.state === 'follow' || f.state === 'sit' || f.state === 'lie' || f.state === 'seek') && F.time > F.growlGap) {
+    const c = growlAt(F, p);
+    if (c) {
+      set(f, 'growl');
+      f.growlAt = { x: c.x, y: c.y, z: c.z };
+      F.growled[c.camp.id] = F.time;
+      F.growlGap = F.time + FOX.growl.gap;
+      F.events.push({ type: 'foxGrowl', x: f.x, z: f.z, cx: c.x, cz: c.z, camp: c.camp.id });
+    }
+  }
+  // a Sun Seed nearby: off it goes to dig it up
+  if ((f.state === 'follow' || f.state === 'sit' || f.state === 'lie') && f.t > 0.4 && (F.time * 4) % 1 < dt * 4) {
+    const s = smellSeed(F, p);
+    if (s) {
+      set(f, 'seek');
+      f.seed = s;
+      F.events.push({ type: 'foxSmell', x: f.x, z: f.z, id: s.id });
+    }
+  }
+  an.dig = Math.max(0, an.dig - dt * 4);
+  an.growl = Math.max(0, an.growl - dt * 3);
+
   switch (f.state) {
+    case 'growl': {
+      an.sit = Math.max(0, an.sit - dt * 5);
+      an.lie = Math.max(0, an.lie - dt * 5);
+      an.cower += (0.45 - an.cower) * (1 - Math.exp(-dt * 6));
+      an.growl = 1;
+      an.alert = 1;
+      const g = f.growlAt;
+      lookAt(f, g.x, g.y + 0.5, g.z);
+      go(F, f, dt, 0, 1, g);
+      if (f.t > FOX.growl.time) set(f, 'follow');
+      break;
+    }
+    case 'seek': {
+      // nose down, off to the seed
+      const s = f.seed;
+      an.sit = Math.max(0, an.sit - dt * 5);
+      an.lie = Math.max(0, an.lie - dt * 5);
+      an.cower = Math.max(0, an.cower - dt * 3);
+      if (!f.goal) f.goal = spotNear(F.world, s.x, s.z, FOX.r, 2, null) || { x: s.x, z: s.z };
+      const gd = Math.hypot(f.goal.x - f.x, f.goal.z - f.z);
+      an.sniff += ((gd < 2.5 ? 0.7 : 0) - an.sniff) * (1 - Math.exp(-dt * 6));
+      go(F, f, dt, gd > 6 ? FOX.speed.run : gd > 1.5 ? FOX.speed.trot : FOX.speed.walk, 0.3, s);
+      if (gd < 0.45) {
+        set(f, 'dig');
+        f.seed = s;
+        F.events.push({ type: 'foxDig', x: s.x, y: s.y, z: s.z, id: s.id });
+      } else if (f.t > FOX.seeds.giveUp || f.stuck > 3 || d > FOX.seeds.far) {
+        // can't get there (or you've wandered off): try again later
+        F.skip[s.id] = F.time + FOX.seeds.retry;
+        set(f, 'follow');
+      }
+      break;
+    }
+    case 'dig': {
+      const s = f.seed;
+      an.sniff = Math.max(0, an.sniff - dt * 4);
+      an.dig = 1;
+      lookAt(f, s.x, s.y, s.z);
+      go(F, f, dt, 0, 1, s);
+      if (f.t > FOX.seeds.dig) {
+        F.dug.add(s.id);
+        F.events.push({ type: 'seedDug', x: s.x, y: s.y, z: s.z, id: s.id });
+        an.happy = 1.5;
+        set(f, 'follow');
+      }
+      break;
+    }
     case 'hide': {
       an.sit = Math.max(0, an.sit - dt * 3);
       an.lie = Math.max(0, an.lie - dt * 3);
@@ -637,6 +723,49 @@ function friend(F, p, dt, d, ps, G) {
       break;
     }
   }
+}
+
+// the nearest undug Sun Seed it can smell (near it or near you, about level with it)
+function smellSeed(F, p) {
+  const f = F.fox;
+  const seeds = F.world.seeds;
+  if (!seeds) return null;
+  let best = null;
+  let bd = FOX.seeds.smell;
+  for (const s of seeds) {
+    if (F.dug.has(s.id) || (F.skip[s.id] && F.time < F.skip[s.id])) continue;
+    if (Math.abs(s.y - f.y) > 3) continue;
+    const d = Math.min(Math.hypot(s.x - f.x, s.z - f.z), Math.hypot(s.x - p.pos.x, s.z - p.pos.z));
+    if (d < bd) {
+      bd = d;
+      best = s;
+    }
+  }
+  return best;
+}
+
+// a gloom creature worth a growl: close ahead of you (or very close), up and about, not already fighting,
+// and its camp not growled about for a while. (The fox's nose, not the creatures' senses: no cheating there.)
+function growlAt(F, p) {
+  const G2 = FOX.growl;
+  const vx = p.vel.x;
+  const vz = p.vel.z;
+  const vl = Math.hypot(vx, vz);
+  let best = null;
+  let bd = G2.r;
+  for (const c of F.G.list) {
+    if (c.dead || !c.camp.active || FIGHT.has(c.state)) continue;
+    if (F.growled[c.camp.id] !== undefined && F.time - F.growled[c.camp.id] < G2.again) continue;
+    const dx = c.x - p.pos.x;
+    const dz = c.z - p.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d >= bd) continue;
+    const ahead = vl > 0.8 && (dx * vx + dz * vz) / (d * vl) > G2.ahead;
+    if (!ahead && d > G2.near) continue;
+    bd = d;
+    best = c;
+  }
+  return best;
 }
 
 // pop the fox to a standable spot near you that the camera can't see (behind it)

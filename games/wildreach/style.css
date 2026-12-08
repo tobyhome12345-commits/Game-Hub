@@ -93,6 +93,16 @@ kbd.wide { min-width: 64px; }
 .berries b { font-size: 1.1rem; color: #ff8a9c; }
 .berries small { color: var(--dim); font-weight: 600; }
 .berry-icon { width: 12px; height: 12px; border-radius: 50%; align-self: center; background: radial-gradient(circle at 35% 30%, #ffb3be, #c2334a 55%, #7d1528); box-shadow: 6px -3px 0 -3px #4c8f3c; }
+.seeds { position: absolute; top: 56px; right: 20px; display: flex; align-items: baseline; gap: 6px; background: rgba(10, 20, 30, 0.45); padding: 5px 11px; border-radius: 12px; border: 1px solid var(--line); opacity: 0; transform: translateY(-4px); transition: opacity 0.25s, transform 0.25s; }
+.seeds.show { opacity: 1; transform: none; }
+.seeds.pop { animation: pop 0.5s; }
+.seeds b { font-size: 1.1rem; color: #ffd04a; }
+.seeds small { color: var(--dim); font-weight: 600; }
+.seed-icon { width: 10px; height: 14px; border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%; align-self: center; background: radial-gradient(circle at 40% 35%, #fff3c4, #ffc23a 55%, #d88a17); box-shadow: 0 0 8px #ffbf4088; }
+.growl { position: absolute; left: 20px; top: 78px; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 9px; border-radius: 12px; background: rgba(40, 14, 30, 0.7); border: 1px solid #ff9a6a66; font-weight: 800; font-size: 0.9rem; color: #ffc29a; opacity: 0; transform: translateX(-6px); transition: opacity 0.25s, transform 0.25s; pointer-events: none; }
+.growl.show { opacity: 1; transform: none; animation: growl 0.5s 3; }
+.growl-arrow { width: 18px; height: 18px; color: #ff9a6a; }
+@keyframes growl { 0%, 100% { translate: 0 0; } 25% { translate: -2px 0; } 75% { translate: 2px 0; } }
 .name-input { font: inherit; font-size: 1.3rem; font-weight: 800; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.08); color: var(--ink); outline: none; }
 .name-input:focus { border-color: var(--leaf); }
 @keyframes pop { 30% { transform: scale(1.25); } }

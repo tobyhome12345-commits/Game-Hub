@@ -204,7 +204,7 @@ export function makeFoxRig(geo = null) {
     root, mesh, mat, bones, rest,
     t: Math.random() * 10, ph: 0,
     // smoothed channels
-    walk: 1, trot: 0, gallop: 0, amp: 0, sit: 0, lie: 0, sniff: 0, eat: 0, cower: 0, wag: 0, alert: 0,
+    walk: 1, trot: 0, gallop: 0, amp: 0, sit: 0, lie: 0, sniff: 0, eat: 0, cower: 0, wag: 0, alert: 0, dig: 0, growl: 0,
     hy: 0, hp: 0, pitch: 0, tailUp: 0, ear: 0, earT: 0, earSide: 1,
   };
 }
@@ -214,10 +214,13 @@ export function makeFoxRig(geo = null) {
 // nothing through it). Mirrored pairs: a key ending in '*' goes to both L and R (z flips sign).
 export const POSE = {
   sit: { y: -0.19, z: 0.0, 'hips.x': 0.54, 'sh*.x': -0.54, 'hip*.x': 0.95, 'knee*.x': -0.46, 'neck.x': -0.25, 'head.x': -0.25, 'tail1.x': -0.9, 'tail2.y': 0.6, 'tail3.y': 0.6 },
-  lie: { y: -0.222, 'spine.y': 0.3, 'chest.y': 0.42, 'sh*.x': 1.36, 'el*.x': 0.02, 'hip*.x': 1.75, 'hip*.z': 0.25, 'knee*.x': 2.4, 'neck.x': -1.31, 'neck.y': 0.6, 'head.x': 0.89, 'head.y': 0.24, 'tail1.x': -0.48, 'tail1.y': 1.06, 'tail2.y': 1.0, 'tail3.y': 0.9 },
+  lie: { y: -0.232, 'spine.y': 0.3, 'chest.y': 0.42, 'sh*.x': 1.36, 'el*.x': 0.02, 'hip*.x': 1.75, 'hip*.z': 0.25, 'knee*.x': 2.4, 'neck.x': -1.31, 'neck.y': 0.6, 'head.x': 0.89, 'head.y': 0.24, 'tail1.x': -0.48, 'tail1.y': 1.06, 'tail2.y': 1.0, 'tail3.y': 0.9 },
   cower: { y: -0.02, 'hips.x': -0.12, 'spine.x': 0.12, 'chest.x': 0.15, 'sh*.x': 0.4, 'el*.x': -0.87, 'hip*.x': -0.17, 'knee*.x': -0.02, 'tail1.x': 0.5, 'neck.x': -0.36 },
+  dig: { y: -0.01, 'hips.x': -0.06, 'spine.x': 0.08, 'chest.x': -0.16, 'sh*.x': 0.2, 'el*.x': -0.4, 'hip*.x': 0.08, 'neck.x': -1.5, 'head.x': 0.35, 'tail1.x': -0.35 },
   sniff: { 'hips.x': -0.08, 'spine.x': 0.1, 'chest.x': -0.18, 'sh*.x': 0.24, 'el*.x': -0.54, 'hip*.x': 0.12, 'neck.x': -1.9, 'head.x': 0.43 },
 };
+// the scraping front paws while digging (radians): swing about the shoulder, elbow bend, extra lift
+export const DIG = { swing: 0.32, bend: 0.45, lift: 0.5 };
 function apply(B, P, w) {
   for (const key in P) {
     const val = P[key] * w;
@@ -275,6 +278,8 @@ export function poseFox(v, f, dt, alpha = 1, opts = {}) {
   v.cower += (an.cower - v.cower) * k(6);
   v.wag += ((an.happy > 0 ? 1 : 0) - v.wag) * k(5);
   v.alert += (an.alert - v.alert) * k(4);
+  v.dig += ((an.dig || 0) - v.dig) * k(8);
+  v.growl += ((an.growl || 0) - v.growl) * k(8);
   // ground slope under it: pitch the body to match (front paws vs back paws)
   if (!opts.flat) {
     const fx = -Math.sin(yaw);
@@ -318,13 +323,29 @@ export function poseFox(v, f, dt, alpha = 1, opts = {}) {
     B.hips.position.y -= Math.sin(t * 1.6) * 0.006 * l; // (breathing)
   }
   if (c > 0.001) apply(B, POSE.cower, c);
+  // digging: nose down, front paws scraping in turn (DIG in POSE), dirt flies (render/seeds.js)
+  const g = v.dig;
+  if (g > 0.001) {
+    apply(B, POSE.dig, g);
+    for (const [sh, el, ph] of [[B.shL, B.elL, 0], [B.shR, B.elR, Math.PI]]) {
+      const w = Math.sin(t * 15 + ph);
+      sh.rotation.x += DIG.swing * w * g;
+      el.rotation.x -= (DIG.bend + DIG.lift * Math.max(0, Math.cos(t * 15 + ph))) * g;
+    }
+  }
+  // growling: head low and forward, lips back (the jaw a little open, trembling)
+  if (v.growl > 0.001) {
+    B.neck.rotation.x -= 0.3 * v.growl;
+    B.head.rotation.x += 0.15 * v.growl;
+    B.jaw.rotation.x += (0.16 + 0.03 * Math.sin(t * 40)) * v.growl;
+  }
   if (d > 0.001) {
     apply(B, POSE.sniff, d * (1 - s));
     B.jaw.rotation.x += (0.12 + 0.12 * Math.sin(t * 16)) * v.eat;
     B.head.rotation.y += Math.sin(t * 9) * 0.08 * v.sniff;
   }
   // ---- the head looks at things (clamped), unless busy ----
-  const busy = Math.max(d, l);
+  const busy = Math.max(d, l, g);
   let wy = 0;
   let wp = 0;
   if (an.looking && busy < 0.5) {

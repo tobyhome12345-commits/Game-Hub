@@ -49,11 +49,15 @@ const store = (k, v) => {
   }
 };
 const settings = load(SETTINGS_KEY, { quality: 'medium', sens: 1, volume: 0.7, invert: false });
-const NEW_SAVE = () => ({ shards: [], staminaMax: TUNING.stamina.max, attuned: false, started: false, staff: false, camps: {}, tips: {}, fox: {} });
+const NEW_SAVE = () => ({ shards: [], staminaMax: TUNING.stamina.max, attuned: false, started: false, staff: false, camps: {}, tips: {}, fox: {}, seeds: [] });
 let save = load(SAVE_KEY, NEW_SAVE());
 save.camps = save.camps || {};
 save.tips = save.tips || {};
 save.fox = save.fox || {};
+save.seeds = save.seeds || [];
+// every 3 Sun Seeds = +20 max health
+const SEED_HEALTH = 20;
+const healthFor = (n) => TUNING.health.max + SEED_HEALTH * Math.floor(n / 3);
 
 const QUALITY = {
   low: { view: 1100, ratio: 1, shadow: 0, split: 0.95, grass: 0, trees: 380, scatter: 0.6 },
@@ -117,6 +121,8 @@ player.yaw = world.spawn.yaw;
 player.staminaMax = save.staminaMax;
 player.stamina = player.staminaMax;
 player.staff = save.staff;
+player.healthMax = healthFor(save.seeds.length);
+player.health = player.healthMax;
 const combat = createCombat();
 const fx = createFx(world);
 scene.add(fx.group);
@@ -144,14 +150,17 @@ Promise.all([import('./core/creatures.js'), import('./render/gloom.js'), import(
 let F = null; // the fox sim (core/fox.js)
 let foxApi = null;
 let foxView = null;
+let seedsView = null;
 const FOX_ACTS = { startUse, startToss };
-Promise.all([import('./core/fox.js'), import('./render/fox.js')]).then(([fc, fv]) => {
+Promise.all([import('./core/fox.js'), import('./render/fox.js'), import('./render/seeds.js')]).then(([fc, fv, sv]) => {
   foxApi = fc;
   F = fc.createFox(world, save.fox, 7);
   F.canPop = canPop;
   if (F.friend) fc.placeFox(F, player.pos.x + 1.5, player.pos.z + 1.5); // (a friend waits by you)
   foxView = fv.createFoxView(F);
   scene.add(foxView.group);
+  seedsView = sv.createSeedsView(world, F, (id) => save.seeds.includes(id));
+  scene.add(seedsView.group);
   // the den on the compass, until the fox is your friend
   hud.addMark(F.den.x, F.den.z, '🐾', '#ffb27a', () => !F || F.friend || F.trust > 0);
 });
@@ -440,6 +449,15 @@ function handleFox() {
       nameFox();
     }
     if (e.type === 'foxHide') tip('foxHide', `${F.name} hides while gloom creatures fight. Don't worry, foxes never get hurt!`);
+    if (e.type === 'foxSmell') tip('smell', `${F.name} smells something buried… follow that fox!`);
+    if (e.type === 'seedDug') {
+      saveFox();
+      tip('seed', `${F.name} dug up a glowing Sun Seed! Grab it: every 3 seeds make your health grow.`);
+    }
+    if (e.type === 'foxGrowl') {
+      hud.growl(`${F.name} growls: gloom creatures ahead!`, e.cx, e.cz);
+      tip('growl', `When ${F.name} growls, gloom creatures are close. Sneak (C), go round… or get your staff ready!`);
+    }
   }
   F.events.length = 0;
 }
@@ -540,6 +558,26 @@ function checkPickups() {
       } else if (cleared) hud.banner('Gloom cleared!', `Sky Shard ${n} / 5 · ${s.name}`, 4);
       else hud.banner(`Sky Shard ${n} / 5`, s.name, 3.5);
       store(SAVE_KEY, save);
+    }
+  }
+  // Sun Seeds the fox has dug up: walk into one to take it
+  if (F) {
+    for (const s of world.seeds) {
+      if (!F.dug.has(s.id) || save.seeds.includes(s.id)) continue;
+      if (Math.hypot(p.x - s.x, p.y + 0.6 - (s.y + 0.25), p.z - s.z) > 1.3) continue;
+      save.seeds.push(s.id);
+      const n = save.seeds.length;
+      store(SAVE_KEY, save);
+      if (n % 3 === 0) {
+        player.healthMax = healthFor(n);
+        player.health = player.healthMax;
+        audio.event({ type: 'healthUp' }, player);
+        hero.event({ type: 'shard', all: false });
+        hud.banner('Your health grows!', `Sun Seeds ${n} / ${world.seeds.length} · +${SEED_HEALTH} health`, 4.5);
+      } else {
+        audio.event({ type: 'seedTake' }, player);
+        hud.banner(`Sun Seed ${n} / ${world.seeds.length}`, `${3 - (n % 3)} more for extra health`, 3);
+      }
     }
   }
   // touching the Waystone attunes it (it's where you respawn)
@@ -661,6 +699,7 @@ function frame(now) {
     draw.z = prev.z + (vis.z - prev.z) * a;
     if (foxView) {
       foxView.update(dt, time, a);
+      seedsView.update(dt, time, camera.position);
       petHand();
     }
     hero.look(rig.yaw, rig.pitch, pointOfInterest(draw));
@@ -674,14 +713,20 @@ function frame(now) {
     } else rig.update(draw, player.state, dt);
     hud.update(dt, draw);
     hud.gloom(G, a, G && gloomApi.sealHere(G, player));
-    if (F) hud.berries(F.berries, F.berries > 0 && !F.friend);
+    if (F) {
+      hud.berries(F.berries, F.berries > 0 && !F.friend);
+      hud.seeds(save.seeds.length, F.friend && (F.dug.size > 0 || save.seeds.length > 0));
+    }
     audio.tension(G ? G.tension : 0);
     audio.update(player, dt);
   } else {
     input.mouse();
     input.clearPresses();
     if (mode === 'paused') {
-      if (foxView) foxView.update(0, time, 1);
+      if (foxView) {
+        foxView.update(0, time, 1);
+        seedsView.update(0, time, camera.position);
+      }
       hero.update(player, draw, 0);
       fx.update(0, time, player, hero, combat);
       if (gloomView) gloomView.update(0, time, 1, camera, renderer.domElement.height);
@@ -777,6 +822,9 @@ if (TEST) {
     get foxApi() {
       return foxApi;
     },
+    get seedsView() {
+      return seedsView;
+    },
     nameFox: (n) => {
       $('fox-name').value = n;
       doneNaming();
@@ -817,6 +865,7 @@ if (TEST) {
         simStep();
         if (foxView) {
           foxView.update(DT, time + i * DT, 1);
+          seedsView.update(DT, time + i * DT, camera.position);
           petHand();
         }
         hero.update(player, visual(vis), DT);

@@ -66,7 +66,11 @@ Walking to five points was boring, so every Sky Shard gets guarded, and you choo
   third visit it trusts you, and you get to **name it**. Your fox trots after you everywhere, sits by you when
   you stop (curls up for a nap if you wait), loves a pat (E), hides when gloom creatures attack, and finds its
   own way back to you after you climb, glide or swim.
-- ⬜ Hidden **Sun Seeds** your fox sniffs out (more health), its growl warning, rabbits and deer.
+- ✅ **Sun Seeds:** 9 glowing seeds are buried around the meadow. Your fox sniffs them out and digs them up:
+  grab them, and every 3 make your health bar grow.
+- ✅ **Growl warning:** your fox stops and growls when gloom creatures are close ahead (a paw-arrow on screen
+  points at them), so you can sneak round or get your staff ready.
+- ⬜ Rabbits and deer roaming the meadow.
 
 ## 🔜 Ideas for the next chapters (in rough order)
 1. **World map** + markers, and fast travel between Waystones you've attuned.

@@ -38,6 +38,11 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
     bossFill: $('boss-fill'),
     berries: $('berries'),
     berryCount: $('berry-count'),
+    seeds: $('seeds'),
+    seedCount: $('seed-count'),
+    growl: $('growl'),
+    growlArrow: $('growl-arrow'),
+    growlText: $('growl-text'),
   };
 
   // ---------- compass ----------
@@ -354,12 +359,40 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
   let sneaking = false;
   let berryN = -1;
   let berryShow = false;
+  let seedN = -1;
+  let seedShow = false;
+  let growlT = 0;
+  let growlAt = null;
   return {
     banner,
     toast,
     hurt,
     fade,
     addMark,
+    // Sun Seeds picked up
+    seeds(n, show) {
+      if (show !== seedShow) {
+        seedShow = show;
+        el.seeds.classList.toggle('show', show);
+      }
+      if (n === seedN) return;
+      el.seedCount.textContent = String(n);
+      if (n > seedN && seedN >= 0) {
+        el.seeds.classList.remove('pop');
+        void el.seeds.offsetWidth;
+        el.seeds.classList.add('pop');
+      }
+      seedN = n;
+    },
+    // the fox growls: a warning with an arrow toward the danger for a few seconds
+    growl(text, x, z, secs = 3.5) {
+      el.growlText.textContent = text;
+      growlAt = { x, z };
+      growlT = secs;
+      el.growl.classList.remove('show');
+      void el.growl.offsetWidth;
+      el.growl.classList.add('show');
+    },
     // the berries you carry (for the fox)
     berries(n, show) {
       if (show !== berryShow) {
@@ -415,6 +448,13 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
       if (bannerT > 0) {
         bannerT -= dt;
         if (bannerT <= 0) el.banner.classList.remove('show');
+      }
+      if (growlT > 0) {
+        growlT -= dt;
+        // the arrow: straight up = straight ahead of the camera
+        const rel = wrap(Math.atan2(growlAt.x - player.pos.x, -(growlAt.z - player.pos.z)) + rig.yaw);
+        el.growlArrow.style.transform = `rotate(${rel}rad)`;
+        if (growlT <= 0) el.growl.classList.remove('show');
       }
     },
   };

@@ -37,6 +37,10 @@ function block(list, { x, z, w, h, d, yaw = 0, sink = 0.5, y = null, kind = 'sto
   return b;
 }
 
+// Sun Seeds (local coords): buried round the meadow; a friend fox sniffs them out and digs them up.
+// Every spot is dry, flat, walkable from the Waystone and outside every gloom camp (checked by tools/foxtest.mjs).
+export const SEED_SPOTS = [[22, 38], [-68, 52], [-48, -82], [75, -95], [130, 75], [150, -40], [14, 190], [-140, -84], [-200, 10]];
+
 export function createWorld() {
   const boxes = [];
   const props = []; // round solid things that aren't blocks (same shapes as the wild ones, see colliders.js)
@@ -200,12 +204,18 @@ export function createWorld() {
     { id: 'forest', name: 'Mossback Rock', ...at(L(SPOTS.forestRock.x, SPOTS.forestRock.z)) },
   ];
 
+  const seeds = SEED_SPOTS.map(([lx, lz], i) => {
+    const q = L(lx, lz);
+    return { id: `seed${i + 1}`, x: q.x, y: groundHeight(q.x, q.z), z: q.z };
+  });
+
   // spawn: just south of the Waystone, looking north at the cliff
   const spawn = { x: ws.x + 3.2, z: ws.z + 3.6, yaw: 0.25 };
 
   return {
     boxes,
     shards,
+    seeds,
     waystone,
     spawn,
     tower,

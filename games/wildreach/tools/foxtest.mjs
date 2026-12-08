@@ -1,5 +1,5 @@
 // Wildreach fox test (Node): can you befriend the fox fairly, and is it a good friend?
-// Run: node games/wildreach/tools/foxtest.mjs [--verbose] [--only=befriend,careless,follow,sit,hide,fuzz] [--runs=N]
+// Run: node games/wildreach/tools/foxtest.mjs [--verbose] [--only=befriend,careless,follow,sit,hide,seeds,growl,fuzz] [--runs=N]
 //
 //  befriend  pick berries, then creep up crouched and toss / hand them over: friends in 3 visits
 //  careless  walking (upright) or running up to it: it bolts, every time, and never comes to you
@@ -7,6 +7,8 @@
 //            (trots behind you, catches up, pops back near you out of sight when left far behind)
 //  sit       stop: it sits by you, lies down after a while; pet it (E)
 //  hide      a gloom fight near you: it runs off and hides, never near the creatures
+//  seeds     stop near each Sun Seed: the fox sniffs it out and digs it up (every one of the 9)
+//  growl     walk toward a gloom camp: the fox growls before anything there notices you
 //  fuzz      random play with your fox: never NaN, floating / sinking, in water, inside things,
 //            jumping about (except a pop), stuck far behind
 import { createWorld } from '../js/core/world.js';
@@ -16,6 +18,7 @@ import { createCombat, stepCombat } from '../js/core/combat.js';
 import { createGloom, stepGloom, warmGloom } from '../js/core/creatures.js';
 import { startUse, startToss } from '../js/core/actions.js';
 import { createFox, stepFox, foxPrompt, foxUse, placeFox, berryBush, FOX } from '../js/core/fox.js';
+import { spotNear } from '../js/core/walker.js';
 import { propPush } from '../js/core/colliders.js';
 import { groundHeight, START, cliffZ } from '../js/core/terrain.js';
 
@@ -378,6 +381,50 @@ function hide(seed) {
 }
 const FIGHT_STATES = new Set(['chase', 'windup', 'lunge', 'recover']);
 
+// ---------- Sun Seeds: stop 8 m from each one; the fox must find it and dig it up ----------
+function seeds(seed) {
+  const S = setup(seed, 0, 0, 0, { friend: true, trust: 3 });
+  const { F, p } = S;
+  const res = [];
+  for (const s of world.seeds) {
+    const a = rnd() * Math.PI * 2;
+    const st = spotNear(world, s.x + Math.sin(a) * 8, s.z + Math.cos(a) * 8, 0.5, 6, s) || { x: s.x + 3, z: s.z };
+    placePlayer(world, p, st.x, st.z);
+    placeFox(F, st.x + 1.5, st.z + 1.5);
+    const t0 = S.t;
+    let dugAt = -1;
+    let digD = 9;
+    while (S.t - t0 < 25 && dugAt < 0) {
+      step(S, { camYaw: yawTo(p, s.x, s.z) });
+      if (F.fox.state === 'dig') digD = Math.min(digD, Math.hypot(F.fox.x - s.x, F.fox.z - s.z));
+      if (S.ev.some((e) => e.type === 'seedDug' && e.id === s.id)) dugAt = S.t - t0;
+    }
+    res.push({ id: s.id, dugAt: +dugAt.toFixed(1), digD: +digD.toFixed(2) });
+  }
+  return res;
+}
+
+// ---------- growl: walk from the Waystone side toward a camp; the fox should growl before you're noticed ----------
+function growl(seed, campId) {
+  const S = setup(seed, 0, 0, 0, { friend: true, trust: 3 }, true);
+  const { F, p, G } = S;
+  const camp = G.camps.find((c) => c.id === campId);
+  const guards = G.list.filter((c) => c.camp === camp);
+  const ws = world.waystone;
+  const dl = Math.hypot(ws.x - camp.x, ws.z - camp.z);
+  const st = spotNear(world, camp.x + ((ws.x - camp.x) / dl) * 60, camp.z + ((ws.z - camp.z) / dl) * 60, 0.5, 10) || { x: camp.x + 60, z: camp.z };
+  placePlayer(world, p, st.x, st.z);
+  placeFox(F, st.x + 1.5, st.z + 1.5);
+  let growlD = -1;
+  let spotted = false;
+  while (S.t < 45 && growlD < 0 && !spotted) {
+    step(S, { camYaw: yawTo(p, camp.x, camp.z), ay: 1 });
+    if (S.ev.some((e) => e.type === 'foxGrowl')) growlD = Math.min(...guards.map((c) => Math.hypot(c.x - p.pos.x, c.z - p.pos.z)));
+    if (guards.some((c) => c.spot >= 1)) spotted = true;
+  }
+  return { camp: campId, ok: growlD > 0 && !spotted, growlD: +growlD.toFixed(1), spotted, t: +S.t.toFixed(1) };
+}
+
 // ---------- fuzz ----------
 function fuzz(seed, secs) {
   const st = L((rnd() - 0.5) * 120, (rnd() - 0.5) * 120);
@@ -457,6 +504,20 @@ if (want('hide')) {
   for (let i = 0; i < Math.min(RUNS, 6); i++) r.push(hide(500 + i));
   if (VERBOSE) for (const q of r) console.log('  ', JSON.stringify(q));
   report('hide', `hid from the fight ${r.filter((q) => q.ok).length}/${r.length}   most time within 4 m of the creature ${Math.max(...r.map((q) => q.near)).toFixed(1)} s`, r.every((q) => q.ok));
+}
+if (want('seeds')) {
+  rs = 17;
+  const r = seeds(700);
+  if (VERBOSE) for (const q of r) console.log('  ', JSON.stringify(q));
+  const got = r.filter((q) => q.dugAt > 0);
+  report('seeds', `dug up ${got.length}/${r.length}   avg ${(got.reduce((a, q) => a + q.dugAt, 0) / Math.max(1, got.length)).toFixed(1)} s after you stop 8 m away   digging at most ${Math.max(...r.map((q) => q.digD)).toFixed(2)} m from the spot`, r.every((q) => q.dugAt > 0 && q.dugAt < 15 && q.digD < 0.6));
+}
+if (want('growl')) {
+  rs = 18;
+  const r = [];
+  for (const id of ['path', 'forest', 'ledge', 'needle', 'watch']) r.push(growl(800, id));
+  if (VERBOSE) for (const q of r) console.log('  ', JSON.stringify(q));
+  report('growl', `growled before being noticed ${r.filter((q) => q.ok).length}/${r.length}   at ${r.map((q) => `${q.camp} ${q.growlD} m`).join(', ')}`, r.every((q) => q.ok));
 }
 if (want('fuzz')) {
   rs = 16;
