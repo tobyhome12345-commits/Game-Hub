@@ -48,7 +48,13 @@ Walking to five points was boring, so every Sky Shard gets guarded, and you choo
   notice what they can see or hear (a **?** when they wonder, a **!** when they're sure), wind up before they
   lunge (dodge-roll!), can't climb or swim, and stay near home. The shard sits in a thorny **seal**: beat
   every guard, or sneak up unseen and hold **E** to unbind it.
-- ⬜ A guard camp at every shard, a Gloom Spitter and the big **Gloom Warden** at the Old Watch.
+- ✅ **Cliffside Ledge:** two guards pace the long ledge in step, meeting by the shard and walking apart.
+  Climb up while their backs are turned.
+- ✅ **Mirror Lake Arch:** three guards walk the island's shore and stop at lookouts to watch the water
+  (they can't swim). A swimmer only shows their head: wait in a blind spot, then slip in through the arch.
+- ✅ **Gloom aura:** a purple stain with glowing veins, low mist and drifting motes at every camp. Clear a camp
+  and it all fades, the motes turn gold and wildflowers pop up.
+- ⬜ The **Gloom Spitter** at the Needle and the big **Gloom Warden** at the Old Watch.
 - ⬜ A **fox** to befriend (feed it berries), hidden Sun Seeds for more health, rabbits and deer.
 
 ## 🔜 Ideas for the next chapters (in rough order)

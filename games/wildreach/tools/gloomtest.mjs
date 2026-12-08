@@ -1,11 +1,12 @@
 // Wildreach gloom test (Node): are the creatures fair, beatable and glitch-free?
-// Run: node games/wildreach/tools/gloomtest.mjs [--verbose] [--only=fight|masher|path|careless|sneak|fuzz] [--runs=N]
+// Run: node games/wildreach/tools/gloomtest.mjs [--verbose] [--only=fight|masher|path|careless|sneak|fuzz] [--camp=id] [--runs=N]
 //
-//  fight     a bot that fights properly (dodge-rolls wind-ups) clears Mossback Rock with health to spare
+//  (every camp: Mossback Rock, Cliffside Ledge, Mirror Lake Arch)
+//  fight     a bot that fights properly (dodge-rolls wind-ups) clears the camp with health to spare
 //  masher    a bot that only mashes swing (never rolls) also clears it, but takes more damage
 //  path      the lone Gloomling on the cliff path (the first fight) is easy
 //  careless  sprinting straight in gets you spotted, every time
-//  sneak     crouching, waiting, and a thrown stone to look the other way: the seal unbinds unseen
+//  sneak     crouching, waiting for backs to turn, stones to look the other way: the seal unbinds unseen
 //  fuzz      random play: creatures never NaN, sink, swim, end up inside rocks/trees/blocks,
 //            jump about or leave their leash
 //  and all the time: the no-cheat check (a creature only learns exactly where you are
@@ -18,20 +19,42 @@ import { createGloom, stepGloom, resetGloom, sealHere, warmGloom } from '../js/c
 import { startChannel, throwStart } from '../js/core/actions.js';
 import { lineOfSight } from '../js/core/senses.js';
 import { propPush } from '../js/core/colliders.js';
-import { groundHeight, START } from '../js/core/terrain.js';
+import { groundHeight, START, cliffZ } from '../js/core/terrain.js';
 
 const args = process.argv.slice(2);
 const VERBOSE = args.includes('--verbose');
 const ONLY = (args.find((a) => a.startsWith('--only=')) || '').slice(7);
 const RUNS = +((args.find((a) => a.startsWith('--runs=')) || '').slice(7) || 8);
+const CAMP = (args.find((a) => a.startsWith('--camp=')) || '').slice(7);
+const TRACE = +((args.find((a) => a.startsWith('--trace=')) || '').slice(8) || -1); // a seed to print every second of
 const DT = 1 / 60;
 const world = createWorld();
 attachTrunks(world);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const L = (x, z) => ({ x: START.x + x, z: START.z + z });
 const yawTo = (p, x, z) => Math.atan2(-(x - p.pos.x), -(z - p.pos.z));
+// like a player watching their feet: turn a little rather than walk off a drop
+function safeYaw(p, yaw) {
+  if (p.state !== 'ground') return yaw;
+  for (const o of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.2, -1.2]) {
+    const a = yaw + o;
+    let ok = true;
+    for (const r of [0.8, 1.6]) if (groundHeight(p.pos.x - Math.sin(a) * r, p.pos.z - Math.cos(a) * r) < p.pos.y - 1.4) ok = false;
+    if (ok) return a;
+  }
+  return yaw;
+}
 let rs = 1;
 const rnd = () => ((rs = (rs * 16807) % 2147483647) - 1) / 2147483646;
+
+// how to get to each camp (the explorer's routes) and where a run starts
+const cz = cliffZ(112);
+const CAMPS = {
+  forest: { name: 'Mossback Rock', route: [L(-262, -40)], start: () => ({ x: -236 + (rnd() - 0.5) * 6, z: 1210 + (rnd() - 0.5) * 8, yaw: Math.PI / 2 }) },
+  ledge: { name: 'Cliffside Ledge', route: [L(112, cz.z1 + 5)], start: () => ({ ...L(112 + (rnd() - 0.5) * 8, cz.z1 + 16 + rnd() * 4), yaw: 0 }) },
+  isle: { name: 'Mirror Lake Arch', route: [L(205, 40)], start: () => ({ ...L(194 + (rnd() - 0.5) * 6, 40 + (rnd() - 0.5) * 8), yaw: -Math.PI / 2 }) },
+};
+const CAMP_IDS = Object.keys(CAMPS).filter((k) => !CAMP || k === CAMP);
 
 const BASE = { ax: 0, ay: 0, camPitch: 0.28, sprint: false, jump: false, drop: false, attack: false, charge: false, chargeHeld: false, roll: false, sneak: false, aim: false, aimHeld: false, use: false, useHeld: false };
 const problems = { nan: 0, ground: 0, water: 0, inside: 0, leash: 0, jump: 0, cheat: 0 };
@@ -168,74 +191,89 @@ function aimAt(p, x, z) {
 }
 
 // ---------- fight (fighter / masher) ----------
+// follows the route to the camp, fights whatever it can get at on its own level
 function fight(seed, campId, roll, start) {
   const s = start;
   const S = setup(seed, s.x, s.z, s.yaw);
   const p = S.p;
   const camp = S.G.camps.find((c) => c.id === campId);
   const sh = camp.seal;
+  const route = [...(CAMPS[campId]?.route || []), ...(sh ? [{ x: sh.x, z: sh.z }] : [])];
   let rollT = -9;
   let atkT = -9;
   let leg = 0;
-  while (S.t < 180) {
+  while (S.t < 240) {
     const left = alive(S, campId);
     if (!left.length || S.kos) break;
-    const c = nearest(S, left);
+    const level = left.filter((q) => Math.abs(q.y - p.pos.y) < 1.6);
+    const c = nearest(S, level.length ? level : left);
     const d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z);
     const dy = c.y - p.pos.y;
     const inp = {};
     const wind = left.find((q) => q.state === 'windup' && q.t > q.K.attack.wind - 0.16 && Math.hypot(q.x - p.pos.x, q.z - p.pos.z) < 4.5 && Math.abs(q.y - p.pos.y) < 1.4);
+    const goal = route[Math.min(leg, route.length - 1)];
+    if (goal && leg < route.length - 1 && Math.hypot(goal.x - p.pos.x, goal.z - p.pos.z) < 1.5) leg++;
     if (roll && wind && S.t - rollT > 0.7 && p.stamina > TUNING.combat.roll.cost && p.state === 'ground') {
       // roll out sideways (stick pointing 90° off the line to it)
       inp.camYaw = yawTo(p, wind.x, wind.z);
       inp.ax = (seed + Math.floor(S.t)) % 2 ? 1 : -1;
       inp.roll = true;
       rollT = S.t;
-    } else if (p.state === 'climb' && sh) {
-      // keep going up
-      inp.camYaw = yawTo(p, sh.x, sh.z);
+    } else if ((p.state === 'climb' || p.state === 'swim' || p.state === 'mantle') && goal) {
+      // keep going (up the wall / across the water)
+      inp.camYaw = yawTo(p, goal.x, goal.z);
       inp.ay = 1;
-    } else if (d < 2.3 && Math.abs(dy) < 1.3 && p.state === 'ground') {
+    } else if (level.length && d < 2.3 && Math.abs(dy) < 1.3 && p.state === 'ground') {
       inp.camYaw = yawTo(p, c.x, c.z);
       if (S.t - atkT > 0.14) {
         inp.attack = true;
         atkT = S.t;
       }
-    } else if (dy > 3 && sh && Math.hypot(p.pos.x - sh.x, p.pos.z - sh.z) > 5) {
-      // the one up on the rock: go to the foot of the climb, then up
-      const spot = leg === 0 ? L(-262, -40) : { x: sh.x, z: sh.z };
-      if (leg === 0 && Math.hypot(spot.x - p.pos.x, spot.z - p.pos.z) < 1.5) leg = 1;
-      inp.camYaw = yawTo(p, spot.x, spot.z);
+    } else if (dy < -2.5 && d < 8) {
+      inp.camYaw = yawTo(p, c.x, c.z);
+      inp.ay = 1; // (hop down off a ledge after it)
+    } else if (level.length) {
+      inp.camYaw = safeYaw(p, yawTo(p, c.x, c.z));
+      inp.ay = d > 1.6 ? 1 : 0;
+    } else if (p.state === 'ground' && p.stamina < p.staminaMax - 1 && leg > 0 && Math.hypot(goal.x - p.pos.x, goal.z - p.pos.z) < 6 && goal.y === undefined && p.pos.y < groundHeight(goal.x, goal.z) - 3) {
+      // at the foot of a climb, tired: get your breath back first
+      inp.camYaw = yawTo(p, goal.x, goal.z);
+    } else if (goal && Math.hypot(goal.x - p.pos.x, goal.z - p.pos.z) > 1.2) {
+      // on along the route (to the foot of the climb, then up)
+      inp.camYaw = safeYaw(p, yawTo(p, goal.x, goal.z));
       inp.ay = 1;
     } else {
       inp.camYaw = yawTo(p, c.x, c.z);
-      inp.ay = d > 1.6 || dy < -2.5 ? 1 : 0; // (hop down off a ledge after it)
+      inp.ay = 1;
     }
+    if (seed === TRACE && Math.floor(S.t) !== Math.floor(S.t - DT)) console.log(`      t${S.t.toFixed(0)} ${p.state} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) hp${p.health.toFixed(0)} leg${leg} | ${left.map((q) => `${q.id} ${q.state} (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`).join('; ')}`);
     step(S, inp);
   }
-  if (VERBOSE) console.log(`    fight ${seed}: t ${S.t.toFixed(0)} hp ${p.health.toFixed(0)} kos ${S.kos} broken ${S.broken} player ${p.state} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) left: ${alive(S, campId).map((c) => `${c.id} ${c.state} hp${c.hp.toFixed(0)} (${c.x.toFixed(1)}, ${c.y.toFixed(1)}, ${c.z.toFixed(1)})`).join('; ')}`);
+  if (VERBOSE) console.log(`    fight ${campId} ${seed}: t ${S.t.toFixed(0)} hp ${p.health.toFixed(0)} kos ${S.kos} broken ${S.broken} player ${p.state} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) left: ${alive(S, campId).map((c) => `${c.id} ${c.state} hp${c.hp.toFixed(0)} (${c.x.toFixed(1)}, ${c.y.toFixed(1)}, ${c.z.toFixed(1)})`).join('; ')}`);
   return { ok: !alive(S, campId).length && !S.kos && (!camp.seal || S.broken === 'fight'), t: S.t, hp: S.minHp, hurt: S.hurt, kos: S.kos };
 }
 
 // ---------- careless: sprint straight in ----------
-function careless(seed) {
-  const S = setup(seed, -225, 1210, Math.PI / 2);
-  const sh = forest();
+function careless(seed, campId) {
+  const st = CAMPS[campId].start();
+  const S = setup(seed, st.x, st.z, st.yaw);
+  const sh = world.shards.find((q) => q.id === campId);
+  const route = [...CAMPS[campId].route, { x: sh.x, z: sh.z }];
   // wait a while first (different patrol timing each run)
   const wait = rnd() * 20;
-  while (S.t < wait) step(S, { camYaw: Math.PI / 2 });
+  while (S.t < wait) step(S, { camYaw: st.yaw });
   let leg = 0;
-  while (S.t < wait + 60 && !S.alerts) {
-    const spot = leg === 0 ? L(-262, -40) : { x: sh.x, z: sh.z };
-    if (leg === 0 && Math.hypot(spot.x - S.p.pos.x, spot.z - S.p.pos.z) < 1.5) leg = 1;
+  while (S.t < wait + 90 && !S.alerts) {
+    const spot = route[leg];
+    if (leg < route.length - 1 && Math.hypot(spot.x - S.p.pos.x, spot.z - S.p.pos.z) < 1.5) leg++;
     step(S, { camYaw: yawTo(S.p, spot.x, spot.z), ay: 1, sprint: true });
-    if (leg === 1 && Math.hypot(sh.x - S.p.pos.x, sh.z - S.p.pos.z) < 1.5) break;
+    if (leg === route.length - 1 && Math.hypot(sh.x - S.p.pos.x, sh.z - S.p.pos.z) < 1.5) break;
   }
   return { spotted: S.alerts > 0, t: S.t - wait };
 }
 
 // ---------- sneak: crouch, wait for a gap, a stone to the far side, climb, unbind ----------
-function sneak(seed) {
+function sneakForest(seed) {
   const sh = forest();
   const S = setup(seed, -232, 1210, Math.PI / 2);
   const p = S.p;
@@ -328,9 +366,135 @@ function sneak(seed) {
   return { ok: S.broken === 'sneak' && S.alerts === 0, t: S.t - wait, stones, alerts: S.alerts, broken: S.broken };
 }
 
+// what a careful player watches for: is a guard looking this way (or already uneasy)?
+function looksAt(c, x, z, far = 15, wide = 1.5) {
+  const d = Math.hypot(x - c.x, z - c.z);
+  if (d > far) return false;
+  return Math.abs(wrap(Math.atan2(-(x - c.x), -(z - c.z)) - c.yaw)) < wide;
+}
+const uneasy = (c) => c.spot > 0.3 || c.state !== 'patrol';
+
+// the last bit of every sneak: creep to the seal crouched and hold E
+function creepAndUnbind(S, inp, sh, state) {
+  const p = S.p;
+  if (state.phase === 'creep') {
+    if (sealHere(S.G, p)) {
+      state.phase = 'unbind';
+      state.log.push(`unbinding ${S.t.toFixed(1)}`);
+    } else Object.assign(inp, { camYaw: yawTo(p, sh.x, sh.z), ay: 0.8 });
+  } else if (state.phase === 'unbind') {
+    inp.camYaw = yawTo(p, sh.x, sh.z);
+    inp.useHeld = true;
+    if (!p.act || p.act.kind !== 'channel') startChannel(p, sh.x, sh.z);
+  }
+}
+
+// Cliffside Ledge: wait at the foot of the cliff until both pacing guards walk away, then climb
+function sneakLedge(seed) {
+  const st = CAMPS.ledge.start();
+  const S = setup(seed, st.x, st.z, st.yaw);
+  const p = S.p;
+  const sh = world.shards.find((q) => q.id === 'ledge');
+  const foot = CAMPS.ledge.route[0];
+  const top = groundHeight(sh.x, sh.z);
+  const wait = rnd() * 15;
+  while (S.t < wait) step(S, { camYaw: st.yaw });
+  const state = { phase: 'approach', log: [] };
+  while (S.t < wait + 180 && !S.broken && !S.kos) {
+    const inp = {};
+    if (!p.sneak && p.state === 'ground' && state.phase !== 'climb') inp.sneak = true;
+    const g = alive(S, 'ledge');
+    if (state.phase === 'approach') {
+      Object.assign(inp, { camYaw: yawTo(p, foot.x, foot.z), ay: 1 });
+      if (Math.hypot(foot.x - p.pos.x, foot.z - p.pos.z) < 1.2) state.phase = 'watch';
+    } else if (state.phase === 'watch') {
+      inp.camYaw = yawTo(p, sh.x, sh.z);
+      // both just setting off away from the shard (backs to it): the whole walk out + back is the time to climb
+      if (g.every((c) => !uneasy(c) && c.anim.speed > 0.8 && Math.hypot(c.x - sh.x, c.z - sh.z) < 13 && !looksAt(c, sh.x, sh.z, 40, 1.9))) {
+        state.phase = 'climb';
+        state.log.push(`climb ${S.t.toFixed(1)}`);
+      }
+    } else if (state.phase === 'climb') {
+      Object.assign(inp, { camYaw: yawTo(p, sh.x, sh.z), ay: 1 });
+      if (p.state === 'ground' && p.pos.y > top - 1.2) {
+        state.phase = 'creep';
+        state.log.push(`on the ledge ${S.t.toFixed(1)}`);
+      }
+    } else creepAndUnbind(S, inp, sh, state);
+    if (seed === TRACE && Math.floor(S.t * 2) !== Math.floor((S.t - DT) * 2)) console.log(`      t${S.t.toFixed(1)} ${state.phase} ${p.state}${p.sneak ? ' crouched' : ''} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) | ${S.G.list.filter((q) => !q.dead && q.camp.id === sh.id).map((q) => `${q.id} ${q.state} spot ${q.spot.toFixed(2)} vis ${q.vis.toFixed(2)} (${q.x.toFixed(1)}, ${q.z.toFixed(1)}) yaw ${q.yaw.toFixed(1)} pi ${q.pi % q.def.patrol.length}/${q.def.patrol.length} w ${q.wait.toFixed(1)} ${q.def.patrol[q.pi % q.def.patrol.length].end || ''} d ${Math.hypot(q.def.patrol[q.pi % q.def.patrol.length].x - q.x, q.def.patrol[q.pi % q.def.patrol.length].z - q.z).toFixed(2)}`).join('; ')}`);
+    step(S, inp);
+  }
+  if (VERBOSE) console.log(`    sneak ledge ${seed}: ${state.log.join(', ')} | alerts ${S.alerts} broken ${S.broken} spots ${alive(S, 'ledge').map((c) => c.spot.toFixed(2)).join('/')}`);
+  return { ok: S.broken === 'sneak' && S.alerts === 0, t: S.t - wait, stones: 0, alerts: S.alerts, broken: S.broken };
+}
+
+// Mirror Lake Arch: the guards walk the shore and stop at 3 lookouts to watch the water. Swim out
+// (quietly) to the blind spot in line with the arch, wait there, and when they all stop at their
+// lookouts (backs to the middle) slip ashore, creep through the arch to the seal and unbind it
+function sneakIsle(seed) {
+  const st = CAMPS.isle.start();
+  const S = setup(seed, st.x, st.z, st.yaw);
+  const p = S.p;
+  const sh = world.shards.find((q) => q.id === 'isle');
+  const shore = CAMPS.isle.route[0];
+  // the blind spot between two lookouts that lines up with the arch (a straight way in to the seal)
+  const best = world.boxes.find((b) => b.kind === 'lintel').yaw;
+  const at = (r) => ({ x: sh.x + Math.sin(best) * r, z: sh.z + Math.cos(best) * r });
+  const hold = at(16); // treading water here
+  const wait = rnd() * 15;
+  while (S.t < wait) step(S, { camYaw: st.yaw });
+  const state = { phase: 'approach', log: [] };
+  while (S.t < wait + 180 && !S.broken && !S.kos) {
+    const inp = {};
+    if (!p.sneak && p.state === 'ground' && state.phase !== 'swim' && state.phase !== 'approach') inp.sneak = true;
+    const g = alive(S, 'isle');
+    if (state.phase === 'approach') {
+      // round the island in the water (22 m out), then in to the hold spot
+      const a = Math.atan2(p.pos.x - sh.x, p.pos.z - sh.z);
+      const r = Math.hypot(p.pos.x - sh.x, p.pos.z - sh.z);
+      const da = wrap(best - a);
+      let to = hold;
+      if (Math.abs(da) > 0.25) {
+        const a2 = a + Math.sign(da) * Math.min(Math.abs(da), 0.5);
+        const R = r < 20 ? 24 : 22;
+        to = { x: sh.x + Math.sin(a2) * R, z: sh.z + Math.cos(a2) * R };
+      }
+      Object.assign(inp, { camYaw: yawTo(p, to.x, to.z), ay: 1 });
+      if (Math.hypot(hold.x - p.pos.x, hold.z - p.pos.z) < 1.5) {
+        state.phase = 'hold';
+        state.log.push(`off the island ${S.t.toFixed(1)}`);
+      }
+    } else if (state.phase === 'hold') {
+      inp.camYaw = yawTo(p, sh.x, sh.z);
+      // (they've all just stopped at their lookouts, facing out)
+      const lookout = (c) => {
+        const pt = c.def.patrol[c.pi % c.def.patrol.length];
+        return c.state === 'patrol' && pt.face !== undefined && c.wait > 0.2 && c.wait < 1.5;
+      };
+      if (g.every((c) => !uneasy(c) && lookout(c))) {
+        state.phase = 'swim';
+        state.log.push(`go ${S.t.toFixed(1)}`);
+      }
+    } else if (state.phase === 'swim') {
+      Object.assign(inp, { camYaw: yawTo(p, sh.x, sh.z), ay: 1 });
+      if (p.state === 'ground') {
+        state.phase = 'creep';
+        state.log.push(`ashore ${S.t.toFixed(1)}`);
+      }
+    } else creepAndUnbind(S, inp, sh, state);
+    if (seed === TRACE && Math.floor(S.t * 2) !== Math.floor((S.t - DT) * 2)) console.log(`      t${S.t.toFixed(1)} ${state.phase} ${p.state}${p.sneak ? ' crouched' : ''} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) | ${S.G.list.filter((q) => !q.dead && q.camp.id === sh.id).map((q) => `${q.id} ${q.state} spot ${q.spot.toFixed(2)} vis ${q.vis.toFixed(2)} (${q.x.toFixed(1)}, ${q.z.toFixed(1)}) yaw ${q.yaw.toFixed(1)} pi ${q.pi % q.def.patrol.length}/${q.def.patrol.length} w ${q.wait.toFixed(1)}`).join('; ')}`);
+    step(S, inp);
+  }
+  if (VERBOSE) console.log(`    sneak isle ${seed}: ${state.log.join(', ')} | alerts ${S.alerts} broken ${S.broken} spots ${alive(S, 'isle').map((c) => c.spot.toFixed(2)).join('/')}`);
+  return { ok: S.broken === 'sneak' && S.alerts === 0, t: S.t - wait, stones: 0, alerts: S.alerts, broken: S.broken };
+}
+const SNEAK = { forest: sneakForest, ledge: sneakLedge, isle: sneakIsle };
+
 // ---------- fuzz: random play round the camps ----------
 function fuzz(seed, secs) {
-  const spots = [{ x: -240, z: 1210 }, L(60, -50), { x: -275, z: 1190 }, { x: -262, z: 1225 }];
+  const led = world.shards.find((q) => q.id === 'ledge');
+  const isl = world.shards.find((q) => q.id === 'isle');
+  const spots = [{ x: -240, z: 1210 }, L(60, -50), { x: -275, z: 1190 }, { x: -262, z: 1225 }, { x: led.x - 2, z: led.z }, { x: isl.x + 3, z: isl.z }];
   const s = spots[seed % spots.length];
   const S = setup(seed, s.x + (rnd() - 0.5) * 6, s.z + (rnd() - 0.5) * 6, rnd() * 6.28);
   const p = S.p;
@@ -376,23 +540,40 @@ function fuzz(seed, secs) {
 const R = (name) => !ONLY || ONLY === name;
 let allOk = true;
 const sh = forest();
-if (R('fight')) {
-  const res = [];
-  for (let i = 0; i < RUNS; i++) res.push(fight(100 + i, 'forest', true, { x: -236 + (rnd() - 0.5) * 6, z: 1210 + (rnd() - 0.5) * 8, yaw: Math.PI / 2 }));
-  const ok = res.filter((r) => r.ok).length;
-  const hp = res.map((r) => r.hp).sort((a, b) => a - b);
-  console.log(`fight    Mossback Rock cleared ${ok}/${RUNS}   lowest health ${hp[0].toFixed(0)}  median ${hp[hp.length >> 1].toFixed(0)}   avg ${(res.reduce((a, r) => a + r.t, 0) / RUNS).toFixed(0)} s`);
-  allOk &&= ok === RUNS && hp[hp.length >> 1] >= 40;
+for (const id of CAMP_IDS) {
+  const C = CAMPS[id];
+  if (R('fight')) {
+    const res = [];
+    for (let i = 0; i < RUNS; i++) res.push(fight(100 + i, id, true, C.start()));
+    const ok = res.filter((r) => r.ok).length;
+    const hp = res.map((r) => r.hp).sort((a, b) => a - b);
+    console.log(`fight    ${C.name.padEnd(17)} cleared ${ok}/${RUNS}   lowest health ${hp[0].toFixed(0)}  median ${hp[hp.length >> 1].toFixed(0)}   avg ${(res.reduce((a, r) => a + r.t, 0) / RUNS).toFixed(0)} s`);
+    allOk &&= ok === RUNS && hp[hp.length >> 1] >= 40;
+  }
+  if (R('masher')) {
+    const res = [];
+    for (let i = 0; i < RUNS; i++) res.push(fight(200 + i, id, false, C.start()));
+    const ok = res.filter((r) => r.ok).length;
+    const dmg = res.map((r) => r.hurt).sort((a, b) => a - b);
+    console.log(`masher   ${C.name.padEnd(17)} cleared ${ok}/${RUNS}   damage taken median ${dmg[dmg.length >> 1].toFixed(0)}  KOs ${res.reduce((a, r) => a + r.kos, 0)}`);
+    allOk &&= ok >= RUNS / 2;
+  }
+  if (R('careless')) {
+    const res = [];
+    for (let i = 0; i < RUNS; i++) res.push(careless(400 + i, id));
+    const n = res.filter((r) => r.spotted).length;
+    console.log(`careless ${C.name.padEnd(17)} spotted ${n}/${RUNS} sprinting straight in`);
+    allOk &&= n === RUNS;
+  }
+  if (R('sneak')) {
+    const res = [];
+    for (let i = 0; i < RUNS; i++) res.push(SNEAK[id](500 + i));
+    const ok = res.filter((r) => r.ok).length;
+    console.log(`sneak    ${C.name.padEnd(17)} unbound unseen ${ok}/${RUNS}   avg ${(res.filter((r) => r.ok).reduce((a, r) => a + r.t, 0) / Math.max(1, ok)).toFixed(0)} s, ${(res.reduce((a, r) => a + r.stones, 0) / RUNS).toFixed(1)} stones`);
+    allOk &&= ok >= RUNS * 0.75;
+  }
 }
-if (R('masher')) {
-  const res = [];
-  for (let i = 0; i < RUNS; i++) res.push(fight(200 + i, 'forest', false, { x: -236 + (rnd() - 0.5) * 6, z: 1210 + (rnd() - 0.5) * 8, yaw: Math.PI / 2 }));
-  const ok = res.filter((r) => r.ok).length;
-  const dmg = res.map((r) => r.hurt).sort((a, b) => a - b);
-  console.log(`masher   Mossback Rock cleared ${ok}/${RUNS}   damage taken median ${dmg[dmg.length >> 1].toFixed(0)}  KOs ${res.reduce((a, r) => a + r.kos, 0)}`);
-  allOk &&= ok >= RUNS / 2;
-}
-if (R('path')) {
+if (R('path') && !CAMP) {
   const c0 = L(56, -46);
   const res = [];
   for (let i = 0; i < RUNS; i++) res.push(fight(300 + i, 'path', true, { x: c0.x + (rnd() - 0.5) * 4, z: c0.z + (rnd() - 0.5) * 4, yaw: 0 }));
@@ -401,21 +582,7 @@ if (R('path')) {
   console.log(`path     the cliff-path Gloomling beaten ${ok}/${RUNS}   lowest health ${hp[0].toFixed(0)}`);
   allOk &&= ok === RUNS && hp[0] >= 50;
 }
-if (R('careless')) {
-  const res = [];
-  for (let i = 0; i < RUNS; i++) res.push(careless(400 + i));
-  const n = res.filter((r) => r.spotted).length;
-  console.log(`careless spotted ${n}/${RUNS} sprinting straight in`);
-  allOk &&= n === RUNS;
-}
-if (R('sneak')) {
-  const res = [];
-  for (let i = 0; i < RUNS; i++) res.push(sneak(500 + i));
-  const ok = res.filter((r) => r.ok).length;
-  console.log(`sneak    seal unbound unseen ${ok}/${RUNS}   avg ${(res.filter((r) => r.ok).reduce((a, r) => a + r.t, 0) / Math.max(1, ok)).toFixed(0)} s, ${(res.reduce((a, r) => a + r.stones, 0) / RUNS).toFixed(1)} stones`);
-  allOk &&= ok >= RUNS * 0.75;
-}
-if (R('fuzz')) {
+if (R('fuzz') && !CAMP) {
   let kos = 0;
   for (let i = 0; i < RUNS; i++) kos += fuzz(600 + i, 90).kos;
   console.log(`fuzz     ${RUNS} × 90 s of random play (${kos} knock-outs)`);

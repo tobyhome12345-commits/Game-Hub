@@ -20,7 +20,7 @@
 //     has a wind-up you can see (and dodge-roll through).
 // =============================================================
 
-import { groundHeight, groundNormal, START } from './terrain.js';
+import { groundHeight, groundNormal, START, SEA } from './terrain.js';
 import { waterDepth, hurt, TUNING } from './player.js';
 import { propPush } from './colliders.js';
 import { lineOfSight, coverAt } from './senses.js';
@@ -159,6 +159,116 @@ function patrols(world, cx, cz, R0, R1, n, k, test, span = 0.6) {
   return out;
 }
 
+// every 1 m cell a creature could walk to from (x0, z0), out to R m (breadth first, so
+// each cell knows how far it is on foot). solid = also keep out of trees, rocks and blocks
+export function walkArea(world, x0, z0, R, r = 0.5, solid = true) {
+  x0 = Math.round(x0);
+  z0 = Math.round(z0);
+  const n = 2 * R + 1;
+  const dist = new Int16Array(n * n).fill(-1);
+  const cells = [];
+  const q = [[0, 0]];
+  dist[R * n + R] = 0;
+  for (let h = 0; h < q.length; h++) {
+    const [i, j] = q[h];
+    const x = x0 + i;
+    const z = z0 + j;
+    const d = dist[(i + R) * n + (j + R)];
+    cells.push({ x, z, d });
+    const y = groundHeight(x, z);
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const ni = i + di;
+      const nj = j + dj;
+      if (ni * ni + nj * nj > R * R) continue;
+      const k = (ni + R) * n + (nj + R);
+      if (dist[k] >= 0) continue;
+      dist[k] = 9999; // (looked at)
+      if (!stepOk(x, z, y, x0 + ni, z0 + nj) || (solid && !standable(world, x0 + ni, z0 + nj, r))) continue;
+      dist[k] = d + 1;
+      q.push([ni, nj]);
+    }
+  }
+  const has = (x, z) => {
+    const i = Math.round(x) - x0;
+    const j = Math.round(z) - z0;
+    if (Math.abs(i) > R || Math.abs(j) > R) return false;
+    const d = dist[(i + R) * n + (j + R)];
+    return d >= 0 && d < 9999;
+  };
+  // the long way through it (for narrow strips like a ledge)
+  let mx = 0;
+  let mz = 0;
+  for (const c of cells) {
+    mx += c.x;
+    mz += c.z;
+  }
+  mx /= cells.length;
+  mz /= cells.length;
+  let sxx = 0;
+  let sxz = 0;
+  let szz = 0;
+  for (const c of cells) {
+    sxx += (c.x - mx) ** 2;
+    sxz += (c.x - mx) * (c.z - mz);
+    szz += (c.z - mz) ** 2;
+  }
+  const ang = 0.5 * Math.atan2(2 * sxz, sxx - szz);
+  return { cells, has, x0, z0, axis: { x: Math.cos(ang), z: Math.sin(ang) } };
+}
+
+// a pacing route along a strip (a ledge): spots every `every` m (on foot) from d0 to d1 out on
+// one side of the start, each the roomiest cell at that distance; there and back again
+function stripPatrol(area, side, d0, d1, every = 5) {
+  const { cells, has, axis, x0, z0 } = area;
+  const room = (c) => {
+    let n = 0;
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) if (has(c.x + i, c.z + j)) n++;
+    return n;
+  };
+  const pts = [];
+  for (let d = d0; d <= d1; d += every) {
+    let best = null;
+    let bs = -1;
+    for (const c of cells) {
+      if (Math.abs(c.d - d) > 1 || ((c.x - x0) * axis.x + (c.z - z0) * axis.z) * side <= 0) continue;
+      const sc = room(c);
+      if (sc > bs) {
+        bs = sc;
+        best = c;
+      }
+    }
+    if (best) pts.push({ x: best.x, z: best.z, pass: true });
+  }
+  if (pts.length < 2) return pts;
+  // pause at the two ends
+  Object.assign(pts[0], { pass: false, end: 'near' });
+  Object.assign(pts[pts.length - 1], { pass: false, end: 'far' });
+  return [...pts, ...pts.slice(1, -1).reverse()];
+}
+
+// a walk round a ring (all walkers on the same ring, evenly spaced, so they stay apart):
+// every `every`-th spot is a lookout where it stops and faces OUT for `wait` s
+function ringPatrol(world, cx, cz, R, n, test, every = 2, wait = 4, a0 = 0) {
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = a0 + (i / n) * Math.PI * 2;
+    // (the nearest walkable spot along that line, a little in or out)
+    let spot = null;
+    for (const dr of [0, -0.6, 0.6, -1.2, 1.2, -1.8]) {
+      const x = cx + Math.sin(a) * (R + dr);
+      const z = cz + Math.cos(a) * (R + dr);
+      if (standable(world, x, z, 0.6) && (!test || test(x, z))) {
+        spot = { x, z };
+        break;
+      }
+    }
+    if (!spot) continue;
+    // (yaw = the way the -z front points: facing outward along (sin a, cos a))
+    pts.push(i % every === 0 ? { ...spot, face: Math.atan2(-Math.sin(a), -Math.cos(a)), wait } : { ...spot, pass: true });
+  }
+  return pts;
+}
+
 export function buildCamps(world) {
   const camps = [];
   // a lone Gloomling on the path toward Sunward Cliff (it comes out once you have the staff)
@@ -176,6 +286,27 @@ export function buildCamps(world) {
     const guards = low.map((patrol, i) => ({ id: `forest-${i + 1}`, kind: 'gloomling', patrol }));
     if (high[0]) guards.push({ id: 'forest-top', kind: 'gloomling', patrol: high[0] });
     camps.push({ id: 'forest', name: 'Mossback Rock', shard: 'forest', x: s.x, z: s.z, leash: 45, tokens: 1, guards, seal: { x: s.x, y: s.y, z: s.z } });
+  }
+  // Cliffside Ledge: two pace the long narrow ledge, one each side of the shard
+  {
+    const s = world.shards.find((q) => q.id === 'ledge');
+    const area = walkArea(world, s.x, s.z, 40, 0.5);
+    // (they keep in step: meet near the shard, then walk apart together, again and again)
+    const guards = [1, -1].map((side, i) => ({ id: `ledge-${i + 1}`, kind: 'gloomling', patrol: stripPatrol(area, side, 8, 30), sync: `ledge-${2 - i}` }));
+    camps.push({ id: 'ledge', name: 'Cliffside Ledge', shard: 'ledge', x: s.x, z: s.z, leash: 42, tokens: 1, guards, seal: { x: s.x, y: s.y, z: s.z } });
+  }
+  // Mirror Lake Arch: three on the little island (they can't swim: the lake is yours)
+  {
+    const s = world.shards.find((q) => q.id === 'isle');
+    // (they walk round the shore together and stop at 3 lookouts to watch the water: while they
+    // stand there, the lake between the lookouts and the middle of the island are behind them.
+    // One of those blind spots lines up with the arch: the way in for a quiet swimmer)
+    const area = walkArea(world, s.x, s.z, 20, 0.5);
+    const lintel = world.boxes.find((b) => b.kind === 'lintel');
+    const open = lintel ? lintel.yaw : 0; // (the way through the arch)
+    const ring = ringPatrol(world, s.x, s.z, 7, 12, (x, z) => area.has(x, z), 4, 10, open - Math.PI / 3);
+    const guards = [0, 1, 2].map((i) => ({ id: `isle-${i + 1}`, kind: 'gloomling', patrol: [...ring.slice(i * 4), ...ring.slice(0, i * 4)] }));
+    camps.push({ id: 'isle', name: 'Mirror Lake Arch', shard: 'isle', x: s.x, z: s.z, leash: 22, tokens: 1, guards, seal: { x: s.x, y: s.y, z: s.z } });
   }
   return camps;
 }
@@ -210,7 +341,7 @@ function spawn(camp, g) {
     id: g.id, kind: g.kind, camp, def: g, K,
     x: p0.x, y: groundHeight(p0.x, p0.z), z: p0.z, yaw: 0, yawWant: 0, vx: 0, vz: 0, steer: 0, side: 1,
     px: p0.x, py: groundHeight(p0.x, p0.z), pz: p0.z, pyaw: 0, // (last step's: the renderer draws in between)
-    hp: K.hp, state: 'patrol', t: 0, pi: 0, wait: 0, look: 0,
+    hp: K.hp, state: 'patrol', t: 0, pi: 0, wait: 0, waitAt: 0, leftEnd: null, leftAt: -1, look: 0,
     spot: 0, vis: 0, guess: null, seen: null, lostT: 0, senseT: 0,
     atkDir: 0, bit: false, coolUntil: 0, token: false, stuckT: 0, bestD: Infinity, waitT: 0,
     stagger: 0, dead: false, fade: 0, alive: true,
@@ -266,7 +397,11 @@ function canSee(world, c, p) {
   const ey = c.y + c.K.eye;
   let n = 0;
   const crouch = p.sneak ? 0.62 : 1;
-  for (const h of PTS) if (lineOfSight(world, ex, ey, ez, p.pos.x, p.pos.y + h * crouch, p.pos.z)) n++;
+  for (const h of PTS) {
+    const y = p.pos.y + h * crouch;
+    // (under the water you're hidden: a swimmer only shows their head)
+    if (y > SEA + 0.05 && lineOfSight(world, ex, ey, ez, p.pos.x, y, p.pos.z)) n++;
+  }
   return n / PTS.length;
 }
 
@@ -292,6 +427,7 @@ export function noticeRate(c, p, vis) {
   rate *= clamp(1 - (d - 4) / (K.view - 4), 0.07, 1) ** 1.3; // far away
   if (p.sneak) rate *= 0.4;
   rate *= 1 - 0.85 * coverAt(p.pos.x, p.pos.z, p.sneak);
+  if (p.state === 'swim') rate *= 0.6; // (just a head among the ripples)
   const sp = playerSpeed(p);
   rate *= p.state === 'air' || p.state === 'glide' ? 1.6 : sp < 0.3 ? 0.55 : sp > 6.5 ? 2 : sp > 4 ? 1.5 : 1;
   const a = p.act;
@@ -318,7 +454,7 @@ function rememberGuess(G, c, x, z, bump) {
     c.state = 'suspect';
     c.t = 0;
     G.events.push({ type: 'gloomSuspect', id: c.id, x: c.x, y: c.y, z: c.z });
-  } else if (c.state === 'investigate') c.t = 0;
+  } else if (c.state === 'investigate') c.t = Math.min(c.t, 6); // (a new noise: a bit longer, never for ever)
 }
 
 // SEEN: the one exact position
@@ -620,7 +756,8 @@ export function stepGloom(world, G, p, dt, cb) {
     if (!k.c.dead && k.c.spot < 1) rememberGuess(G, k.c, k.x, k.z, 0.15);
   }
   const sp = playerSpeed(p);
-  const steps = p.state === 'ground' ? (p.sneak ? 1.5 * Math.min(1, sp / 2.3) : sp > 6.5 ? 14 : sp > 4 ? 9 : sp > 0.6 ? 5 : 0) : 0;
+  // footsteps (swimming is quiet, but a fast crawl splashes)
+  const steps = p.state === 'ground' ? (p.sneak ? 1.5 * Math.min(1, sp / 2.3) : sp > 6.5 ? 14 : sp > 4 ? 9 : sp > 0.6 ? 5 : 0) : p.state === 'swim' && sp > 3.2 ? 8 : 0;
   let tension = 0;
   let help = null;
   let helpD = 4.5;
@@ -691,11 +828,27 @@ export function stepGloom(world, G, p, dt, cb) {
     switch (c.state) {
       case 'patrol': {
         const pt = c.def.patrol[c.pi % c.def.patrol.length];
-        if (Math.hypot(pt.x - c.x, pt.z - c.z) < 0.8) {
+        if (pt.pass && Math.hypot(pt.x - c.x, pt.z - c.z) < 1.2) c.pi++; // (just a spot it walks past)
+        else if (Math.hypot(pt.x - c.x, pt.z - c.z) < 0.8) {
           // a pause to look around, then the next point
+          if (c.wait === 0) c.waitAt = G.time;
           c.wait += dt;
           c.look = Math.sin(c.wait * 1.3) * 0.9;
-          if (c.wait > 2 + (c.pi % 3)) {
+          if (pt.face !== undefined) {
+            // a lookout: face that way, scanning a little
+            face = pt.face;
+            c.look *= 0.6;
+          }
+          // in step with a partner: both wait at the same end of their walks, then set off together
+          // (if the partner already left this end while we stood here, we go straight away; never wait > 20 s)
+          const mate = c.def.sync && G.list.find((o) => o.id === c.def.sync);
+          const mateLeft = mate && pt.end && mate.leftEnd === pt.end && mate.leftAt >= c.waitAt;
+          const mateReady = !mate || mate.dead || mate.state !== 'patrol' || !pt.end || (mate.wait > 0 && mate.def.patrol[mate.pi % mate.def.patrol.length].end === pt.end);
+          if ((c.wait > (pt.wait ?? 2 + (c.pi % 3)) && mateReady) || mateLeft || c.wait > 20) {
+            if (pt.end) {
+              c.leftEnd = pt.end;
+              c.leftAt = G.time;
+            }
             c.wait = 0;
             c.pi++;
           }
@@ -715,7 +868,11 @@ export function stepGloom(world, G, p, dt, cb) {
         }
         break;
       case 'investigate':
-        if (!c.guess || Math.hypot(c.guess.x - c.x, c.guess.z - c.z) < 1.4 || c.t > 12 || fromHome > camp.leash) {
+        // (can't get any nearer, e.g. it's down a cliff: it has a good look, then gives up)
+        if (c.anim.speed < 0.4 && c.t > 1) c.stuckT += dt;
+        else c.stuckT = 0;
+        if (!c.guess || Math.hypot(c.guess.x - c.x, c.guess.z - c.z) < 1.4 || c.t > 12 || fromHome > camp.leash || c.stuckT > 2.5) {
+          c.stuckT = 0;
           c.state = 'search';
           c.t = 0;
         } else {
@@ -792,7 +949,8 @@ export function stepGloom(world, G, p, dt, cb) {
           if (c.stuckT === 0) c.waitT = 0;
         }
         // attack: one at a time per camp
-        const close = dp < A.range && c.vis > 0 && Math.abs(p.pos.y - c.y) < 1.4;
+        // (not while you hang on a wall or pull yourself up: it waits at the top for you)
+        const close = dp < A.range && c.vis > 0 && Math.abs(p.pos.y - c.y) < 1.4 && (p.state === 'ground' || p.state === 'air');
         if (close && G.time > c.coolUntil && (c.token || camp.inUse < camp.tokens)) {
           if (!c.token) {
             c.token = true;

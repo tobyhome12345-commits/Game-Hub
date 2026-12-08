@@ -648,8 +648,13 @@ function buildSeal(seal) {
     const a = (i / N) * Math.PI * 2 + Math.sin(i * 7.3) * 0.15;
     const ax = Math.cos(a);
     const az = Math.sin(a);
-    const R0 = 1.45 + Math.sin(i * 3.1) * 0.12;
-    const by = groundHeight(seal.x + ax * R0, seal.z + az * R0) - gy - 0.25;
+    // the root: on the ground round the shard (pulled in where that's a drop or a wall, e.g. on a ledge)
+    let R0 = 1.45 + Math.sin(i * 3.1) * 0.12;
+    for (const R of [R0, 1.2, 0.95, 0.75]) {
+      R0 = R;
+      if (Math.abs(groundHeight(seal.x + ax * R, seal.z + az * R) - gy) < 0.8) break;
+    }
+    const by = clamp(groundHeight(seal.x + ax * R0, seal.z + az * R0) - gy - 0.25, -0.9, 0.6);
     const curve = new CatmullRomCurve3([
       new Vector3(ax * R0, by, az * R0),
       new Vector3(ax * (R0 + 0.12), by + 0.9, az * (R0 + 0.12)),

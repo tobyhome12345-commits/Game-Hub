@@ -125,7 +125,8 @@ fx.setWaiting(!save.staff);
 let G = null; // the creature sim (core/creatures.js)
 let gloomApi = null;
 let gloomView = null;
-Promise.all([import('./core/creatures.js'), import('./render/gloom.js')]).then(([cr, gv]) => {
+let aura = null; // the camps' dark ground, mist and (once cleared) flowers
+Promise.all([import('./core/creatures.js'), import('./render/gloom.js'), import('./render/gloomAura.js')]).then(([cr, gv, ga]) => {
   gloomApi = cr;
   // shards already taken = their camps are cleared
   const s = { camps: { ...save.camps } };
@@ -134,6 +135,8 @@ Promise.all([import('./core/creatures.js'), import('./render/gloom.js')]).then((
   G.hasStaff = save.staff;
   gloomView = gv.createGloomView(G);
   scene.add(gloomView.group);
+  aura = ga.createAura(G, world);
+  scene.add(aura.group);
 });
 
 const input = createInput(canvas);
@@ -549,6 +552,7 @@ function frame(now) {
     hero.update(player, draw, dt);
     fx.update(dt, time, player, hero, combat);
     if (gloomView) gloomView.update(dt, time, a, camera, renderer.domElement.height);
+    if (aura) aura.update(dt, time, camera, renderer.domElement.height);
     if (camOverride) {
       camera.position.copy(camOverride.pos);
       camera.lookAt(camOverride.look);
@@ -564,6 +568,7 @@ function frame(now) {
       hero.update(player, draw, 0);
       fx.update(0, time, player, hero, combat);
       if (gloomView) gloomView.update(0, time, 1, camera, renderer.domElement.height);
+      if (aura) aura.update(0, time, camera, renderer.domElement.height);
       if (camOverride) {
         camera.position.copy(camOverride.pos);
         camera.lookAt(camOverride.look);
@@ -639,6 +644,9 @@ if (TEST) {
     get gloomView() {
       return gloomView;
     },
+    get aura() {
+      return aura;
+    },
     get gloomApi() {
       return gloomApi;
     },
@@ -680,6 +688,7 @@ if (TEST) {
         hero.update(player, visual(vis), DT);
         fx.update(DT, time + i * DT, player, hero, combat);
         if (gloomView) gloomView.update(DT, time + i * DT, 1, camera, renderer.domElement.height);
+        if (aura) aura.update(DT, time + i * DT, camera, renderer.domElement.height);
       }
       visual(prev);
       visual(draw);
