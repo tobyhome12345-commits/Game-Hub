@@ -8,6 +8,7 @@ A home for fast, lightweight 3D browser games — built with **[Three.js](https:
 
 | Game | Status |
 |---|---|
+| 📮 **[Sheer](https://tobyhome12345-commits.github.io/Game-Hub/games/sheer/)** | 🚧 Early build: deliver the mail on an endless cliff. Climb, swing on ropes, leave your own routes behind (works on phones too) |
 | 🎯 **[Neon Strike](https://tobyhome12345-commits.github.io/Game-Hub/games/neon-strike/)** | ✅ Playable: neon arena shooter vs smart bots (1v1, 2v2, Chaos) |
 | 🚵 **[Bike Rush](https://tobyhome12345-commits.github.io/Game-Hub/games/bike-rush/)** | ✅ Playable: downhill mountain biking on a brand-new trail every run |
 | 🏎️ Turbo Drift, ✈️ Sky Raiders, 🧟 Zombie Outpost, 🧗 Parkour Peak, 💥 Tank Arena, 🚀 Galaxy Run | 🔒 Coming soon |

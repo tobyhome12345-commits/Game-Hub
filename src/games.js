@@ -31,6 +31,18 @@
 
 export const games = [
   {
+    id: 'sheer',
+    title: 'Sheer',
+    genre: 'Adventure',
+    tagline: "Deliver the mail on a cliff with no top and no bottom. Swing on ropes, pitch camp anywhere, don't look down.",
+    icon: '📮',
+    colors: ['#f2a65a', '#2e4a7d'],
+    status: 'playable',
+    url: 'games/sheer/',
+    early: true, // Chapter 1 is being built a piece at a time
+    touch: true, // on-screen stick + buttons on phones and tablets
+  },
+  {
     id: 'wildreach',
     title: 'Wildreach',
     genre: 'Open World',

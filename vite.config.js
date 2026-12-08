@@ -17,6 +17,7 @@ export default defineConfig({
         bikeRush: page('./games/bike-rush/index.html'),
         neonStrike: page('./games/neon-strike/index.html'),
         wildreach: page('./games/wildreach/index.html'),
+        sheer: page('./games/sheer/index.html'),
       },
     },
   },
