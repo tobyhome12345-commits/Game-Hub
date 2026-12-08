@@ -54,7 +54,10 @@ Walking to five points was boring, so every Sky Shard gets guarded, and you choo
   (they can't swim). A swimmer only shows their head: wait in a blind spot, then slip in through the arch.
 - ✅ **Gloom aura:** a purple stain with glowing veins, low mist and drifting motes at every camp. Clear a camp
   and it all fades, the motes turn gold and wildflowers pop up.
-- ⬜ The **Gloom Spitter** at the Needle and the big **Gloom Warden** at the Old Watch.
+- ✅ **The Needle:** two Gloomlings prowl round its foot (there's a gap between them on the east side), and a
+  floating **Gloom Spitter** hovers up the rock. It swells up, then spits slow glowing orbs: roll through
+  them, or swing your staff just as one arrives to **bat it back**! Stones knock it out of the air.
+- ⬜ The big **Gloom Warden** at the Old Watch.
 - ⬜ A **fox** to befriend (feed it berries), hidden Sun Seeds for more health, rabbits and deer.
 
 ## 🔜 Ideas for the next chapters (in rough order)

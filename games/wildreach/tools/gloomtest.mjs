@@ -1,9 +1,10 @@
 // Wildreach gloom test (Node): are the creatures fair, beatable and glitch-free?
 // Run: node games/wildreach/tools/gloomtest.mjs [--verbose] [--only=fight|masher|path|careless|sneak|fuzz] [--camp=id] [--runs=N]
 //
-//  (every camp: Mossback Rock, Cliffside Ledge, Mirror Lake Arch)
+//  (every camp: Mossback Rock, Cliffside Ledge, Mirror Lake Arch, the Needle)
 //  fight     a bot that fights properly (dodge-rolls wind-ups) clears the camp with health to spare
 //  masher    a bot that only mashes swing (never rolls) also clears it, but takes more damage
+//            (not the Needle: its Spitter floats out of reach until a stone knocks it down)
 //  path      the lone Gloomling on the cliff path (the first fight) is easy
 //  careless  sprinting straight in gets you spotted, every time
 //  sneak     crouching, waiting for backs to turn, stones to look the other way: the seal unbinds unseen
@@ -34,12 +35,15 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const L = (x, z) => ({ x: START.x + x, z: START.z + z });
 const yawTo = (p, x, z) => Math.atan2(-(x - p.pos.x), -(z - p.pos.z));
 // like a player watching their feet: turn a little rather than walk off a drop
-function safeYaw(p, yaw) {
+function safeYaw(p, yaw, walls = false) {
   if (p.state !== 'ground') return yaw;
-  for (const o of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.2, -1.2]) {
+  for (const o of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.2, -1.2, 1.5, -1.5]) {
     const a = yaw + o;
     let ok = true;
-    for (const r of [0.8, 1.6]) if (groundHeight(p.pos.x - Math.sin(a) * r, p.pos.z - Math.cos(a) * r) < p.pos.y - 1.4) ok = false;
+    for (const r of [0.8, 1.6]) {
+      const g = groundHeight(p.pos.x - Math.sin(a) * r, p.pos.z - Math.cos(a) * r);
+      if (g < p.pos.y - 1.4 || (walls && g > p.pos.y + 0.9 * r)) ok = false; // (a drop; with walls: a slope too steep to walk)
+    }
     if (ok) return a;
   }
   return yaw;
@@ -53,6 +57,7 @@ const CAMPS = {
   forest: { name: 'Mossback Rock', route: [L(-262, -40)], start: () => ({ x: -236 + (rnd() - 0.5) * 6, z: 1210 + (rnd() - 0.5) * 8, yaw: Math.PI / 2 }) },
   ledge: { name: 'Cliffside Ledge', route: [L(112, cz.z1 + 5)], start: () => ({ ...L(112 + (rnd() - 0.5) * 8, cz.z1 + 16 + rnd() * 4), yaw: 0 }) },
   isle: { name: 'Mirror Lake Arch', route: [L(205, 40)], start: () => ({ ...L(194 + (rnd() - 0.5) * 6, 40 + (rnd() - 0.5) * 8), yaw: -Math.PI / 2 }) },
+  needle: { name: 'the Needle', route: [L(-140, 62), L(-158, 72)], start: () => ({ ...L(-128 + (rnd() - 0.5) * 8, 60 + (rnd() - 0.5) * 12), yaw: Math.PI / 2 }), noMash: true },
 };
 const CAMP_IDS = Object.keys(CAMPS).filter((k) => !CAMP || k === CAMP);
 
@@ -84,7 +89,8 @@ function setup(seed, x, z, yaw) {
 const _o = { nx: 0, nz: 0 };
 function insideSomething(c) {
   const r = c.K.r * 0.55;
-  for (const t of world.trunks(c.x, c.z)) if (propPush(t, c.x, c.z, c.y + 0.3, r, _o) > 0.08) return t.kind || t.shape;
+  const lvl = c.y + (c.K.fly ? c.K.mid : 0.3); // (a floater: at its own height)
+  for (const t of world.trunks(c.x, c.z)) if (propPush(t, c.x, c.z, lvl, r, _o) > 0.08) return t.kind || t.shape;
   for (const b of world.boxes) {
     if (b.y + b.hy < c.y + 0.35 || b.y - b.hy > c.y + 0.9) continue;
     const dx = c.x - b.x;
@@ -125,7 +131,7 @@ function step(S, inp) {
     if (c.dead || !c.camp.active) continue;
     const where = `${c.id} ${c.state} (${c.x.toFixed(1)}, ${c.y.toFixed(1)}, ${c.z.toFixed(1)}) t=${S.t.toFixed(1)}`;
     if (!Number.isFinite(c.x + c.y + c.z + c.yaw + c.vx + c.vz + c.spot)) flag('nan', where);
-    if (Math.abs(c.y - groundHeight(c.x, c.z)) > 0.02) flag('ground', where);
+    if (c.K.fly ? c.y < groundHeight(c.x, c.z) + 0.15 : Math.abs(c.y - groundHeight(c.x, c.z)) > 0.02) flag('ground', where);
     if (waterDepth(c.x, c.z) > 0.45) flag('water', where);
     const ins = insideSomething(c);
     if (ins) flag('inside', `${where} in ${ins}`);
@@ -190,6 +196,50 @@ function aimAt(p, x, z) {
   return best;
 }
 
+// a pitch that throws a stone through (x, y, z) in the air (null if it can't get there)
+function aimAtAir(p, x, y, z) {
+  const save = { camYaw: p.input.camYaw, camPitch: p.input.camPitch };
+  p.input.camYaw = yawTo(p, x, z);
+  let best = null;
+  let bd = 0.45;
+  for (let pitch = 0.6; pitch >= -1.1; pitch -= 0.025) {
+    p.input.camPitch = pitch;
+    throwStart(p, TUNING, _s);
+    predictStone(world, _s, _arc, 2);
+    for (let i = 0; i < _arc.length; i += 3) {
+      const d = Math.hypot(_arc[i] - x, _arc[i + 1] - y, _arc[i + 2] - z);
+      if (d < bd) {
+        bd = d;
+        best = { camYaw: p.input.camYaw, camPitch: pitch };
+      }
+    }
+  }
+  Object.assign(p.input, save);
+  return best;
+}
+// where a floater will be when a stone thrown now gets there
+const FLYING = new Set(['suspect', 'investigate', 'chase', 'windup', 'recover', 'hurt']);
+function lead(p, c) {
+  const t = 0.22 + Math.hypot(c.x - p.pos.x, c.y - p.pos.y - 1.5, c.z - p.pos.z) / 17;
+  const still = c.state === 'windup' ? 0.2 : 1;
+  return [c.x + c.vx * t * still, c.y + c.K.mid + c.vy * t * still, c.z + c.vz * t * still];
+}
+// an orb coming at you: { o, side } (which way to roll) or null
+function incoming(S, within = 0.9) {
+  const p = S.p;
+  for (const o of S.G.orbs) {
+    const rx = p.pos.x - o.x;
+    const ry = p.pos.y + 1 - o.y;
+    const rz = p.pos.z - o.z;
+    const v2 = o.vx * o.vx + o.vy * o.vy + o.vz * o.vz;
+    const t = (rx * o.vx + ry * o.vy + rz * o.vz) / v2; // when it's closest
+    if (t < 0 || t > within) continue;
+    const miss = Math.hypot(rx - o.vx * t, ry - o.vy * t, rz - o.vz * t);
+    if (miss < 1.1) return { o, t };
+  }
+  return null;
+}
+
 // ---------- fight (fighter / masher) ----------
 // follows the route to the camp, fights whatever it can get at on its own level
 function fight(seed, campId, roll, start) {
@@ -202,6 +252,10 @@ function fight(seed, campId, roll, start) {
   let rollT = -9;
   let atkT = -9;
   let leg = 0;
+  let throwPlan = null;
+  let throwT = 0;
+  let stoneT = -9;
+  let stones = 0;
   while (S.t < 240) {
     const left = alive(S, campId);
     if (!left.length || S.kos) break;
@@ -210,15 +264,51 @@ function fight(seed, campId, roll, start) {
     const d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z);
     const dy = c.y - p.pos.y;
     const inp = {};
-    const wind = left.find((q) => q.state === 'windup' && q.t > q.K.attack.wind - 0.16 && Math.hypot(q.x - p.pos.x, q.z - p.pos.z) < 4.5 && Math.abs(q.y - p.pos.y) < 1.4);
+    const wind = left.find((q) => q.state === 'windup' && q.K.attack && q.t > q.K.attack.wind - 0.16 && Math.hypot(q.x - p.pos.x, q.z - p.pos.z) < 4.5 && Math.abs(q.y - p.pos.y) < 1.4);
     const goal = route[Math.min(leg, route.length - 1)];
     if (goal && leg < route.length - 1 && Math.hypot(goal.x - p.pos.x, goal.z - p.pos.z) < 1.5) leg++;
-    if (roll && wind && S.t - rollT > 0.7 && p.stamina > TUNING.combat.roll.cost && p.state === 'ground') {
+    const orb = roll && incoming(S);
+    const fly = left.find((q) => q.K.fly);
+    const fd = fly ? Math.hypot(fly.x - p.pos.x, fly.z - p.pos.z) : 99;
+    if (throwPlan) {
+      // aiming a stone, then letting go (keep the aim still)
+      Object.assign(inp, throwPlan, { aim: throwT === 0, aimHeld: throwT < 0.22 });
+      throwT += DT;
+      if (throwT > 0.5) throwPlan = null;
+    } else if (roll && wind && S.t - rollT > 0.7 && p.stamina > TUNING.combat.roll.cost && p.state === 'ground') {
       // roll out sideways (stick pointing 90° off the line to it)
       inp.camYaw = yawTo(p, wind.x, wind.z);
       inp.ax = (seed + Math.floor(S.t)) % 2 ? 1 : -1;
       inp.roll = true;
       rollT = S.t;
+    } else if (orb && S.t - rollT > 0.7 && p.stamina > TUNING.combat.roll.cost && p.state === 'ground') {
+      // an orb on its way: roll out of its path
+      inp.camYaw = Math.atan2(-orb.o.vx, -orb.o.vz) + Math.PI;
+      inp.ax = (seed + Math.floor(S.t * 2)) % 2 ? 1 : -1;
+      inp.roll = true;
+      rollT = S.t;
+    } else if (fly && !level.length && fly.state === 'hurt' && fly.y - p.pos.y < 2.2 && fd < 6 && p.state === 'ground') {
+      // knocked down: run in and hit it
+      inp.camYaw = yawTo(p, fly.x, fly.z);
+      inp.ay = fd > 1.8 ? 1 : 0;
+      inp.sprint = fd > 3;
+      if (fd < 2.6 && S.t - atkT > 0.14) {
+        inp.attack = true;
+        atkT = S.t;
+      }
+    } else if (roll && fly && !level.length && p.state === 'ground' && !p.act && fd < 19 && S.t - stoneT > 0.9 && (throwPlan = aimAtAir(p, ...lead(p, fly)))) {
+      // a stone at the floating one (where it'll be when the stone gets there)
+      throwT = 0;
+      stoneT = S.t;
+      stones++;
+      Object.assign(inp, throwPlan, { aim: true, aimHeld: true });
+      throwT += DT;
+    } else if (fly && !level.length && p.state === 'ground' && fd >= 19) {
+      inp.camYaw = safeYaw(p, yawTo(p, fly.x, fly.z));
+      inp.ay = 1;
+    } else if (roll && fly && !level.length && p.state === 'ground' && FLYING.has(fly.state)) {
+      // it's after you: stay down here in the open and keep throwing (don't start a climb under fire)
+      inp.camYaw = yawTo(p, fly.x, fly.z);
     } else if ((p.state === 'climb' || p.state === 'swim' || p.state === 'mantle') && goal) {
       // keep going (up the wall / across the water)
       inp.camYaw = yawTo(p, goal.x, goal.z);
@@ -233,7 +323,7 @@ function fight(seed, campId, roll, start) {
       inp.camYaw = yawTo(p, c.x, c.z);
       inp.ay = 1; // (hop down off a ledge after it)
     } else if (level.length) {
-      inp.camYaw = safeYaw(p, yawTo(p, c.x, c.z));
+      inp.camYaw = safeYaw(p, yawTo(p, c.x, c.z), true);
       inp.ay = d > 1.6 ? 1 : 0;
     } else if (p.state === 'ground' && p.stamina < p.staminaMax - 1 && leg > 0 && Math.hypot(goal.x - p.pos.x, goal.z - p.pos.z) < 6 && goal.y === undefined && p.pos.y < groundHeight(goal.x, goal.z) - 3) {
       // at the foot of a climb, tired: get your breath back first
@@ -249,7 +339,7 @@ function fight(seed, campId, roll, start) {
     if (seed === TRACE && Math.floor(S.t) !== Math.floor(S.t - DT)) console.log(`      t${S.t.toFixed(0)} ${p.state} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) hp${p.health.toFixed(0)} leg${leg} | ${left.map((q) => `${q.id} ${q.state} (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`).join('; ')}`);
     step(S, inp);
   }
-  if (VERBOSE) console.log(`    fight ${campId} ${seed}: t ${S.t.toFixed(0)} hp ${p.health.toFixed(0)} kos ${S.kos} broken ${S.broken} player ${p.state} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) left: ${alive(S, campId).map((c) => `${c.id} ${c.state} hp${c.hp.toFixed(0)} (${c.x.toFixed(1)}, ${c.y.toFixed(1)}, ${c.z.toFixed(1)})`).join('; ')}`);
+  if (VERBOSE) console.log(`    fight ${campId} ${seed}: t ${S.t.toFixed(0)} hp ${p.health.toFixed(0)} stones ${stones} kos ${S.kos} broken ${S.broken} player ${p.state} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) left: ${alive(S, campId).map((c) => `${c.id} ${c.state} hp${c.hp.toFixed(0)} (${c.x.toFixed(1)}, ${c.y.toFixed(1)}, ${c.z.toFixed(1)})`).join('; ')}`);
   return { ok: !alive(S, campId).length && !S.kos && (!camp.seal || S.broken === 'fight'), t: S.t, hp: S.minHp, hurt: S.hurt, kos: S.kos };
 }
 
@@ -488,13 +578,91 @@ function sneakIsle(seed) {
   if (VERBOSE) console.log(`    sneak isle ${seed}: ${state.log.join(', ')} | alerts ${S.alerts} broken ${S.broken} spots ${alive(S, 'isle').map((c) => c.spot.toFixed(2)).join('/')}`);
   return { ok: S.broken === 'sneak' && S.alerts === 0, t: S.t - wait, stones: 0, alerts: S.alerts, broken: S.broken };
 }
-const SNEAK = { forest: sneakForest, ledge: sneakLedge, isle: sneakIsle };
+// the Needle: watch the east gap from the meadow; go when both prowlers have just set off west
+// (backs to the gap) and the Spitter has just floated past (round the back for a while). Creep in,
+// climb, get your breath back on the ledge (crouched, in from the edge) and wait for it again
+const NEEDLE_GAP = 1.55;
+function sneakNeedle(seed) {
+  const st = CAMPS.needle.start();
+  const S = setup(seed, st.x, st.z, st.yaw);
+  const p = S.p;
+  const sh = world.shards.find((q) => q.id === 'needle');
+  const at = (r) => ({ x: sh.x + Math.sin(NEEDLE_GAP) * r, z: sh.z + Math.cos(NEEDLE_GAP) * r });
+  const via = at(24);
+  const foot = at(9.5);
+  const top = groundHeight(sh.x, sh.z);
+  const wait = rnd() * 30;
+  while (S.t < wait) step(S, { camYaw: st.yaw });
+  const state = { phase: 'approach', log: [] };
+  const angle = (x, z) => Math.atan2(x - sh.x, z - sh.z); // (round the Needle)
+  // a prowler that just set off from the gap end (its back to it), or well round the far side
+  const prowlOk = (c) => !uneasy(c) && ((c.leftEnd === 'near' && S.G.time - c.leftAt < 2.5) || Math.abs(wrap(angle(c.x, c.z) - NEEDLE_GAP)) > 2.2);
+  // the Spitter (it goes round one way): just floated past, so it's round the back for a while
+  const flyOk = (c, a) => {
+    const rel = wrap(angle(c.x, c.z) - a);
+    return !uneasy(c) && rel > 0.7 && rel < 2.6;
+  };
+  while (S.t < wait + 360 && !S.broken && !S.kos) {
+    const inp = {};
+    if (!p.sneak && p.state === 'ground' && !state.phase.startsWith('climb')) inp.sneak = true;
+    const g = alive(S, 'needle');
+    const prowl = g.filter((c) => !c.K.fly);
+    const fly = g.find((c) => c.K.fly);
+    if (state.phase === 'approach') {
+      Object.assign(inp, { camYaw: safeYaw(p, yawTo(p, via.x, via.z)), ay: 1 });
+      if (Math.hypot(via.x - p.pos.x, via.z - p.pos.z) < 1.2) state.phase = 'watch';
+    } else if (state.phase === 'watch') {
+      inp.camYaw = yawTo(p, sh.x, sh.z);
+      if (p.stamina > p.staminaMax - 1 && prowl.every(prowlOk) && (!fly || flyOk(fly, NEEDLE_GAP))) {
+        state.phase = 'climb1';
+        state.log.push(`go ${S.t.toFixed(1)}`);
+      }
+    } else if (state.phase === 'climb1' || state.phase === 'climb2') {
+      // creep to the face, then up (straight for the shard from the ledge)
+      const to = state.phase === 'climb1' && p.pos.y < groundHeight(foot.x, foot.z) - 0.5 ? foot : sh;
+      Object.assign(inp, { camYaw: yawTo(p, to.x, to.z), ay: 1 });
+      // under a short bit of wall you can't grab: hop up it (like a player would)
+      const dTo = Math.hypot(to.x - p.pos.x, to.z - p.pos.z);
+      if (dTo < (state.best ?? 1e9) - 0.3 || p.state !== 'ground') {
+        state.best = Math.min(dTo, state.best ?? 1e9);
+        state.stuckT = 0;
+      } else state.stuckT = (state.stuckT || 0) + DT;
+      if (state.stuckT > 0.8 && p.state === 'ground') {
+        inp.jump = true;
+        state.stuckT = 0;
+        state.best = 1e9;
+      }
+      if (p.state === 'ground' && p.pos.y > top - 1.2) {
+        state.phase = 'creep';
+        state.log.push(`on top ${S.t.toFixed(1)}`);
+      } else if (state.phase === 'climb1' && p.state === 'ground' && p.pos.y > groundHeight(foot.x, foot.z) + 2) {
+        state.phase = 'ledge';
+        state.log.push(`ledge ${S.t.toFixed(1)}`);
+      }
+    } else if (state.phase === 'ledge') {
+      // crouched on the ledge, in from the edge: breath back, then up when it's round the back again
+      inp.camYaw = yawTo(p, sh.x, sh.z);
+      if (Math.hypot(sh.x - p.pos.x, sh.z - p.pos.z) > 5.6) inp.ay = 0.4;
+      if (p.stamina > p.staminaMax - 1 && (!fly || flyOk(fly, angle(p.pos.x, p.pos.z)))) {
+        state.phase = 'climb2';
+        state.log.push(`climb2 ${S.t.toFixed(1)}`);
+      }
+    } else creepAndUnbind(S, inp, sh, state);
+    if (seed === TRACE && Math.floor(S.t * 2) !== Math.floor((S.t - DT) * 2)) console.log(`      t${S.t.toFixed(1)} ${state.phase} ${p.state}${p.sneak ? ' crouched' : ''} st${p.stamina.toFixed(0)} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) | ${g.map((q) => `${q.id} ${q.state} spot ${q.spot.toFixed(2)} vis ${q.vis.toFixed(2)} (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)}) a ${wrap(angle(q.x, q.z) - NEEDLE_GAP).toFixed(1)}`).join('; ')}`);
+    step(S, inp);
+  }
+  if (VERBOSE) console.log(`    sneak needle ${seed}: ${state.log.join(', ')} | alerts ${S.alerts} broken ${S.broken} spots ${alive(S, 'needle').map((c) => c.spot.toFixed(2)).join('/')}`);
+  return { ok: S.broken === 'sneak' && S.alerts === 0, t: S.t - wait, stones: 0, alerts: S.alerts, broken: S.broken };
+}
+
+const SNEAK = { forest: sneakForest, ledge: sneakLedge, isle: sneakIsle, needle: sneakNeedle };
 
 // ---------- fuzz: random play round the camps ----------
 function fuzz(seed, secs) {
   const led = world.shards.find((q) => q.id === 'ledge');
   const isl = world.shards.find((q) => q.id === 'isle');
-  const spots = [{ x: -240, z: 1210 }, L(60, -50), { x: -275, z: 1190 }, { x: -262, z: 1225 }, { x: led.x - 2, z: led.z }, { x: isl.x + 3, z: isl.z }];
+  const ndl = world.shards.find((q) => q.id === 'needle');
+  const spots = [{ x: -240, z: 1210 }, L(60, -50), { x: -275, z: 1190 }, { x: -262, z: 1225 }, { x: led.x - 2, z: led.z }, { x: isl.x + 3, z: isl.z }, { x: ndl.x + 13, z: ndl.z + 2 }, { x: ndl.x - 1, z: ndl.z }];
   const s = spots[seed % spots.length];
   const S = setup(seed, s.x + (rnd() - 0.5) * 6, s.z + (rnd() - 0.5) * 6, rnd() * 6.28);
   const p = S.p;
@@ -537,7 +705,7 @@ function fuzz(seed, secs) {
 }
 
 // ---------- run them ----------
-const R = (name) => !ONLY || ONLY === name;
+const R = (name) => !ONLY || ONLY.split(',').includes(name);
 let allOk = true;
 const sh = forest();
 for (const id of CAMP_IDS) {
@@ -555,8 +723,8 @@ for (const id of CAMP_IDS) {
     for (let i = 0; i < RUNS; i++) res.push(fight(200 + i, id, false, C.start()));
     const ok = res.filter((r) => r.ok).length;
     const dmg = res.map((r) => r.hurt).sort((a, b) => a - b);
-    console.log(`masher   ${C.name.padEnd(17)} cleared ${ok}/${RUNS}   damage taken median ${dmg[dmg.length >> 1].toFixed(0)}  KOs ${res.reduce((a, r) => a + r.kos, 0)}`);
-    allOk &&= ok >= RUNS / 2;
+    console.log(`masher   ${C.name.padEnd(17)} cleared ${ok}/${RUNS}   damage taken median ${dmg[dmg.length >> 1].toFixed(0)}  KOs ${res.reduce((a, r) => a + r.kos, 0)}${C.noMash ? '   (should mostly fail: the Spitter needs stones)' : ''}`);
+    allOk &&= C.noMash ? ok <= RUNS / 2 : ok >= RUNS / 2;
   }
   if (R('careless')) {
     const res = [];

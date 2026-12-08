@@ -154,6 +154,7 @@ export function createPlayer(world, x, z) {
 const nTmp2 = { x: 0, y: 1, z: 0 };
 const nTmp = { x: 0, y: 1, z: 0 };
 const UP = { x: 0, y: 1, z: 0 };
+const _gn = { x: 0, y: 1, z: 0 };
 const PAD = 0.25; // how far past your centre your feet reach onto a rock / log / stump
 const PO = { nx: 0, nz: 0 }; // scratch: the way out of a prop
 
@@ -492,10 +493,18 @@ function grabTerrain(p, wall) {
   p.pos.x = at.x;
   p.pos.z = at.z;
   p.pos.y = groundHeight(at.x, at.z);
-  const n = smoothNormal(at.x, at.z, 0.75, { x: 0, y: 0, z: 0 });
+  let n = smoothNormal(at.x, at.z, 0.75, { x: 0, y: 0, z: 0 });
   if (n.y >= T.walkable) {
-    Object.assign(p.pos, o);
-    return false; // not actually a wall here
+    // right at the foot of a wall the smoothing takes in the flat ground too: look a little further in
+    const dx = wall.tx - at.x;
+    const dz = wall.tz - at.z;
+    const dl = Math.hypot(dx, dz) || 1;
+    const n2 = smoothNormal(at.x + (dx / dl) * 0.35, at.z + (dz / dl) * 0.35, 0.4, { x: 0, y: 0, z: 0 });
+    if (n2.y >= T.walkable || groundHeight(at.x + (dx / dl) * 0.35, at.z + (dz / dl) * 0.35) < p.pos.y + 0.3) {
+      Object.assign(p.pos, o);
+      return false; // not actually a wall here
+    }
+    n = n2;
   }
   eased(p, o.x, o.y, o.z);
   p.climb = { kind: 'terrain', n, jumpT: 0, moving: false };
@@ -1210,10 +1219,14 @@ function climbTerrain(world, p, dt, vs, vu) {
         const to = { x: fx - (n.x / hl2) * 0.45 + rx2 * side, z: fz - (n.z / hl2) * 0.45 + rz2 * side };
         to.y = support(world, to.x, to.z, fy + T.step).h;
         if (to.y > fy + T.step + 0.3 || blockAt(world, to.x, to.y + 0.02, to.z, 0.3) || trunkAt(world, to.x, to.y + 0.02, to.z, 0.3)) continue;
+        // (not onto a bit of rock too steep to stand on: you'd just slide back off the edge)
+        if (to.y < groundHeight(to.x, to.z) + 0.05 && groundNormal(to.x, to.z, _gn).y < T.walkable) continue;
         startMantle(p, to, { x: fx, y: fy, z: fz, nx: n.x / hl2, nz: n.z / hl2 });
         return;
       }
-      // nowhere to stand: just stand up where we are
+      // nowhere to stand yet: if the rock right under us is still too steep to stand on (a short
+      // step at the very top), keep climbing up it; otherwise stand up where we are
+      if (groundNormal(fx, fz, _gn).y < T.walkable) return;
     }
     p.climb = null;
     p.regrabT = 0.3;

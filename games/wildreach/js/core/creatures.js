@@ -18,6 +18,10 @@
 //     metres from home. Getting up high is a real escape.
 //   - one at a time attacks (camp.tokens); the others circle. Every attack
 //     has a wind-up you can see (and dodge-roll through).
+//  The Gloom Spitter is a floating jelly (`fly`): it drifts round the Needle,
+//  keeps its distance and spits slow orbs (they CAN hit you on a wall or in
+//  the air). Bat an orb away with a swing, roll through it, and knock the
+//  Spitter out of the air with stones (it sinks while it reels).
 // =============================================================
 
 import { groundHeight, groundNormal, START, SEA } from './terrain.js';
@@ -29,7 +33,9 @@ export const GLOOM = {
   gloomling: {
     hp: 80,
     r: 0.42, // body radius (m)
+    mid: 0.45, // the middle of its body, above its feet (what stones hit)
     eye: 0.72, // eye height
+    stoneDmg: 4,
     walk: 1.5,
     run: 5.1, // m/s (you run 5.5, sprint faster)
     accel: 16,
@@ -48,6 +54,35 @@ export const GLOOM = {
       cool: 0.8, // before this one attacks again
     },
     stagger: 0.35,
+  },
+  spitter: {
+    fly: true,
+    hp: 45,
+    r: 0.5,
+    mid: 0.35,
+    eye: 0.35,
+    walk: 1.3, // drifting on patrol (m/s)
+    run: 3.4, // after you
+    accel: 5,
+    climb: 2.6, // up / down (m/s)
+    view: 34,
+    fov: 1.4, // (a wide eye)
+    hover: 2.4, // floats this high over you when it's after you (and ≥ 1.6 m over the ground)
+    keep: [7, 12], // the distance it keeps from you (m)
+    spit: {
+      wind: 0.7, // it swells up (you can see it coming)
+      lock: 0.25, // ...the aim is fixed for the last bit
+      speed: 10, // the orb (m/s, straight, no gravity: step aside!)
+      dmg: 12,
+      r: 0.22, // the orb's radius
+      range: 17,
+      recover: 0.35,
+      cool: 1.8, // between spits (+ a little random)
+      life: 2.6,
+    },
+    stoneDmg: 15, // (it's soft: three stones and it pops)
+    stagger: 1.7, // a hit knocks it reeling: it drops out of the air (the staff can reach it now)
+    drop: 7, // how fast it drops while reeling (m/s)
   },
   notice: {
     rate: 1.6, // per second, plain view at ~4 m
@@ -132,13 +167,15 @@ function ringSpots(world, cx, cz, R, step, test) {
 }
 
 // pick n patrol loops (k points each) spread round a ring
-function patrols(world, cx, cz, R0, R1, n, k, test, span = 0.6) {
+//  back: walk back along the arc (past the middle points) instead of cutting across (round a spire)
+//  off: where the first loop starts (ring angle: x = cos, z = sin)
+function patrols(world, cx, cz, R0, R1, n, k, test, span = 0.6, back = false, off = 0.4) {
   const spots = [];
   for (let R = R0; R <= R1 + 1e-6; R += 2) spots.push(...ringSpots(world, cx, cz, R, 0.26, test));
   spots.sort((a, b) => a.a - b.a);
   const out = [];
   for (let i = 0; i < n; i++) {
-    const a0 = (i / n) * Math.PI * 2 + 0.4;
+    const a0 = (i / n) * Math.PI * 2 + off;
     // the spots nearest to angles a0, a0 + span, a0 + 2 span... (one loop per sector)
     const loop = [];
     for (let j = 0; j < k; j++) {
@@ -154,7 +191,10 @@ function patrols(world, cx, cz, R0, R1, n, k, test, span = 0.6) {
       }
       if (best) loop.push(best);
     }
-    if (loop.length) out.push(loop.map((s) => ({ x: s.x, z: s.z })));
+    if (!loop.length) continue;
+    const pts = loop.map((s) => ({ x: s.x, z: s.z }));
+    if (back) for (let j = loop.length - 2; j > 0; j--) pts.push({ x: loop[j].x, z: loop[j].z, pass: true });
+    out.push(pts);
   }
   return out;
 }
@@ -269,6 +309,18 @@ function ringPatrol(world, cx, cz, R, n, test, every = 2, wait = 4, a0 = 0) {
   return pts;
 }
 
+// the Spitter's round: a ring in the air (every `every`-th point a lookout facing out)
+function flyRing(cx, cz, R, y, n, every, wait, a0 = 0) {
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = a0 + (i / n) * Math.PI * 2;
+    const x = cx + Math.sin(a) * R;
+    const z = cz + Math.cos(a) * R;
+    pts.push(i % every === 0 ? { x, y, z, face: Math.atan2(-Math.sin(a), -Math.cos(a)), wait } : { x, y, z, pass: true });
+  }
+  return pts;
+}
+
 export function buildCamps(world) {
   const camps = [];
   // a lone Gloomling on the path toward Sunward Cliff (it comes out once you have the staff)
@@ -308,6 +360,26 @@ export function buildCamps(world) {
     const guards = [0, 1, 2].map((i) => ({ id: `isle-${i + 1}`, kind: 'gloomling', patrol: [...ring.slice(i * 4), ...ring.slice(0, i * 4)] }));
     camps.push({ id: 'isle', name: 'Mirror Lake Arch', shard: 'isle', x: s.x, z: s.z, leash: 22, tokens: 1, guards, seal: { x: s.x, y: s.y, z: s.z } });
   }
+  // The Needle: two prowl round the foot of the spire, in step: they meet at the east gap (where
+  // the old climb goes up), walk away from it together round the north and south, meet at the west
+  // gap and come back. A Spitter drifts round it half way up and stops to watch the land around
+  // (its back to the rock: climb while it's round the far side)
+  {
+    const s = world.shards.find((q) => q.id === 'needle');
+    const foot = groundHeight(s.x + 14, s.z);
+    const GAP = 1.55; // the east gap's middle (atan2(x, z) round the spire)
+    const span = 0.5;
+    const edge = GAP - (Math.PI - span * 3) / 2;
+    const [a1, a2] = patrols(world, s.x, s.z, 12, 17, 2, 4, (x, z) => groundHeight(x, z) < foot + 3, span, false, Math.PI / 2 - edge);
+    a2.reverse(); // (both arcs from their east end to their west end)
+    const pingPong = (arc) => [{ ...arc[0], end: 'near' }, ...arc.slice(1, -1), { ...arc[arc.length - 1], end: 'far' }, ...arc.slice(1, -1).reverse().map((q) => ({ ...q, pass: true }))];
+    const guards = [
+      { id: 'needle-1', kind: 'gloomling', patrol: pingPong(a1), sync: 'needle-2' },
+      { id: 'needle-2', kind: 'gloomling', patrol: pingPong(a2), sync: 'needle-1' },
+    ];
+    guards.push({ id: 'needle-spitter', kind: 'spitter', patrol: flyRing(s.x, s.z, 12.5, foot + 18, 9, 3, 5, 0.3) });
+    camps.push({ id: 'needle', name: 'the Needle', shard: 'needle', x: s.x, z: s.z, leash: 30, tokens: 1, guards, seal: { x: s.x, y: s.y, z: s.z } });
+  }
   return camps;
 }
 
@@ -317,7 +389,7 @@ export function buildCamps(world) {
 //  save = { camps: { [id]: { defeated: [guard ids], broken: bool, cleared: bool } } }
 export function createGloom(world, save = {}, seed = 7) {
   const camps = buildCamps(world);
-  const G = { camps, list: [], events: [], noises: [], time: 0, rand: rng(seed), tension: 0, calls: [], hasStaff: false };
+  const G = { camps, list: [], orbs: [], events: [], noises: [], time: 0, rand: rng(seed), tension: 0, calls: [], hasStaff: false, nextOrb: 1 };
   for (const camp of camps) {
     const s = save.camps?.[camp.id] || {};
     camp.defeated = new Set(s.defeated || []);
@@ -334,19 +406,23 @@ export function createGloom(world, save = {}, seed = 7) {
   return G;
 }
 
+// where a creature starts / goes home to (a flyer's points carry their own height)
+const homeY = (pt) => pt.y ?? groundHeight(pt.x, pt.z);
+
 function spawn(camp, g) {
   const K = GLOOM[g.kind];
   const p0 = g.patrol[0];
   return {
     id: g.id, kind: g.kind, camp, def: g, K,
-    x: p0.x, y: groundHeight(p0.x, p0.z), z: p0.z, yaw: 0, yawWant: 0, vx: 0, vz: 0, steer: 0, side: 1,
-    px: p0.x, py: groundHeight(p0.x, p0.z), pz: p0.z, pyaw: 0, // (last step's: the renderer draws in between)
+    x: p0.x, y: homeY(p0), z: p0.z, yaw: 0, yawWant: 0, vx: 0, vy: 0, vz: 0, steer: 0, side: 1,
+    px: p0.x, py: homeY(p0), pz: p0.z, pyaw: 0, // (last step's: the renderer draws in between)
     hp: K.hp, state: 'patrol', t: 0, pi: 0, wait: 0, waitAt: 0, leftEnd: null, leftAt: -1, look: 0,
     spot: 0, vis: 0, guess: null, seen: null, lostT: 0, senseT: 0,
-    atkDir: 0, bit: false, coolUntil: 0, token: false, stuckT: 0, bestD: Infinity, waitT: 0,
+    atkDir: 0, bit: false, coolUntil: 0, token: false, stuckT: 0, patStuck: 0, bestD: Infinity, waitT: 0,
     stagger: 0, dead: false, fade: 0, alive: true,
     // what the renderer reads: how far into the wind-up / lunge (0..1), the head's look
-    anim: { wind: 0, lunge: 0, hurt: 0, speed: 0, headYaw: 0, alert: 0 },
+    anim: { wind: 0, lunge: 0, hurt: 0, speed: 0, headYaw: 0, alert: 0, spit: 0 },
+    aim: null, // (a Spitter: where it's about to spit)
   };
 }
 
@@ -368,9 +444,10 @@ export function resetGloom(G) {
   for (const c of G.list) {
     if (c.dead) continue;
     const p0 = c.def.patrol[0];
-    const y = groundHeight(p0.x, p0.z);
-    Object.assign(c, { x: p0.x, z: p0.z, y, px: p0.x, pz: p0.z, py: y, pyaw: c.yaw, vx: 0, vz: 0, hp: c.K.hp, state: 'patrol', t: 0, pi: 0, spot: 0, guess: null, seen: null, stagger: 0, token: false, waitT: 0 });
+    const y = homeY(p0);
+    Object.assign(c, { x: p0.x, z: p0.z, y, px: p0.x, pz: p0.z, py: y, pyaw: c.yaw, vx: 0, vy: 0, vz: 0, hp: c.K.hp, state: 'patrol', t: 0, pi: 0, spot: 0, guess: null, seen: null, stagger: 0, token: false, waitT: 0, aim: null });
   }
+  G.orbs.length = 0;
   for (const camp of G.camps) {
     camp.inUse = 0;
     camp.unbind = 0;
@@ -497,7 +574,8 @@ function damage(G, c, p, dmg, push, dirx, dirz, kind, from) {
   }
   // mid wind-up it's braced: light swings and stones still hurt, but only a heavy hit
   // (the third swing, a light burst) knocks it out of it
-  if (c.state === 'windup' && (kind === 'stone' || (kind === 'swing' && push < 7))) {
+  // (a Spitter is never braced: a stone always knocks it reeling)
+  if (c.state === 'windup' && !c.K.fly && (kind === 'stone' || (kind === 'swing' && push < 7))) {
     c.anim.hurt = 0.6;
     return;
   }
@@ -508,7 +586,8 @@ function damage(G, c, p, dmg, push, dirx, dirz, kind, from) {
   }
   c.vx = dirx * push;
   c.vz = dirz * push;
-  c.stagger = kind === 'stone' ? 0.15 : c.K.stagger * (push > 7 ? 1.7 : 1);
+  c.stagger = c.K.fly ? c.K.stagger : kind === 'stone' ? 0.15 : c.K.stagger * (push > 7 ? 1.7 : 1);
+  c.aim = null;
   c.state = 'hurt';
   c.t = 0;
   c.anim.hurt = 1;
@@ -548,7 +627,7 @@ function applyStrikes(G, p, cb) {
         const dx = c.x - k.x;
         const dz = c.z - k.z;
         const d = Math.hypot(dx, dz);
-        if (d - c.K.r > k.reach || Math.abs(c.y + 0.4 - (k.y + 0.9)) > 1.6) continue;
+        if (d - c.K.r > k.reach || Math.abs(c.y + c.K.mid - 0.05 - (k.y + 0.9)) > 1.6) continue;
         const ang = Math.abs(wrap(Math.atan2(-dx, -dz) - k.yaw));
         if (d > 0.6 && ang > k.arc / 2 + Math.atan2(c.K.r, d)) continue;
         damage(G, c, p, k.dmg, k.push, dx / (d || 1), dz / (d || 1), 'swing');
@@ -564,16 +643,48 @@ function applyStrikes(G, p, cb) {
       }
     }
   }
+  // a swing bats an orb back at whoever spat it; a burst pops every orb round you
+  for (const k of p.strikes) {
+    if (k.kind !== 'swing' && k.kind !== 'burst') continue;
+    for (const o of G.orbs) {
+      if (o.gone) continue;
+      const dx = o.x - k.x;
+      const dz = o.z - k.z;
+      const d = Math.hypot(dx, dz);
+      if (k.kind === 'swing') {
+        if (d > k.reach + 0.4 || Math.abs(o.y - (k.y + 1.1)) > 1.3) continue;
+        if (d > 0.6 && Math.abs(wrap(Math.atan2(-dx, -dz) - k.yaw)) > k.arc / 2 + 0.3) continue;
+      } else if (d > k.r || Math.abs(o.y - k.y - 1) > 2.5) continue;
+      const by = k.kind === 'swing' && !o.back && G.list.find((c) => c.id === o.from && !c.dead);
+      if (by) {
+        // back the way it came, straight at its mouth (a little faster)
+        const ax = by.x - o.x;
+        const ay = by.y + by.K.mid - o.y;
+        const az = by.z - o.z;
+        const al = Math.hypot(ax, ay, az) || 1;
+        const sp = GLOOM.spitter.spit.speed * 1.5;
+        o.vx = (ax / al) * sp;
+        o.vy = (ay / al) * sp;
+        o.vz = (az / al) * sp;
+        o.back = true;
+        o.t = 0;
+        G.events.push({ type: 'orbBat', x: o.x, y: o.y, z: o.z });
+        continue;
+      }
+      o.gone = true;
+      G.events.push({ type: 'orbPop', x: o.x, y: o.y, z: o.z, batted: true });
+    }
+  }
   // flying stones that hit a creature
   if (cb) {
     for (const s of cb.stones) {
       if (s.rest || s.hitGloom || s.t > 3) continue;
       for (const c of G.list) {
         if (c.dead || !c.camp.active) continue;
-        if ((s.x - c.x) ** 2 + (s.y - c.y - 0.45) ** 2 + (s.z - c.z) ** 2 > (c.K.r + 0.1) ** 2) continue;
+        if ((s.x - c.x) ** 2 + (s.y - c.y - c.K.mid) ** 2 + (s.z - c.z) ** 2 > (c.K.r + 0.1) ** 2) continue;
         s.hitGloom = true;
         const sp = Math.hypot(s.vx, s.vz) || 1;
-        damage(G, c, p, 4, 2, s.vx / sp, s.vz / sp, 'stone', { x: s.ox, z: s.oz });
+        damage(G, c, p, c.K.stoneDmg, 2, s.vx / sp, s.vz / sp, 'stone', { x: s.ox, z: s.oz });
         s.vx *= -0.25;
         s.vz *= -0.25;
         break;
@@ -696,10 +807,10 @@ function separate(world, G, p) {
   const L2 = G.list;
   for (let i = 0; i < L2.length; i++) {
     const a = L2[i];
-    if (a.dead || !a.camp.active) continue;
+    if (a.dead || !a.camp.active || a.K.fly) continue; // (flyers float over it all)
     for (let j = i + 1; j < L2.length; j++) {
       const b = L2[j];
-      if (b.dead || !b.camp.active || Math.abs(a.y - b.y) > 1.5) continue;
+      if (b.dead || !b.camp.active || b.K.fly || Math.abs(a.y - b.y) > 1.5) continue;
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const d = Math.hypot(dx, dz);
@@ -724,6 +835,371 @@ function reachable(seen, c) {
   // right above it on a ledge
   if (seen.y - c.y > 2.2 && Math.hypot(seen.x - c.x, seen.z - c.z) < 6) return false;
   return seen.y - groundHeight(seen.x, seen.z) < 1.1;
+}
+
+// ---------------------------------------------------------------
+//  Flyers (the Gloom Spitter)
+// ---------------------------------------------------------------
+// float toward (tx, ty, tz) at up to `speed`: never into the ground (it rises over a slope; a wall
+// ahead stops it), never out of its patch
+function flyMove(world, c, dt, tx, ty, tz, speed) {
+  const K = c.K;
+  let wx = 0;
+  let wz = 0;
+  let wy = 0;
+  if (tx !== null) {
+    const dx = tx - c.x;
+    const dz = tz - c.z;
+    const d = Math.hypot(dx, dz);
+    const s = Math.min(speed, d * 1.5); // (eases in as it arrives)
+    if (d > 1e-4) {
+      wx = (dx / d) * s;
+      wz = (dz / d) * s;
+    }
+    wy = clamp((ty - c.y) * 1.5, c.state === 'hurt' ? -K.drop : -K.climb, K.climb);
+  }
+  const k = 1 - Math.exp(-dt * (c.state === 'hurt' ? 2.5 : c.state === 'windup' ? 9 : K.accel));
+  c.vx += (wx - c.vx) * k;
+  c.vz += (wz - c.vz) * k;
+  c.vy += (wy - c.vy) * (c.state === 'hurt' ? 1 - Math.exp(-dt * 8) : k);
+  let nx = c.x + c.vx * dt;
+  let nz = c.z + c.vz * dt;
+  let ny = c.y + c.vy * dt;
+  const low = c.state === 'hurt' ? 0.7 : 1.1; // (how close to the ground it'll go)
+  const g1 = groundHeight(nx, nz);
+  if (ny < g1 + low) {
+    // the ground rises ahead: a gentle slope it floats up; a wall (more than it can climb this step) stops it
+    if (g1 + low - c.y > K.climb * dt * 2 + 0.02) {
+      nx = c.x;
+      nz = c.z;
+      c.vx *= 0.5;
+      c.vz *= 0.5;
+    }
+    ny = Math.max(ny, Math.min(groundHeight(nx, nz) + low, c.y + K.climb * dt * 2));
+    c.vy = Math.max(c.vy, 0);
+  }
+  // trunks, tall rocks: pushed out sideways (at its own height; a bit at a time, never a jump)
+  if (world.trunks) {
+    for (const t of world.trunks(nx, nz)) {
+      const d = Math.min(propPush(t, nx, nz, ny + K.mid, K.r, _o), 0.12);
+      if (d <= 0) continue;
+      // dropping onto a rock / stump from above: it settles on top
+      if (c.y + K.mid >= t.top - 0.25) ny = Math.max(ny, t.top - K.mid);
+      else {
+        nx += _o.nx * d;
+        nz += _o.nz * d;
+      }
+    }
+  }
+  // blocks: pushed out sideways (it never sits inside a ruin)
+  for (const b of world.boxes) {
+    if (ny + K.mid * 2 < b.y - b.hy || ny > b.y + b.hy) continue;
+    const dx = nx - b.x;
+    const dz = nz - b.z;
+    if (dx * dx + dz * dz > (b.r + K.r) ** 2) continue;
+    const lx = dx * b.cos - dz * b.sin;
+    const lz = dx * b.sin + dz * b.cos;
+    const px = b.hx + K.r - Math.abs(lx);
+    const pz = b.hz + K.r - Math.abs(lz);
+    if (px <= 0 || pz <= 0) continue;
+    // coming down onto its top: it settles there (no sideways jump)
+    if (c.y >= b.y + b.hy - 0.3) {
+      ny = b.y + b.hy + 0.02;
+      continue;
+    }
+    let ox = lx;
+    let oz = lz;
+    if (px < pz) ox += Math.sign(lx || 1) * px;
+    else oz += Math.sign(lz || 1) * pz;
+    nx = b.x + ox * b.cos + oz * b.sin;
+    nz = b.z - ox * b.sin + oz * b.cos;
+  }
+  // its patch
+  const camp = c.camp;
+  const hx = nx - camp.x;
+  const hz = nz - camp.z;
+  const hd = Math.hypot(hx, hz);
+  if (hd > camp.leash + 2) {
+    nx = camp.x + (hx / hd) * (camp.leash + 2);
+    nz = camp.z + (hz / hd) * (camp.leash + 2);
+  }
+  c.x = nx;
+  c.y = Math.max(ny, groundHeight(nx, nz) + 0.4);
+  c.z = nz;
+  c.anim.speed = Math.hypot(c.vx, c.vz);
+}
+
+// the highest thing to land on under (x, y, z): the ground, a block top, a rock / stump top
+function floorUnder(world, x, z, y) {
+  let h = groundHeight(x, z);
+  for (const b of world.boxes) {
+    const top = b.y + b.hy;
+    if (top > y + 0.05 || top <= h) continue;
+    const dx = x - b.x;
+    const dz = z - b.z;
+    if (Math.abs(dx * b.cos - dz * b.sin) < b.hx && Math.abs(dx * b.sin + dz * b.cos) < b.hz) h = top;
+  }
+  if (world.trunks) for (const t of world.trunks(x, z)) if (t.top <= y + 0.05 && t.top > h && propPush(t, x, z, t.top - 0.05, 0.05, _o) > 0) h = t.top;
+  return h;
+}
+
+// one step of a Spitter's mind; returns how tense things are (0..1)
+function stepFlyer(world, G, c, p, dt, dxp, dzp, dp, fromHome, youFromHome) {
+  const K = c.K;
+  const S = K.spit;
+  const camp = c.camp;
+  let tension = 0;
+  let to = null; // where it's floating to { x, y, z }
+  let speed = 0;
+  let face = null;
+  const hoverAt = (x, z, over) => Math.max(over, groundHeight(x, z) + 1.6);
+  switch (c.state) {
+    case 'patrol': {
+      const pt = c.def.patrol[c.pi % c.def.patrol.length];
+      const d = Math.hypot(pt.x - c.x, pt.z - c.z);
+      if (pt.pass && d < 1.5) c.pi++;
+      else if (d < 0.9) {
+        c.wait += dt;
+        c.look = Math.sin(c.wait * 1.1) * 0.7;
+        if (pt.face !== undefined) face = pt.face;
+        to = pt;
+        speed = 0.3;
+        if (c.wait > (pt.wait ?? 2)) {
+          c.wait = 0;
+          c.pi++;
+        }
+      } else {
+        to = pt;
+        speed = K.walk;
+        c.look = 0;
+      }
+      if (c.spot > 0) c.spot = Math.max(0, c.spot - dt * 0.05);
+      break;
+    }
+    case 'suspect':
+      if (c.guess) face = Math.atan2(-(c.guess.x - c.x), -(c.guess.z - c.z));
+      if (c.t > 0.9) {
+        c.state = 'investigate';
+        c.t = 0;
+        c.stuckT = 0;
+      }
+      break;
+    case 'investigate': {
+      if (c.anim.speed < 0.3 && c.t > 1) c.stuckT += dt;
+      else c.stuckT = 0;
+      const g = c.guess;
+      if (!g || Math.hypot(g.x - c.x, g.z - c.z) < 2 || c.t > 10 || c.stuckT > 2.5) {
+        c.state = 'search';
+        c.t = 0;
+        c.stuckT = 0;
+      } else {
+        // (it looks from a little way off and up: it doesn't need to get close)
+        to = { x: g.x, y: hoverAt(g.x, g.z, c.y), z: g.z };
+        speed = K.walk * 1.6;
+      }
+      break;
+    }
+    case 'search':
+      c.look = Math.sin(c.t * 1.8) * 1.2;
+      if (c.t > 3) {
+        c.state = 'return';
+        c.t = 0;
+        c.guess = null;
+      }
+      break;
+    case 'return': {
+      const pt = c.def.patrol[0];
+      if (Math.hypot(pt.x - c.x, pt.z - c.z) < 1.5 && Math.abs(pt.y - c.y) < 1.5) {
+        c.state = 'patrol';
+        c.pi = 0;
+        c.t = 0;
+      } else {
+        to = pt;
+        speed = K.run * 0.6;
+      }
+      c.hp = Math.min(K.hp, c.hp + dt * 3);
+      break;
+    }
+    case 'chase': {
+      tension = 1 - clamp((dp - 10) / 30, 0, 1);
+      if (c.vis > 0) c.lostT = 0;
+      else c.lostT += dt;
+      if (c.lostT > GLOOM.lost + 1) {
+        c.state = c.seen ? 'investigate' : 'search';
+        c.t = 0;
+        c.spot = 0.6;
+        c.guess = c.seen ? { x: c.seen.x, z: c.seen.z, t: c.seen.t } : null;
+        break;
+      }
+      if (fromHome > camp.leash + 1 || youFromHome > camp.leash + 8) {
+        c.state = 'return';
+        c.t = 0;
+        c.spot = 0.5;
+        break;
+      }
+      const g = c.seen;
+      if (!g) break;
+      // keep its distance, drifting round you (lost sight of you? come round the other way)
+      const dx = c.x - g.x;
+      const dz = c.z - g.z;
+      const d = Math.hypot(dx, dz) || 1;
+      if (c.vis === 0 && c.lostT > 0.6 && c.t > 1.5) {
+        c.side = -c.side;
+        c.t = 0;
+      }
+      const want = clamp(d, K.keep[0] + 1, K.keep[1] - 1);
+      let a = Math.atan2(dx, dz) + c.side * (d < K.keep[1] + 2 ? 0.35 : 0);
+      let tx = 0;
+      let tz = 0;
+      let ty = 0;
+      // (not up over a steep bank, high above you: further round, where the ground is low)
+      for (let i = 0; i < 5; i++, a += c.side * 0.6) {
+        tx = g.x + Math.sin(a) * want;
+        tz = g.z + Math.cos(a) * want;
+        ty = hoverAt(tx, tz, g.y + K.hover);
+        if (ty < g.y + K.hover + 2.5) break;
+      }
+      to = { x: tx, y: ty, z: tz };
+      speed = d < K.keep[0] ? K.run : d > K.keep[1] + 3 ? K.run : K.walk * 1.2;
+      face = Math.atan2(-(g.x - c.x), -(g.z - c.z));
+      // spit (when it can see you, and you're in range)
+      const d3 = Math.hypot(dxp, p.pos.y + 1 - c.y - K.mid, dzp);
+      if (c.vis > 0 && d3 < S.range && G.time > c.coolUntil && p.state !== 'down') {
+        c.state = 'windup';
+        c.t = 0;
+        c.aim = { x: p.pos.x, y: p.pos.y + 1, z: p.pos.z };
+        G.events.push({ type: 'spitWindup', id: c.id, x: c.x, y: c.y + K.mid, z: c.z });
+      }
+      break;
+    }
+    case 'windup': {
+      tension = 1;
+      // it swells up; tracks you (while it can see you) until the aim locks
+      if (c.t < S.wind - S.lock && c.vis > 0) c.aim = { x: p.pos.x, y: p.pos.y + 1, z: p.pos.z };
+      c.anim.wind = c.t / S.wind;
+      if (c.aim) face = Math.atan2(-(c.aim.x - c.x), -(c.aim.z - c.z));
+      to = { x: c.x, y: c.y, z: c.z };
+      speed = 0;
+      if (c.t >= S.wind) {
+        // spit: from its mouth, straight at where it aimed
+        const fx = -Math.sin(c.yaw);
+        const fz = -Math.cos(c.yaw);
+        const ox = c.x + fx * (K.r + 0.15);
+        const oy = c.y + K.mid - 0.1;
+        const oz = c.z + fz * (K.r + 0.15);
+        const ax = c.aim.x - ox;
+        const ay = c.aim.y - oy;
+        const az = c.aim.z - oz;
+        const al = Math.hypot(ax, ay, az) || 1;
+        G.orbs.push({ x: ox, y: oy, z: oz, vx: (ax / al) * S.speed, vy: (ay / al) * S.speed, vz: (az / al) * S.speed, t: 0, id: G.nextOrb++, gone: false, from: c.id, back: false });
+        G.events.push({ type: 'spit', id: c.id, x: ox, y: oy, z: oz });
+        c.anim.wind = 0;
+        c.anim.spit = 1;
+        c.vx -= fx * 1.5; // (a little kick back)
+        c.vz -= fz * 1.5;
+        c.state = 'recover';
+        c.t = 0;
+        c.aim = null;
+      }
+      break;
+    }
+    case 'recover':
+      if (c.t >= S.recover) {
+        c.coolUntil = G.time + S.cool + G.rand() * 0.6;
+        c.state = 'chase';
+        c.t = 0;
+      }
+      break;
+    case 'hurt':
+      // reeling: it sinks (the staff can reach it now) and drifts with the knock
+      c.anim.wind = 0;
+      c.vx *= Math.exp(-dt * 2);
+      c.vz *= Math.exp(-dt * 2);
+      to = { x: c.x + c.vx * 0.3, y: groundHeight(c.x, c.z) + 0.7, z: c.z + c.vz * 0.3 };
+      speed = Math.hypot(c.vx, c.vz);
+      if (c.t >= c.stagger) {
+        c.state = c.spot >= 1 ? 'chase' : 'suspect';
+        c.t = 0;
+        c.coolUntil = Math.max(c.coolUntil, G.time + 0.6);
+      }
+      break;
+    default:
+  }
+  c.anim.spit = Math.max(0, c.anim.spit - dt * 3);
+  c.anim.hurt = Math.max(0, c.anim.hurt - dt * 3);
+  c.anim.alert += ((c.spot >= 1 ? 1 : 0) - c.anim.alert) * (1 - Math.exp(-dt * 6));
+  // turning: toward where it looks, else where it floats
+  if (face !== null) c.yawWant = face;
+  else if (to && Math.hypot(to.x - c.x, to.z - c.z) > 0.5) c.yawWant = Math.atan2(-(to.x - c.x), -(to.z - c.z));
+  const turn = c.state === 'windup' && c.t > S.wind - S.lock ? 0 : 4;
+  if (turn) c.yaw += wrap(c.yawWant - c.yaw) * (1 - Math.exp(-dt * turn));
+  c.anim.headYaw = c.look || 0;
+  if (c.state === 'hurt') flyMove(world, c, dt, to.x, to.y, to.z, Math.max(speed, 0.5));
+  else if (to) flyMove(world, c, dt, to.x, to.y, to.z, speed);
+  else flyMove(world, c, dt, null, 0, 0, 0);
+  return tension;
+}
+
+// the Spitter's orbs: straight on, through the air; they pop on the ground, a wall or you
+function stepOrbs(world, G, p, dt) {
+  const S = GLOOM.spitter.spit;
+  for (const o of G.orbs) {
+    if (o.gone) continue;
+    o.t += dt;
+    for (let i = 0; i < 3 && !o.gone; i++) {
+      o.x += (o.vx * dt) / 3;
+      o.y += (o.vy * dt) / 3;
+      o.z += (o.vz * dt) / 3;
+      // batted back: it hits a gloom creature instead
+      if (o.back) {
+        for (const c of G.list) {
+          if (c.dead || (o.x - c.x) ** 2 + (o.y - c.y - c.K.mid) ** 2 + (o.z - c.z) ** 2 > (c.K.r + S.r + 0.1) ** 2) continue;
+          o.gone = true;
+          const sp = Math.hypot(o.vx, o.vz) || 1;
+          damage(G, c, p, c.K.stoneDmg, 2, o.vx / sp, o.vz / sp, 'stone', { x: p.pos.x, z: p.pos.z });
+          G.events.push({ type: 'orbPop', x: o.x, y: o.y, z: o.z, hitGloom: true });
+          break;
+        }
+        if (o.gone) break;
+      }
+      // you (a capsule from your knees to your head) — a dodge roll goes right through it
+      const cy = clamp(o.y, p.pos.y + 0.3, p.pos.y + 1.6);
+      if (!o.back && p.state !== 'down' && p.time >= p.safeUntil && (o.x - p.pos.x) ** 2 + (o.y - cy) ** 2 + (o.z - p.pos.z) ** 2 < (0.36 + S.r) ** 2) {
+        o.gone = true;
+        if (hurt(p, S.dmg, 'gloom')) {
+          const sp = Math.hypot(o.vx, o.vz) || 1;
+          if (p.state === 'ground' || p.state === 'air') {
+            p.vel.x += (o.vx / sp) * 2.5;
+            p.vel.z += (o.vz / sp) * 2.5;
+          }
+          if (p.state === 'ground' && (!p.act || p.act.kind !== 'roll')) {
+            if (p.act && p.act.kind === 'charge') p.events.push({ type: 'chargeStop' });
+            p.act = { kind: 'hit', t: 0, dur: TUNING.combat.hit.dur, vx: 0, vz: 0, face: null, turn: 14 };
+          }
+          G.events.push({ type: 'orbHit', x: o.x, y: o.y, z: o.z });
+        }
+        break;
+      }
+      // the ground, a block
+      let hit = o.y < groundHeight(o.x, o.z) + 0.05;
+      if (!hit) {
+        for (const b of world.boxes) {
+          const dx = o.x - b.x;
+          const dz = o.z - b.z;
+          if (Math.abs(dx) > b.r || Math.abs(dz) > b.r || Math.abs(o.y - b.y) > b.hy) continue;
+          if (Math.abs(dx * b.cos - dz * b.sin) < b.hx && Math.abs(dx * b.sin + dz * b.cos) < b.hz) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (hit || o.t > S.life) {
+        o.gone = true;
+        G.events.push({ type: 'orbPop', x: o.x, y: o.y, z: o.z });
+      }
+    }
+  }
+  for (let i = G.orbs.length - 1; i >= 0; i--) if (G.orbs[i].gone) G.orbs.splice(i, 1);
 }
 
 // ---------------------------------------------------------------
@@ -770,6 +1246,7 @@ export function stepGloom(world, G, p, dt, cb) {
     if (c.dead) {
       c.t += dt;
       c.fade = Math.min(1, c.t / 1.2);
+      if (c.K.fly) c.y = Math.max(floorUnder(world, c.x, c.z, c.y) + 0.2, c.y - dt * (1 + c.t * 6)); // (a popped Spitter drops)
       c.alive = c.fade < 1;
       continue;
     }
@@ -820,6 +1297,12 @@ export function stepGloom(world, G, p, dt, cb) {
       }
     }
 
+    // a Spitter has a mind of its own (it flies)
+    if (K.fly) {
+      tension = Math.max(tension, stepFlyer(world, G, c, p, dt, dxp, dzp, dp, fromHome, youFromHome));
+      continue;
+    }
+
     // ---- what to do ----
     let speed = 0;
     let target = null;
@@ -856,6 +1339,13 @@ export function stepGloom(world, G, p, dt, cb) {
           target = pt;
           speed = K.walk;
           c.look = 0;
+          // (blocked on the way? on to the next point)
+          if (c.anim.speed < 0.3) c.patStuck += dt;
+          else c.patStuck = 0;
+          if (c.patStuck > 3) {
+            c.patStuck = 0;
+            c.pi++;
+          }
         }
         if (c.spot > 0) c.spot = Math.max(0, c.spot - dt * 0.05);
         break;
@@ -1065,6 +1555,7 @@ export function stepGloom(world, G, p, dt, cb) {
     }
   }
   separate(world, G, p);
+  stepOrbs(world, G, p, dt);
   G.tension = tension;
   p.aimHelp = help ? { x: help.x, z: help.z } : null;
   // dissolved ones are gone for good

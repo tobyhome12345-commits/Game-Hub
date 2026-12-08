@@ -370,6 +370,8 @@ function handleGloom() {
     if (e.type === 'gloomAlert') tip('alert', 'It saw you! Fight it with the Dawnstaff, or run: gloom creatures can\'t climb or swim.');
     if (e.type === 'gloomSuspect') tip('suspect', 'A "?" means it heard or glimpsed something. Crouch (C) and keep still in tall plants…');
     if (e.type === 'gloomWindup') tip('windup', 'When it crouches back, it\'s about to lunge: dodge roll (Q) to the side!');
+    if (e.type === 'spitWindup') tip('spit', 'A Spitter swells up before it spits: hold R and throw a stone to knock it out of the air!');
+    if (e.type === 'orbHit' || e.type === 'spit') tip('orb', 'Dodge roll (Q) through its orbs, or swing your staff just as one arrives to bat it straight back!', e.type === 'spit' ? 5500 : 0);
     if (e.type === 'gloomDead') saveGloom();
     if (e.type === 'unbindStop' && e.seen) nag('Spotted! The seal closes up again.');
     if (e.type === 'sealBroken') {

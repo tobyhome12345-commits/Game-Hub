@@ -340,6 +340,36 @@ export function createAudio() {
           burst({ freq: 600, q: 0.6, dur: 1.1, gain: 0.12 * k, attack: 0.05, sweep: 0.25 });
           break;
         }
+        // ---- the Spitter ----
+        case 'spitWindup': {
+          // a wet, rising gurgle as it swells up
+          const k = near(e, p, 35);
+          burst({ type: 'bandpass', freq: 300, q: 3, dur: 0.65, gain: 0.16 * k, attack: 0.4, sweep: 3.2 });
+          tone({ freq: 150, to: 330, type: 'triangle', dur: 0.62, gain: 0.05 * k, attack: 0.3 });
+          break;
+        }
+        case 'spit': {
+          // "ptoo!": a pop + a hiss
+          const k = near(e, p, 35);
+          tone({ freq: 520, to: 140, type: 'sine', dur: 0.14, gain: 0.16 * k });
+          burst({ freq: 2400, q: 1.2, dur: 0.18, gain: 0.09 * k, sweep: 0.4, delay: 0.02 });
+          break;
+        }
+        case 'orbHit':
+          // a fizzing splash on you
+          burst({ freq: 1600, q: 0.7, dur: 0.35, gain: 0.16, sweep: 0.4 });
+          tone({ freq: 260, to: 90, type: 'triangle', dur: 0.22, gain: 0.14 });
+          break;
+        case 'orbPop': {
+          const k = near(e, p, 30);
+          burst({ freq: e.batted ? 3000 : 1900, q: 1.5, dur: 0.14, gain: (e.batted ? 0.12 : 0.06) * k, sweep: 0.6 });
+          break;
+        }
+        case 'orbBat':
+          // the staff smacks it straight back: a bright "tock" + a rising zing
+          tone({ freq: 880, to: 660, type: 'triangle', dur: 0.1, gain: 0.14 });
+          tone({ freq: 700, to: 1800, type: 'sine', dur: 0.28, gain: 0.06, delay: 0.03 });
+          break;
         case 'unbindStart':
           tone({ freq: 392, to: 523, type: 'sine', dur: 0.6, gain: 0.05, attack: 0.1 });
           break;

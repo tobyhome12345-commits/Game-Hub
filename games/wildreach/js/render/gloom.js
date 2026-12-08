@@ -20,7 +20,8 @@
 import {
   Group, Bone, Skeleton, SkinnedMesh, BufferGeometry, Float32BufferAttribute, Uint16BufferAttribute, MeshStandardMaterial,
   SphereGeometry, CylinderGeometry, ConeGeometry, Vector3, Quaternion, Color, Sphere, Points, ShaderMaterial, BufferAttribute,
-  CatmullRomCurve3, Mesh, AdditiveBlending, NormalBlending, FrontSide,
+  CatmullRomCurve3, Mesh, AdditiveBlending, NormalBlending, FrontSide, LatheGeometry, Vector2, InstancedMesh, DynamicDrawUsage,
+  Matrix4,
 } from 'three';
 import { groundHeight } from '../core/terrain.js';
 
@@ -71,7 +72,8 @@ const C = {
   mouth: new Color('#9a4dff'),
 };
 
-function buildGeometry() {
+// the shape helpers, for any skeleton (BI: bone name -> index)
+function makeBuilder(BI) {
   const pos = [];
   const nor = [];
   const col = [];
@@ -178,6 +180,22 @@ function buildGeometry() {
     const D = new Vector3(...dir).normalize();
     return (x, y, z, out) => out.copy(from).lerp(to, smooth(0.4, 1, ((x - base[0]) * D.x + (y - base[1]) * D.y + (z - base[2]) * D.z) / len));
   };
+  function done() {
+    const g = new BufferGeometry();
+    g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new Float32BufferAttribute(nor, 3));
+    g.setAttribute('color', new Float32BufferAttribute(col, 3));
+    g.setAttribute('glow', new Float32BufferAttribute(glo, 1));
+    g.setAttribute('skinIndex', new Uint16BufferAttribute(si, 4));
+    g.setAttribute('skinWeight', new Float32BufferAttribute(sw, 4));
+    g.setIndex(idx);
+    return g;
+  }
+  return { add, blend, limb, tube, blob, spike, tipGlow, tipCol, done };
+}
+
+function buildGeometry() {
+  const { add, blend, limb, tube, blob, spike, tipGlow, tipCol, done } = makeBuilder(BI);
 
   // ---- the body: one lofted shape from the tail root to the shoulders ----
   {
@@ -317,16 +335,7 @@ function buildGeometry() {
     const dir = [s * 0.5, 0.4, 1];
     add(spike(base, dir, 0.16, 0.025, 4), tipCol(base, dir, 0.16, C.mane, C.tip), 'tail2', tipGlow(base, dir, 0.16, 0.3));
   }
-
-  const g = new BufferGeometry();
-  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new Float32BufferAttribute(nor, 3));
-  g.setAttribute('color', new Float32BufferAttribute(col, 3));
-  g.setAttribute('glow', new Float32BufferAttribute(glo, 1));
-  g.setAttribute('skinIndex', new Uint16BufferAttribute(si, 4));
-  g.setAttribute('skinWeight', new Float32BufferAttribute(sw, 4));
-  g.setIndex(idx);
-  return g;
+  return done();
 }
 
 // ---------------------------------------------------------------
@@ -400,7 +409,7 @@ function makeGloomling() {
   for (const name of BONES) rest[name] = bones[name].position.clone();
   const root = new Group();
   root.add(mesh);
-  return { root, mesh, mat, bones, rest, phase: Math.random() * 6, wind: 0, lunge: 0, hurt: 0, alert: 0, run: 0, amp: 0, pitch: 0, head: 0, tilt: 0, dead: 0, t: Math.random() * 10 };
+  return { kind: 'gloomling', root, mesh, mat, bones, rest, phase: Math.random() * 6, wind: 0, lunge: 0, hurt: 0, alert: 0, run: 0, amp: 0, pitch: 0, head: 0, tilt: 0, dead: 0, t: Math.random() * 10 };
 }
 
 function pose(v, c, dt, alpha) {
@@ -538,6 +547,215 @@ function pose(v, c, dt, alpha) {
   u.uFade.value = c.dead ? smooth(0.15, 1, c.fade) : 0;
   u.uRim.value = 1 + 0.6 * w;
   v.mesh.castShadow = !c.dead;
+}
+
+
+// ---------------------------------------------------------------
+//  The Gloom Spitter: a floating jelly (one skinned mesh, 11 bones)
+// ---------------------------------------------------------------
+//  A soft violet bell with a crown of smoky spikes, three eyes and a
+//  glowing funnel mouth in front, four tendrils trailing below. It
+//  pulses as it swims through the air, swells up before it spits and
+//  tumbles when a stone knocks it out of the air.
+const SP_BONES = ['root', 'bell', 'mouth', 'tA1', 'tA2', 'tB1', 'tB2', 'tC1', 'tC2', 'tD1', 'tD2'];
+const SP_PARENT = { bell: 'root', mouth: 'root', tA1: 'root', tA2: 'tA1', tB1: 'root', tB2: 'tB1', tC1: 'root', tC2: 'tC1', tD1: 'root', tD2: 'tD1' };
+// the four tendrils: [x, z] round the rim
+const SP_T = [['tA', -1, -1], ['tB', 1, -1], ['tC', -1, 1], ['tD', 1, 1]];
+const SP_J = { root: [0, 0.35, 0], bell: [0, 0.5, 0], mouth: [0, 0.32, -0.38] };
+for (const [n, sx, sz] of SP_T) {
+  SP_J[`${n}1`] = [sx * 0.2, 0.17, sz * 0.2];
+  SP_J[`${n}2`] = [sx * 0.23, -0.18, sz * 0.23];
+}
+const SP_BI = Object.fromEntries(SP_BONES.map((b, i) => [b, i]));
+const SC = {
+  bell: new Color('#1c1329'),
+  under: new Color('#2c1b45'),
+  vein: new Color('#8a55e0'),
+  spike: new Color('#120c1a'),
+  tendril: new Color('#191126'),
+};
+
+function buildSpitter() {
+  const { add, blend, tube, blob, spike, tipGlow, tipCol, done } = makeBuilder(SP_BI);
+  // the bell: a lathed dome, a lip round the rim, the soft underside going in to the middle
+  const prof = [[0.001, 0.75], [0.17, 0.73], [0.31, 0.67], [0.41, 0.57], [0.47, 0.45], [0.48, 0.33], [0.45, 0.22], [0.4, 0.15], [0.33, 0.13], [0.22, 0.17], [0.1, 0.2], [0.001, 0.21]];
+  const pts = prof.map(([r, y]) => new Vector2(r, y));
+  const bell = new LatheGeometry(pts, 18);
+  // glowing veins running down the bell, brightest at the rim
+  const vein = (x, y, z) => {
+    const a = Math.atan2(x, z);
+    const v = Math.pow(Math.abs(Math.cos(a * 3.5 + y * 2.0)), 16);
+    return 0.38 * v * smooth(0.72, 0.3, y) + 0.32 * smooth(0.2, 0.15, y) * smooth(0.1, 0.16, y);
+  };
+  add(bell, (x, y, z, out) => out.copy(SC.bell).lerp(SC.under, smooth(0.25, 0.14, y)).lerp(SC.vein, vein(x, y, z) * 0.8), (x, y) => blend('root', 'bell', smooth(0.3, 0.48, y)), vein);
+  // a frilly skirt round the rim (soft and jelly-like)
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + 0.31;
+    const base = [Math.sin(a) * 0.39, 0.17, Math.cos(a) * 0.39];
+    const dir = [Math.sin(a) * 0.35, -1, Math.cos(a) * 0.35];
+    const len = i % 2 ? 0.2 : 0.26;
+    add(spike(base, dir, len, 0.055, 4), tipCol(base, dir, len, SC.tendril, C.tip), 'root', tipGlow(base, dir, len, 0.45));
+  }
+  // a crown of smoky spikes on top
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 + 0.3;
+    const r = i % 2 ? 0.2 : 0.3;
+    const base = [Math.sin(a) * r, 0.74 - r * 0.25, Math.cos(a) * r];
+    const dir = [Math.sin(a) * 0.6, 1, Math.cos(a) * 0.6];
+    const len = i % 2 ? 0.2 : 0.15;
+    add(spike(base, dir, len, 0.05, 5), tipCol(base, dir, len, SC.spike, C.tip), 'bell', tipGlow(base, dir, len, 0.5));
+  }
+  // three eyes over the mouth
+  for (const [ex, ey, er] of [[-0.15, 0.47, 0.05], [0, 0.53, 0.06], [0.15, 0.47, 0.05]]) {
+    const ez = -Math.sqrt(Math.max(0, 0.47 * 0.47 - ex * ex)) + 0.03;
+    add(blob([ex, ey, ez], er, er * 0.8, er * 0.6, 8, 6), C.eye, 'bell', 1);
+  }
+  // the funnel mouth (the inside glows)
+  add(tube([0, 0.32, -0.3], [0, 0.3, -0.56], [0.13, 0.12, 0.1, 0.12]), (x, y, z, out) => out.copy(SC.bell).lerp(SC.under, smooth(-0.4, -0.56, z)), 'mouth', (x, y, z) => 0.3 * smooth(-0.5, -0.57, z));
+  add(blob([0, 0.3, -0.55], 0.075, 0.075, 0.03, 10, 6), C.mouth, 'mouth', 0.85); // (< 0.9: a violet throat, not a white one)
+  // four long, thin, wavy tendrils (two bones each), glowing tips
+  for (const [n, sx, sz] of SP_T) {
+    const a = SP_J[`${n}1`];
+    const b = SP_J[`${n}2`];
+    const m1 = [sx * 0.25, -0.02, sz * 0.25];
+    const m2 = [sx * 0.2, -0.45, sz * 0.2];
+    const tip = [sx * 0.26, -0.78, sz * 0.26];
+    const w1 = (x, y) => blend(`${n}1`, `${n}2`, smooth(-0.12, -0.24, y));
+    add(tube(a, m1, [0.045, 0.04, 0.038], 7), SC.tendril, w1);
+    add(tube(m1, b, [0.038, 0.034, 0.032], 7), SC.tendril, w1);
+    add(tube(b, m2, [0.032, 0.026, 0.022], 7), SC.tendril, `${n}2`);
+    add(tube(m2, tip, [0.022, 0.014, 0.006], 7), (x, y, z, out) => out.copy(SC.tendril).lerp(C.tip, smooth(-0.55, -0.78, y)), `${n}2`, (x, y) => 0.7 * smooth(-0.58, -0.8, y));
+  }
+  return done();
+}
+
+let SP_GEO = null;
+function makeSpitter() {
+  if (!SP_GEO) SP_GEO = buildSpitter();
+  const mat = gloomMaterial();
+  const mesh = new SkinnedMesh(SP_GEO, mat);
+  mesh.castShadow = true;
+  const bones = {};
+  const list = [];
+  for (const name of SP_BONES) {
+    const b = new Bone();
+    b.name = name;
+    const p = SP_J[name];
+    const q = SP_PARENT[name] ? SP_J[SP_PARENT[name]] : [0, 0, 0];
+    b.position.set(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+    bones[name] = b;
+    list.push(b);
+  }
+  for (const name of SP_BONES) if (SP_PARENT[name]) bones[SP_PARENT[name]].add(bones[name]);
+  mesh.add(bones.root);
+  mesh.updateMatrixWorld(true);
+  mesh.bind(new Skeleton(list));
+  mesh.boundingSphere = new Sphere(new Vector3(0, 0.2, 0), 1.3);
+  const rest = {};
+  for (const name of SP_BONES) rest[name] = bones[name].position.clone();
+  const root = new Group();
+  root.add(mesh);
+  return { kind: 'spitter', root, mesh, mat, bones, rest, wind: 0, spit: 0, hurt: 0, alert: 0, amp: 0, lean: 0, roll: 0, dead: 0, t: Math.random() * 10, lvx: 0, lvz: 0 };
+}
+
+function poseSpitter(v, c, dt, alpha) {
+  const B = v.bones;
+  const R = v.rest;
+  v.t += dt;
+  const t = v.t;
+  const x = c.px + (c.x - c.px) * alpha;
+  const z = c.pz + (c.z - c.pz) * alpha;
+  const y = c.py + (c.y - c.py) * alpha;
+  const yaw = c.pyaw + wrap(c.yaw - c.pyaw) * alpha;
+  // smoothed channels
+  v.amp += (clamp(c.anim.speed / 3, 0, 1) - v.amp) * ease(4, dt);
+  v.wind += ((c.state === 'windup' ? 1 : 0) - v.wind) * ease(c.state === 'windup' ? 6 : 16, dt);
+  v.spit = Math.max(v.spit - dt * 2.5, c.anim.spit);
+  v.hurt += ((c.state === 'hurt' ? 1 : 0) - v.hurt) * ease(c.state === 'hurt' ? 14 : 3, dt);
+  v.alert += (c.anim.alert - v.alert) * ease(5, dt);
+  v.dead = c.dead ? smooth(0, 0.8, c.fade) : 0;
+  // which way it drifts (in its own frame): it leans into it, the tendrils trail behind
+  const cs = Math.cos(yaw);
+  const sn = Math.sin(yaw);
+  const fwd = -(c.vx * sn + c.vz * cs); // along its facing (front = -z)
+  const side = c.vx * cs - c.vz * sn;
+  v.lvx += (side - v.lvx) * ease(4, dt);
+  v.lvz += (fwd - v.lvz) * ease(4, dt);
+  // a slow bob (it swims through the air), bigger when it's still
+  const bob = Math.sin(t * 1.7) * 0.06 * (1 - v.hurt) * (1 - v.dead);
+  v.root.position.set(x, y + bob, z);
+  v.root.rotation.set(0, yaw, 0);
+  // the whole body: leans into where it's going, rears back when it spits, tumbles when hit
+  const tumble = v.hurt * Math.sin(t * 9) * 0.45;
+  B.root.position.copy(R.root);
+  B.root.rotation.set(-0.12 * clamp(v.lvz / 3, -1, 1) + 0.45 * v.spit - 0.15 * v.wind + tumble * 0.6 + 1.1 * v.dead, 0, clamp(-v.lvx / 3, -1, 1) * 0.12 + tumble + 0.5 * v.dead);
+  // the pulse: the bell squeezes and opens (faster when it's after you), it swells up to spit
+  const rate = 2.6 + 1.6 * v.alert + 2.5 * v.hurt;
+  const pulse = Math.sin(t * rate);
+  const sw = v.wind * (1 + Math.sin(t * 40) * 0.04);
+  const bx = 1 + pulse * 0.06 + 0.22 * sw - 0.1 * v.spit;
+  const by = 1 - pulse * 0.05 + 0.12 * sw - 0.15 * v.spit;
+  B.bell.scale.set(bx, by, bx);
+  B.mouth.scale.setScalar(1 + 0.3 * sw - 0.25 * v.spit + 0.1 * pulse);
+  B.mouth.rotation.x = 0.25 * v.spit - 0.1 * sw;
+  // the tendrils: trail behind it, curl in with each pulse, flail when hit, go limp when it pops
+  for (const [n, sx, sz] of SP_T) {
+    const ph = t * rate - 0.9 + (sx + sz) * 0.4;
+    const curl = Math.sin(ph) * 0.22 * (1 - v.dead);
+    const trail = clamp(v.lvz / 3.4, -1, 1) * 0.5;
+    const trailSide = clamp(v.lvx / 3.4, -1, 1) * 0.45;
+    const flail = v.hurt * Math.sin(t * 13 + sx * 2 + sz) * 0.6;
+    // (x rotation > 0 swings a hanging tendril toward -z... back is +z, so trailing = negative)
+    B[`${n}1`].rotation.set(-sz * curl - trail + flail + 0.5 * v.wind * sz, 0, sx * curl - trailSide + flail * 0.5 - 0.4 * v.wind * sx);
+    B[`${n}2`].rotation.set(-sz * curl * 1.4 - trail * 0.8 + flail * 0.8 + 0.4 * v.dead, 0, sx * curl * 1.4 - trailSide * 0.8);
+  }
+  // the material
+  const u = v.mat.userData.u;
+  u.uEyes.value = 1 + 0.5 * v.alert + 1.1 * v.wind + 1.0 * v.spit - 0.9 * v.dead;
+  u.uHurt.value = Math.max(c.anim.hurt, 0) ** 2;
+  u.uFade.value = c.dead ? smooth(0.1, 1, c.fade) : 0;
+  u.uRim.value = 0.45 + 0.35 * v.wind; // (a big round bell: a softer rim than a Gloomling)
+  v.mesh.castShadow = !c.dead;
+}
+
+// ---------------------------------------------------------------
+//  Spit orbs (+ the flash when one pops): ONE instanced mesh
+// ---------------------------------------------------------------
+const ORBS = 16;
+function makeOrbs() {
+  const geo = new SphereGeometry(1, 14, 10);
+  const mat = new ShaderMaterial({
+    vertexShader: /* glsl */ `
+      varying vec3 vN; varying vec3 vV; varying vec3 vC;
+      void main() {
+        vC = instanceColor;
+        vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        vN = normalize(normalMatrix * mat3(instanceMatrix) * normal);
+        vV = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      varying vec3 vN; varying vec3 vV; varying vec3 vC;
+      void main() {
+        float f = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0);
+        // a hot pink-white core fading to a soft violet edge
+        vec3 col = mix(vec3(0.45, 0.12, 0.95), vec3(1.0, 0.7, 1.0), pow(f, 5.0));
+        gl_FragColor = vec4(col * vC * (0.08 + 0.85 * f * f), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+  });
+  const mesh = new InstancedMesh(geo, mat, ORBS);
+  mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+  mesh.setColorAt(0, new Color(0, 0, 0));
+  mesh.instanceColor.setUsage(DynamicDrawUsage);
+  mesh.count = 0;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 3;
+  return { mesh, last: new Map(), pops: [] };
 }
 
 // ---------------------------------------------------------------
@@ -765,10 +983,16 @@ export function createGloomView(G) {
   const group = new Group();
   group.name = 'gloom';
   const views = new Map(); // creature id -> view
-  const pool = [];
+  const pools = { gloomling: [], spitter: [] };
+  const MAKE = { gloomling: makeGloomling, spitter: makeSpitter };
+  const POSE = { gloomling: pose, spitter: poseSpitter };
   const MAX = 10;
   const smoke = makeSmoke(MAX);
   group.add(smoke.points);
+  const orbs = makeOrbs();
+  group.add(orbs.mesh);
+  const _m = new Matrix4();
+  const _col = new Color();
   const seals = new Map();
   for (const camp of G.camps) {
     if (!camp.seal) continue;
@@ -791,7 +1015,8 @@ export function createGloomView(G) {
         if (!c.camp.active && !c.dead) continue;
         let v = views.get(c.id);
         if (!v) {
-          v = pool.pop() || makeGloomling();
+          const kind = MAKE[c.kind] ? c.kind : 'gloomling';
+          v = pools[kind].pop() || MAKE[kind]();
           v.id = c.id;
           v.slot = slots.indexOf(null);
           if (v.slot >= 0) slots[v.slot] = v;
@@ -801,7 +1026,7 @@ export function createGloomView(G) {
         }
         seen.add(c.id);
         v.root.visible = true;
-        pose(v, c, dt, alpha);
+        POSE[v.kind](v, c, dt, alpha);
         v.c = c;
       }
       for (const [id, v] of views) {
@@ -810,8 +1035,54 @@ export function createGloomView(G) {
         views.delete(id);
         if (v.slot >= 0) slots[v.slot] = null;
         v.c = null;
-        v.wind = v.lunge = v.hurt = v.dead = 0;
-        pool.push(v);
+        v.wind = v.lunge = v.hurt = v.dead = v.spit = 0;
+        pools[v.kind].push(v);
+      }
+      // ---- orbs (drawn a touch behind the sim step, like the creatures) + pop flashes ----
+      {
+        const O = orbs;
+        let n = 0;
+        const seenOrbs = new Set();
+        for (const o of G.orbs) {
+          if (o.gone || n >= ORBS) continue;
+          seenOrbs.add(o.id);
+          const back = (1 - alpha) / 60;
+          const ox = o.x - o.vx * back;
+          const oy = o.y - o.vy * back;
+          const oz = o.z - o.vz * back;
+          O.last.set(o.id, [ox, oy, oz]);
+          const r = 0.22 * (1 + Math.sin(time * 30 + o.id) * 0.08) * Math.min(1, 0.4 + o.t * 6);
+          _m.makeScale(r, r, r).setPosition(ox, oy, oz);
+          O.mesh.setMatrixAt(n, _m);
+          O.mesh.setColorAt(n, _col.setScalar(o.back ? 1.3 : 1));
+          n++;
+        }
+        // gone since last frame: a quick bright pop where it was
+        for (const [id, at] of O.last) {
+          if (seenOrbs.has(id)) continue;
+          O.last.delete(id);
+          O.pops.push({ x: at[0], y: at[1], z: at[2], t: 0 });
+        }
+        for (let i = O.pops.length - 1; i >= 0; i--) {
+          const q = O.pops[i];
+          q.t += dt;
+          if (q.t > 0.3 || n >= ORBS) {
+            O.pops.splice(i, 1);
+            continue;
+          }
+          const k = q.t / 0.3;
+          const r = 0.2 + 0.6 * Math.sqrt(k);
+          _m.makeScale(r, r, r).setPosition(q.x, q.y, q.z);
+          O.mesh.setMatrixAt(n, _m);
+          O.mesh.setColorAt(n, _col.setScalar((1 - k) * (1 - k) * 0.9));
+          n++;
+        }
+        O.mesh.count = n;
+        O.mesh.visible = n > 0;
+        if (n) {
+          O.mesh.instanceMatrix.needsUpdate = true;
+          O.mesh.instanceColor.needsUpdate = true;
+        }
       }
       // ---- smoke ----
       const S = smoke.st;
@@ -828,11 +1099,12 @@ export function createGloomView(G) {
           S.age[i] += dt / S.life[i] / (c.dead ? 0.5 : 1);
           if (S.age[i] >= 1) {
             S.age[i] -= Math.floor(S.age[i]);
-            // a new puff from the back, the mane or a foot
+            // a new puff from the back, the mane or a foot (a Spitter: the crown and the tendrils)
             const r = v.root;
-            const lx = (Math.random() - 0.5) * 0.4;
-            const lz = (Math.random() - 0.5) * 0.8 - 0.05;
-            const ly = k % 4 === 0 ? 0.05 : 0.75 + Math.random() * 0.2;
+            const sp = v.kind === 'spitter';
+            const lx = (Math.random() - 0.5) * (sp ? 0.5 : 0.4);
+            const lz = (Math.random() - 0.5) * (sp ? 0.5 : 0.8) - 0.05;
+            const ly = sp ? (k % 3 === 0 ? -0.5 : 0.6 + Math.random() * 0.15) : k % 4 === 0 ? 0.05 : 0.75 + Math.random() * 0.2;
             const cs = Math.cos(r.rotation.y);
             const sn = Math.sin(r.rotation.y);
             S.sx[i] = r.position.x + lx * cs + lz * sn;
