@@ -5,10 +5,40 @@
 //  stand on them and climb their walls. Sky Shards are the five
 //  collectibles. The Waystone is where you start and respawn.
 //  No DOM here: the player code, the bots and the renderer all read it.
+//
+//  REGIONS: createWorld() builds the world of the current region
+//  (setRegion() in terrain.js). Hearthmeadow is below; other regions
+//  live in js/core/regions/<id>/world.js. Every world has the same
+//  fields (see finishWorld), so the game and the tools can read any.
 // =============================================================
 
-import { heightAt, groundHeight, START, SPOTS, cliffZ } from './terrain.js';
+import { heightAt, groundHeight, START, SPOTS, cliffZ, regionId, spot } from './terrain.js';
 import { cylCollider } from './colliders.js';
+import { block } from './blocks.js';
+import { frostpeakWorld } from './regions/frostpeak/world.js';
+
+// To add a region: make js/core/regions/<id>/world.js and list its builder here
+const WORLDS = { frostpeak: frostpeakWorld };
+
+// every world has these (empty lists = nothing of that sort there yet)
+function finishWorld(w) {
+  return {
+    region: regionId(),
+    boxes: [], // solid blocks: ruins, walls, standing stones (see blocks.js)
+    props: [], // round solid things (campfire…)
+    shards: [], // Sky Shards to collect
+    seeds: [], // Sun Seeds the fox digs up
+    places: [], // named landmarks: { name, x, z, r } (a banner the first time you get there)
+    keepClear: [], // extra round clearings where nothing grows: { x, z, r }
+    camps: [], // (later) campsites
+    villages: [], // (later) villages
+    herds: [], // (later) where animals live
+    camp: null, // the explorer camp (Hearthmeadow only)
+    tower: null,
+    ...w,
+    trunks: null, // set by the plants module: everything solid out in the wild near a spot (+ props)
+  };
+}
 
 const L = (lx, lz) => ({ x: START.x + lx, z: START.z + lz });
 
@@ -19,29 +49,13 @@ export const SIGNS = [
   { name: 'The Needle', spot: 'needle' },
 ];
 
-function block(list, { x, z, w, h, d, yaw = 0, sink = 0.5, y = null, kind = 'stone', climb = true }) {
-  const hx = w / 2;
-  const hz = d / 2;
-  const c = Math.cos(yaw);
-  const s = Math.sin(yaw);
-  let base = y;
-  if (base === null) {
-    // rest on the lowest ground under the footprint, sunk in a little
-    base = Infinity;
-    for (const [a, b] of [[-hx, -hz], [hx, -hz], [-hx, hz], [hx, hz], [0, 0]]) base = Math.min(base, groundHeight(x + a * c + b * s, z - a * s + b * c));
-    base -= sink;
-  }
-  const hy = h / 2;
-  const b = { x, y: base + hy, z, hx, hy, hz, yaw, cos: c, sin: s, r: Math.hypot(hx, hz), kind, climb, id: list.length };
-  list.push(b);
-  return b;
-}
-
 // Sun Seeds (local coords): buried round the meadow; a friend fox sniffs them out and digs them up.
 // Every spot is dry, flat, walkable from the Waystone and outside every gloom camp (checked by tools/foxtest.mjs).
 export const SEED_SPOTS = [[22, 38], [-68, 52], [-48, -82], [75, -95], [130, 75], [150, -40], [14, 190], [-140, -84], [-200, 10]];
 
 export function createWorld() {
+  const id = regionId();
+  if (id !== 'hearthmeadow') return finishWorld(WORLDS[id]());
   const boxes = [];
   const props = []; // round solid things that aren't blocks (same shapes as the wild ones, see colliders.js)
 
@@ -212,15 +226,9 @@ export function createWorld() {
   // spawn: just south of the Waystone, looking north at the cliff
   const spawn = { x: ws.x + 3.2, z: ws.z + 3.6, yaw: 0.25 };
 
-  return {
-    boxes,
-    shards,
-    seeds,
-    waystone,
-    spawn,
-    tower,
-    camp,
-    props,
-    trunks: null, // set by the plants module: everything solid out in the wild near a spot (+ props)
-  };
+  // nothing grows round the Waystone or at the Needle's foot
+  const n = spot('needle');
+  const keepClear = [{ x: ws.x, z: ws.z, r: 16 }, { x: n.x, z: n.z, r: 12 }];
+
+  return finishWorld({ boxes, shards, seeds, waystone, spawn, tower, camp, props, keepClear });
 }

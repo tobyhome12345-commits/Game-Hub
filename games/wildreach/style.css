@@ -61,6 +61,27 @@ kbd { display: inline-grid; place-items: center; min-width: 30px; height: 30px; 
 kbd.wide { min-width: 64px; }
 .tip { margin: 0; color: var(--dim); font-size: 0.92rem; line-height: 1.45; }
 
+/* ---------- travel: region cards ---------- */
+.panel.wide { width: min(620px, 94vw); max-height: 92vh; overflow-y: auto; }
+.btn.travel { background: linear-gradient(135deg, rgba(120, 180, 255, 0.28), rgba(255, 255, 255, 0.08)); }
+.regions { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.region { appearance: none; display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.07); color: var(--ink); font-family: var(--font); cursor: pointer; transition: transform 0.12s, background 0.12s, border-color 0.12s; }
+.region:hover { background: rgba(255, 255, 255, 0.14); transform: translateY(-2px); border-color: rgba(255, 255, 255, 0.3); }
+.region .r-icon { font-size: 2rem; line-height: 1; flex: none; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4)); }
+.region .r-text { display: grid; gap: 2px; }
+.region small { color: var(--dim); font-weight: 600; font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; }
+.region b { font-size: 1.15rem; }
+.region em { font-style: normal; font-weight: 700; font-size: 0.85rem; color: #9fd0ff; }
+.region .r-blurb { color: var(--dim); font-size: 0.85rem; line-height: 1.35; margin-top: 2px; }
+.region.here { border-color: var(--leaf); background: rgba(61, 220, 151, 0.12); cursor: default; }
+.region.here em { color: var(--leaf2); }
+.region.locked { opacity: 0.5; filter: grayscale(0.7); cursor: not-allowed; }
+.region.locked:hover { transform: none; }
+.region.locked em { color: var(--dim); }
+.region.shake { animation: shake 0.4s; }
+@keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+@media (max-width: 520px) { .regions { grid-template-columns: 1fr; } }
+
 .click { background: rgba(6, 12, 20, 0.25); cursor: pointer; z-index: 15; }
 .click-box { background: var(--panel); border: 1px solid var(--line); padding: 14px 22px; border-radius: 16px; font-weight: 700; }
 

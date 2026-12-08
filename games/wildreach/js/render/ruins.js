@@ -32,7 +32,9 @@ const PAL = {
   lichen: C('#c7b965'),
   crust: C('#d9d6c8'),
   dirt: C('#4b4031'),
+  snow: C('#e4ebf2'),
 };
+let SNOW = 0; // snowy regions: snow caps instead of moss and ivy (buildRuins option)
 // brick course height + brick length range per kind of block
 const SPEC = {
   tower: { course: 0.5, len: [0.75, 1.25], ivy: 1 },
@@ -106,6 +108,12 @@ function weather(p, n, b, base, ivyAmt) {
   out.lerp(PAL.dirt, (1 - low) * 0.45);
   // moss: thick on tops, creeping down from the top edge, more on the shady north side
   const blot = n01(p[0] * 0.9 + p[1] * 0.3, p[2] * 0.9 - p[1] * 0.2, 31);
+  if (SNOW) {
+    // snow settles on tops and drifts against the bottom; a little frost creeps down from the top edge
+    const fromTop = Math.max(0, 1 - (top - p[1]) / 0.6);
+    const s = n[1] > 0.5 ? 0.82 + 0.15 * blot : fromTop * fromTop * 0.55 * blot + (1 - low) * 0.5 * (0.5 + 0.5 * blot);
+    return out.lerp(PAL.snow, Math.min(0.97, s * SNOW));
+  }
   let m;
   if (n[1] > 0.5) m = 0.35 + 0.6 * blot;
   else {
@@ -329,7 +337,8 @@ function column(B, b) {
   }
 }
 
-export function buildRuins(world, material) {
+export function buildRuins(world, material, { snow = 0 } = {}) {
+  SNOW = snow;
   const B = Builder();
   for (const b of world.boxes) {
     if (CAMP_KINDS.has(b.kind)) continue;

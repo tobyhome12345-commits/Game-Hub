@@ -5,11 +5,29 @@
 //  seeded random grid, so the same tree is always in the same spot —
 //  the renderer draws them and the player bumps into the trunks.
 //  Grass tufts use 16 m tiles and only grow on grassy ground.
+//
+//  REGIONS: the tiles, spacing rules and colliders are shared. WHAT grows
+//  where is region-specific: Hearthmeadow's rules are the code below
+//  (hearthTree / hearthCell / the grass band); another region gives its
+//  own hooks in js/core/regions/<id>/flora.js (tree, cell, grassBand).
 // =============================================================
 
-import { heightAt, groundHeight, smoothNormal, forestDensity, pathMask, colorAt, SEA, START, spot } from './terrain.js';
+import { heightAt, groundHeight, smoothNormal, forestDensity, pathMask, colorAt, SEA, START, regionId, regionEpoch } from './terrain.js';
 import { hash2, smoothstep, simplex2 } from './noise.js';
 import { rockCollider, logCollider, cylCollider, treeCollider } from './colliders.js';
+import * as frostpeakFlora from './regions/frostpeak/flora.js';
+
+// To add a region: make js/core/regions/<id>/flora.js and list it here
+const FLORAS = { frostpeak: frostpeakFlora };
+const rules = () => FLORAS[regionId()] || null; // null = Hearthmeadow
+// caches below belong to one region: forget them when it changes
+let cacheEpoch = -1;
+function freshCaches() {
+  if (cacheEpoch === regionEpoch()) return;
+  cacheEpoch = regionEpoch();
+  treeMemo.clear();
+  scatterMemo.clear();
+}
 
 export const TREE_TILE = 64;
 export const GRASS_TILE = 16;
@@ -25,17 +43,32 @@ export function setKeepClear(list) {
 export function keepClearFromWorld(world) {
   const list = world.boxes.map((b) => ({ x: b.x, z: b.z, r: b.r + 2.2 }));
   for (const s of world.shards) list.push({ x: s.x, z: s.z, r: 3.5 });
-  const ws = spot('waystone');
-  list.push({ x: ws.x, z: ws.z, r: 16 });
-  const n = spot('needle');
-  list.push({ x: n.x, z: n.z, r: 12 });
+  // + the region's own clearings (round the Waystone, the Needle's foot…)
+  for (const k of world.keepClear || []) list.push(k);
   return list;
 }
 
 const nrm = { x: 0, y: 1, z: 0 };
 
+// Hearthmeadow: which tree grows at (x, z)? (-1 = none) r1 = the cell's density dice
+function hearthTree(x, z, r1, gi, gj) {
+  const f = forestDensity(x, z);
+  if (r1 > f * 0.5 + 0.01) return -1;
+  const h = heightAt(x, z);
+  if (h < SEA + 1.4 || h > 235) return -1;
+  smoothNormal(x, z, 1.5, nrm);
+  if (nrm.y < 0.84) return -1;
+  if (pathMask(x, z) > 0.2) return -1;
+  // pines higher up and in deep woods, oaks in the lowlands, birches at the edges
+  const r2 = hash2(gi, gj, 104);
+  let type = h > 90 || (f > 0.75 && r2 < 0.55) ? 0 : f < 0.35 && r2 < 0.5 ? 2 : r2 < 0.3 ? 0 : 1;
+  if (h > 150) type = 0;
+  return type;
+}
+
 // trees in one tile: flat array of [x, y, z, scale, rotation, type, trunkRadius] per tree
 export function treesInTile(tx, tz) {
+  const R = rules();
   const out = [];
   const x0 = tx * TREE_TILE;
   const z0 = tz * TREE_TILE;
@@ -48,20 +81,11 @@ export function treesInTile(tx, tz) {
       const r1 = hash2(gi, gj, 101);
       const x = x0 + (i + 0.15 + 0.7 * hash2(gi, gj, 102)) * cell;
       const z = z0 + (j + 0.15 + 0.7 * hash2(gi, gj, 103)) * cell;
-      const f = forestDensity(x, z);
-      if (r1 > f * 0.5 + 0.01) continue;
-      const h = heightAt(x, z);
-      if (h < SEA + 1.4 || h > 235) continue;
-      smoothNormal(x, z, 1.5, nrm);
-      if (nrm.y < 0.84) continue;
-      if (pathMask(x, z) > 0.2) continue;
+      const type = R ? R.tree(x, z, r1, gi, gj) : hearthTree(x, z, r1, gi, gj);
+      if (type < 0) continue;
       let blocked = false;
       for (const k of keepClear) if ((x - k.x) ** 2 + (z - k.z) ** 2 < k.r * k.r) blocked = true;
       if (blocked) continue;
-      // pines higher up and in deep woods, oaks in the lowlands, birches at the edges
-      const r2 = hash2(gi, gj, 104);
-      let type = h > 90 || (f > 0.75 && r2 < 0.55) ? 0 : f < 0.35 && r2 < 0.5 ? 2 : r2 < 0.3 ? 0 : 1;
-      if (h > 150) type = 0;
       const scale = 0.8 + 0.6 * hash2(gi, gj, 105);
       out.push(x, groundHeight(x, z), z, scale, hash2(gi, gj, 106) * Math.PI * 2, type, TRUNK[TREE_TYPES[type]] * scale);
     }
@@ -73,6 +97,7 @@ export function treesInTile(tx, tz) {
 // r, g, b = the ground's own colour there, so the blades blend into the land.
 const col = [0, 0, 0];
 export function grassInTile(tx, tz, spacing) {
+  const R = rules();
   const out = [];
   const x0 = tx * GRASS_TILE;
   const z0 = tz * GRASS_TILE;
@@ -84,7 +109,7 @@ export function grassInTile(tx, tz, spacing) {
       const x = x0 + (i + hash2(gi, gj, 201)) * spacing;
       const z = z0 + (j + hash2(gi, gj, 202)) * spacing;
       const h = groundHeight(x, z);
-      if (h < SEA + 1.6 || h > 200) continue;
+      if (R ? !R.grassBand(x, z, h) : h < SEA + 1.6 || h > 200) continue;
       const ix = Math.floor(x);
       const iz = Math.floor(z);
       // slope from the 1 m grid (cheap, already cached)
@@ -120,6 +145,7 @@ const bushR = (s) => 0.68 * s; // solid radius (the leaves reach about 1.0 × sc
 // trees are needed again and again by scatter + colliders: remember the last few tiles
 const treeMemo = new Map();
 function treesCached(tx, tz) {
+  freshCaches();
   const k = tx * 100000 + tz;
   let t = treeMemo.get(k);
   if (!t) {
@@ -130,7 +156,7 @@ function treesCached(tx, tz) {
   return t;
 }
 
-// what grows in one 2.6 m cell: [x, y, z, scale, rotation, kind, variant] or null.
+// what grows in one 2.6 m cell: [x, y, z, scale, rotation, kind, variant, priority] or null.
 // (i, j) may be -1 or SN: then it's the edge cell of the neighbouring tile
 function cellItem(tx, tz, i, j) {
   const ti = tx + Math.floor(i / SN);
@@ -142,6 +168,21 @@ function cellItem(tx, tz, i, j) {
   // cheap checks first: most spots stay empty
   const r1 = hash2(gi, gj, 303); // plant dice
   const rr = hash2(gi, gj, 307); // rock dice
+  const R = rules();
+  if (R) return R.cell(ti, tj, ii, jj, gi, gj, r1, rr, CELL);
+  return hearthCell(ti, tj, ii, jj, gi, gj, r1, rr);
+}
+
+// handy bits for a region's cell(): the grid, the kinds, and finish() (keeps clear + sets the height)
+const CELL = {
+  SCELL,
+  TILE: TREE_TILE,
+  K,
+  finish: (...a) => finishItem(...a),
+};
+
+// Hearthmeadow: what grows in this cell
+function hearthCell(ti, tj, ii, jj, gi, gj, r1, rr) {
   if (r1 > 0.55 && rr > 0.2) return null;
   const x = ti * TREE_TILE + (ii + 0.1 + 0.8 * hash2(gi, gj, 301)) * SCELL;
   const z = tj * TREE_TILE + (jj + 0.1 + 0.8 * hash2(gi, gj, 302)) * SCELL;
@@ -196,7 +237,11 @@ function cellItem(tx, tz, i, j) {
   else if (kind === K.stump) scale = 0.8 + 0.5 * hash2(gi, gj, 305);
   else if (kind === K.mushrooms || kind === K.pebbles) scale = 0.7 + 0.6 * hash2(gi, gj, 305);
   else if (kind === K.flowers) scale = 0.8 + 0.5 * hash2(gi, gj, 305);
-  // keep clear of ruins, shards and tree trunks
+  return finishItem(x, z, kind, scale, gi, gj, r2, ti, tj);
+}
+
+// shared by every region: keep clear of ruins, shards and tree trunks, then sit it on the ground
+function finishItem(x, z, kind, scale, gi, gj, r2, ti, tj) {
   const clear = kind === K.log ? 3 : kind === K.rock ? 1.4 * scale + 0.4 : 0.9;
   for (const k of keepClear) if ((x - k.x) ** 2 + (z - k.z) ** 2 < (k.r + clear * 0.5) ** 2) return null;
   const trees = treesCached(ti, tj);
@@ -321,6 +366,7 @@ function scatterColliders(data) {
 // the scatter of a tile is wanted by colliders AND by hiding spots (senses.js): made once
 const scatterMemo = new Map();
 export function scatterCached(tx, tz) {
+  freshCaches();
   const k = tx * 100000 + tz;
   let t = scatterMemo.get(k);
   if (!t) {
@@ -334,11 +380,17 @@ export function scatterCached(tx, tz) {
 export function attachTrunks(world) {
   setKeepClear(keepClearFromWorld(world));
   const cache = new Map();
+  let ep = regionEpoch();
   const near = [];
   const props = world.props || [];
   const M = 5; // the widest thing (a big tree crown or rock) reaches about this far
   world.trunks = (x, z) => {
     near.length = 0;
+    if (ep !== regionEpoch()) {
+      // (only Node tests switch region mid-run)
+      cache.clear();
+      ep = regionEpoch();
+    }
     const tx0 = Math.floor((x - M) / TREE_TILE);
     const tx1 = Math.floor((x + M) / TREE_TILE);
     const tz0 = Math.floor((z - M) / TREE_TILE);

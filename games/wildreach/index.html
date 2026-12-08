@@ -70,11 +70,22 @@
         <h2>Paused</h2>
         <div class="buttons">
           <button class="btn primary" id="resume-btn" type="button">▶ Resume</button>
+          <button class="btn travel" id="travel-btn" type="button">🗺 Travel</button>
           <button class="btn" id="pause-settings" type="button">⚙ Settings</button>
           <button class="btn" id="pause-controls" type="button">⌨ Controls</button>
           <button class="btn" id="respawn-btn" type="button">↺ Back to the Waystone</button>
           <a class="btn ghost" href="../../">← Back to the hub</a>
         </div>
+      </div>
+    </div>
+
+    <!-- ===== Travel: pick a region ===== -->
+    <div class="screen sub" id="travel" hidden>
+      <div class="panel wide">
+        <h2>🗺 Travel</h2>
+        <p class="tip" id="travel-msg">Where to?</p>
+        <div class="regions" id="regions"></div>
+        <button class="btn" type="button" data-close>Close</button>
       </div>
     </div>
 

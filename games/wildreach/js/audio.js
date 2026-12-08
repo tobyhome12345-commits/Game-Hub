@@ -16,6 +16,8 @@ export function createAudio() {
   let ducked = false;
   let stepT = 0;
   let birdT = 3;
+  // the region's sounds: birdsong? how windy? (crunchy snow footsteps)
+  let place = { birds: true, wind: 1, snow: false };
   let climbT = 0;
   let hum = null; // the staff charging up: { o, o2, g }
   let drone = null; // a low, tense drone while something chases you
@@ -581,6 +583,10 @@ export function createAudio() {
         tone({ freq: f * 2, type: 'sine', dur: 0.5, gain: 0.03, delay: i * 0.09 });
       });
     },
+    // the region's sounds ({ birds, wind, snow })
+    setPlace(cfg) {
+      place = { ...place, ...cfg };
+    },
     // how tense things are (0 = calm .. 1 = something is right on you)
     tension(k) {
       tension = k;
@@ -593,7 +599,9 @@ export function createAudio() {
       const speed = Math.hypot(p.vel.x, p.vel.y, p.vel.z);
       // wind: a soft breeze, much louder when gliding or falling fast
       wind.gust += dt * 0.4;
-      const breeze = 0.025 + 0.015 * Math.sin(wind.gust) * Math.sin(wind.gust * 0.37);
+      let breeze = 0.025 + 0.015 * Math.sin(wind.gust) * Math.sin(wind.gust * 0.37);
+      // windier regions howl more, the higher you go
+      if (place.wind !== 1) breeze *= place.wind * (1 + Math.min(1.5, Math.max(0, p.pos.y) / 500)) * (0.8 + 0.35 * Math.sin(wind.gust * 2.3) * Math.sin(wind.gust * 0.71));
       const rush = p.state === 'glide' ? 0.05 + speed * 0.006 : p.state === 'air' ? Math.min(0.16, speed * 0.005) : 0;
       wind.g.gain.setTargetAtTime(breeze + rush, ctx.currentTime, 0.2);
       wind.f.frequency.setTargetAtTime(380 + speed * 30, ctx.currentTime, 0.25);
@@ -603,7 +611,8 @@ export function createAudio() {
         stepT -= dt * (flat / 2.6);
         if (stepT <= 0) {
           stepT = 1;
-          burst({ type: 'lowpass', freq: 520 + Math.random() * 200, q: 0.7, dur: 0.08, gain: p.sprinting ? 0.075 : p.sneak ? 0.018 : 0.05 });
+          if (place.snow) burst({ type: 'bandpass', freq: 1100 + Math.random() * 500, q: 0.9, dur: 0.11, gain: p.sprinting ? 0.06 : p.sneak ? 0.016 : 0.04 }); // crunch
+          else burst({ type: 'lowpass', freq: 520 + Math.random() * 200, q: 0.7, dur: 0.08, gain: p.sprinting ? 0.075 : p.sneak ? 0.018 : 0.05 });
         }
       } else stepT = Math.min(stepT, 0.3);
       // swimming strokes
@@ -626,7 +635,7 @@ export function createAudio() {
       birdT -= dt;
       if (birdT <= 0) {
         birdT = 4 + Math.random() * 9;
-        if (p.pos.y < 60 && p.state !== 'swim') bird();
+        if (place.birds && p.pos.y < 60 && p.state !== 'swim') bird();
       }
     },
   };

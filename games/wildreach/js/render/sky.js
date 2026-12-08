@@ -9,7 +9,7 @@
 
 import {
   SphereGeometry, ShaderMaterial, Mesh, BackSide, Color, Vector3, PlaneGeometry, UniformsLib, UniformsUtils,
-  DirectionalLight, HemisphereLight, FogExp2,
+  DirectionalLight, HemisphereLight, FogExp2, SRGBColorSpace,
 } from 'three';
 import { SEA } from '../core/terrain.js';
 
@@ -20,7 +20,21 @@ export const SKY = {
   sun: new Color('#fff1d6'),
   // the sun is low-ish in the east-south-east: long soft shadows
   sunDir: new Vector3(0.55, 0.52, 0.42).normalize(),
+  deep: new Color('#1d5a73'), // deep water
+  hemiSky: new Color('#bcd8ff'),
+  hemiGround: new Color('#6b7a4a'),
+  fog: 1, // × fog density
+  exposure: 0.9,
 };
+
+// a region's own palette (regions/index.js `sky`): call before creating the sky, water and lights
+export function applySky(p) {
+  if (!p) return;
+  for (const k of ['zenith', 'horizon', 'ground', 'sun', 'deep', 'hemiSky', 'hemiGround']) if (p[k]) SKY[k] = new Color(p[k]);
+  if (p.sunDir) SKY.sunDir.set(...p.sunDir).normalize();
+  if (p.fog) SKY.fog = p.fog;
+  if (p.exposure) SKY.exposure = p.exposure;
+}
 
 const NOISE_GLSL = `
   float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -39,6 +53,9 @@ export function createSky() {
     sunDir: { value: SKY.sunDir.clone() },
     sunCol: { value: SKY.sun.clone() },
     time: { value: 0 },
+    // the fog colour as it lands on screen: three.js adds fog AFTER tone mapping, so far-away
+    // land is exactly this colour. The sky melts into it at the horizon (no seam at the world's edge).
+    haze: { value: SKY.horizon.getRGB(new Color(), SRGBColorSpace) },
   };
   const mat = new ShaderMaterial({
     uniforms,
@@ -47,14 +64,13 @@ export function createSky() {
     fog: false,
     vertexShader: `varying vec3 vDir;
       void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }`,
-    fragmentShader: `uniform vec3 zenith; uniform vec3 horizon; uniform vec3 ground; uniform vec3 sunDir; uniform vec3 sunCol; uniform float time;
+    fragmentShader: `uniform vec3 zenith; uniform vec3 horizon; uniform vec3 ground; uniform vec3 sunDir; uniform vec3 sunCol; uniform vec3 haze; uniform float time;
       varying vec3 vDir;
       ${NOISE_GLSL}
       void main() {
         vec3 d = normalize(vDir);
         float up = max(d.y, 0.0);
         vec3 col = mix(horizon, zenith, pow(up, 0.5));
-        col = mix(col, ground, 1.0 - smoothstep(-0.18, 0.0, d.y));
         float s = max(dot(d, sunDir), 0.0);
         // clouds on a flat "ceiling" seen from below
         if (d.y > 0.0) {
@@ -68,6 +84,8 @@ export function createSky() {
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        // below the horizon (high up you look DOWN past the world's edge) it's all haze
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, haze, 1.0 - smoothstep(0.0, 0.08, d.y));
       }`,
   });
   const mesh = new Mesh(new SphereGeometry(1, 48, 24), mat);
@@ -87,7 +105,7 @@ export function createWater(detailMap) {
       sunCol: { value: SKY.sun.clone() },
       zenith: { value: SKY.zenith.clone() },
       horizon: { value: SKY.horizon.clone() },
-      deep: { value: new Color('#1d5a73') },
+      deep: { value: SKY.deep.clone() },
       detailMap: { value: null },
     },
   ]);
@@ -151,7 +169,7 @@ export function createLights() {
   const sun = new DirectionalLight(SKY.sun, 2.5);
   sun.position.copy(SKY.sunDir).multiplyScalar(200);
   // sky light from every direction: strong enough that shady cliffs aren't pitch black
-  const hemi = new HemisphereLight(new Color('#bcd8ff'), new Color('#6b7a4a'), 1.9);
+  const hemi = new HemisphereLight(SKY.hemiSky.clone(), SKY.hemiGround.clone(), 1.9);
   // soft light bounced back from the sky on the side facing away from the sun (no shadows)
   const fill = new DirectionalLight(new Color('#a9c4e8'), 0.7);
   fill.position.set(-SKY.sunDir.x, 0.35, -SKY.sunDir.z).multiplyScalar(200);

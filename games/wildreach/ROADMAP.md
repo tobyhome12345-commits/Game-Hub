@@ -76,11 +76,30 @@ Walking to five points was boring, so every Sky Shard gets guarded, and you choo
 - Checking bots for all of it: `tools/gloomtest.mjs` (fight / sneak / careless / masher at every camp),
   `tools/foxtest.mjs` + `tools/foxpose.mjs` (the fox), `tools/wildtest.mjs` + `tools/wildpose.mjs` (the animals).
 
+## 🚧 Regions: the big wide world (started)
+Hearthmeadow was the tutorial island. Now there's more world to go to.
+- ✅ **🗺 Travel** (Esc menu): pick a region card. Hearthmeadow is home; Regions 2–4 (🌋 Emberwaste, 🍄 Mirefen,
+  ⛈️ Stormcrest Isles) are 🔒 locked for now. Your progress in each region is kept when you travel.
+- ✅ **Region 1 · Frostpeak (test area):** a HUGE snowy mountain land, 16 km map (Hearthmeadow is 4 km), about
+  13 km of land in an icy sea with drifting ice floes.
+  - **Arrival Vale:** a sheltered valley with a waystone ring (your respawn point).
+  - **Frostpeak Summit:** the giant 1,150 m mountain in the middle; climbable with normal stamina by resting on
+    its ledges. From the top you see far further (the view stretches the higher you are).
+  - **The Ice Teeth** (a spiky ridge), **Howling Pass**, glaciers, stepped icy cliffs.
+  - **Glassmere** and four more frozen lakes you can walk on.
+  - **Shiverpine Woods:** snowy pine forest, with golden birches lower down.
+  - Snow on trees, rocks and stones, falling snow, a cold pale sky, howling wind and crunchy footsteps.
+  - Name banners the first time you find each place.
+  - **Nothing lives here yet**: no creatures, fox or animals (your fox waits at home).
+- Next: animals, campsites and villages in Frostpeak, then the locked regions.
+- Checking bot: `tools/frosttest.mjs` (the land, speed, plants, a player fuzz all over the map, and a climb
+  from the vale to the summit).
+
 ## 🔜 Ideas for the next chapters (in rough order)
 1. **World map** + markers, and fast travel between Waystones you've attuned.
 2. **Day and night**: sunsets, stars, glowing plants at night.
 3. **More ruins and puzzles** across the island (more shards, secret caves).
 4. **Dragons!** Find a dragon egg, raise and tame a dragon, then fly it around the island.
 5. **Upgrades**: better gliders, climbing gear, more stamina and health.
-6. **New regions** with their own looks: snowy peaks, a desert, a misty swamp.
+6. **More regions**: fill Frostpeak with life, then open Emberwaste, Mirefen and the Stormcrest Isles.
 7. **Touch controls** so it works on phones and tablets.

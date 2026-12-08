@@ -12,13 +12,39 @@
 //  The wild parts are made by noise; the starting valley, Hearthmeadow,
 //  is shaped by hand on top (cliff, rock spire, lake, island, paths).
 //  No DOM here: the terrain worker and Node tests import this file.
+//
+//  REGIONS: Hearthmeadow is the default. setRegion('frostpeak') swaps in
+//  another region's land (js/core/regions/<id>/land.js): heightAt,
+//  colorAt, forestDensity, pathMask and WORLD then come from there.
+//  Everything else (groundHeight, normals, physics) works on any land.
 // =============================================================
 
 import { simplex2, fbm, ridged, smoothstep, lerp, clamp } from './noise.js';
+import * as frostpeakLand from './regions/frostpeak/land.js';
 
 export const SEED = 4242;
-export const WORLD = { half: 2048, size: 4096 };
+export const WORLD = { half: 2048, size: 4096 }; // (changes with the region: read it when you need it)
 export const SEA = 0;
+
+// ---- regions: which land are we on? ----
+// To add a region: make js/core/regions/<id>/land.js (world size + heightAt, colorAt,
+// forestDensity, pathMask) and list it here.
+const LANDS = { frostpeak: frostpeakLand };
+const HEARTH_WORLD = { half: 2048, size: 4096 };
+let region = 'hearthmeadow';
+let land = null; // null = Hearthmeadow (the code below)
+let epoch = 0;
+export function setRegion(id) {
+  if (id !== 'hearthmeadow' && !LANDS[id]) throw new Error(`unknown region: ${id}`);
+  region = id;
+  land = id === 'hearthmeadow' ? null : LANDS[id];
+  Object.assign(WORLD, land ? land.world : HEARTH_WORLD);
+  cache.clear();
+  epoch++;
+}
+export const regionId = () => region;
+// bumps every time the region changes (caches elsewhere use it to know they're stale)
+export const regionEpoch = () => epoch;
 export const START = { x: 0, z: 1250 }; // Hearthmeadow, near the south coast
 
 // hand-placed places in Hearthmeadow (local metres from START, north = -z)
@@ -134,6 +160,7 @@ const START_IN = 300;
 const START_OUT = 440;
 
 export function heightAt(x, z) {
+  if (land) return land.heightAt(x, z);
   const lx = x - START.x;
   const lz = z - START.z;
   const d = Math.hypot(lx, lz);
@@ -148,7 +175,7 @@ export function heightAt(x, z) {
 // ------------------------------------------------------------------
 const cache = new Map();
 function gridH(ix, iz) {
-  const k = (ix + 8192) * 16384 + (iz + 8192);
+  const k = (ix + 16384) * 32768 + (iz + 16384); // (room for maps up to 32 km across)
   let h = cache.get(k);
   if (h === undefined) {
     if (cache.size > 400000) cache.clear();
@@ -222,6 +249,7 @@ function segDist(px, pz, ax, az, bx, bz) {
 
 // 1 on a dirt path, 0 away from it
 export function pathMask(x, z) {
+  if (land) return land.pathMask(x, z);
   const lx = x - START.x;
   const lz = z - START.z;
   if (Math.abs(lx) > 440 || Math.abs(lz) > 440) return 0;
@@ -235,6 +263,7 @@ export function pathMask(x, z) {
 
 // how foresty a place is (0..1)
 export function forestDensity(x, z) {
+  if (land) return land.forestDensity(x, z);
   let f = smoothstep(0.05, 0.45, fbm(x / 380, z / 380, SEED + 30, 3));
   const lx = x - START.x;
   const lz = z - START.z;
@@ -255,6 +284,7 @@ export function forestDensity(x, z) {
 //  Colours (sRGB 0..1), from height + how steep it is
 // ------------------------------------------------------------------
 export function colorAt(x, z, h, ny, out = [0, 0, 0]) {
+  if (land) return land.colorAt(x, z, h, ny, out);
   const n1 = simplex2(x / 55, z / 55, SEED + 40);
   const n2 = simplex2(x / 9, z / 9, SEED + 41);
   // grass: sunny yellow-green to deep green

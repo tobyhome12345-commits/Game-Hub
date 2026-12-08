@@ -9,12 +9,18 @@
 //  streams in.
 // =============================================================
 
-import { heightAt, colorAt } from '../core/terrain.js';
+import { heightAt, colorAt, setRegion } from '../core/terrain.js';
 import { treesInTile, grassInTile, scatterInTile, setKeepClear, keepClearFromWorld } from '../core/plants.js';
 import { createWorld } from '../core/world.js';
 
-// trees must not grow through ruins or on top of shards
-setKeepClear(keepClearFromWorld(createWorld()));
+// trees must not grow through ruins or on top of shards (done once we know the region:
+// main.js sends {type: 'region'} before asking for any tile)
+let started = false;
+function start(region) {
+  if (region) setRegion(region);
+  setKeepClear(keepClearFromWorld(createWorld()));
+  started = true;
+}
 
 const RES = 32;
 
@@ -88,6 +94,8 @@ function buildTile(x0, z0, size) {
 
 self.onmessage = (e) => {
   const m = e.data;
+  if (m.type === 'region') return start(m.id);
+  if (!started) start(null);
   if (m.type === 'tile') {
     const t = buildTile(m.x0, m.z0, m.size);
     self.postMessage({ type: 'tile', key: m.key, level: m.level, ...t }, [t.pos.buffer, t.nor.buffer, t.col.buffer]);

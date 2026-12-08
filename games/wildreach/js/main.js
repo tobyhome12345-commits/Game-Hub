@@ -8,14 +8,16 @@
 
 import { WebGLRenderer, Scene, PerspectiveCamera, ACESFilmicToneMapping, SRGBColorSpace, Vector3, PCFShadowMap, Frustum, Matrix4, Sphere } from 'three';
 import { createTerrain } from './render/terrainMesh.js';
-import { createSky, createWater, createLights, createFog, SKY } from './render/sky.js';
+import { createSky, createWater, createLights, createFog, SKY, applySky } from './render/sky.js';
 import { createHero } from './render/hero.js';
 import { buildWaystoneGlow, buildShards } from './render/props.js';
 import { buildRuins } from './render/ruins.js';
 import { buildCamp } from './render/camp.js';
 import { createLife } from './render/life.js';
 import { createFlora } from './render/flora.js';
-import { heightAt, groundHeight, START, spot } from './core/terrain.js';
+import { heightAt, groundHeight, START, spot, setRegion } from './core/terrain.js';
+import { REGIONS, regionById } from './core/regions/index.js';
+import { createSnow } from './render/snow.js';
 import { createWorld } from './core/world.js';
 import { createPlayer, stepPlayer, placePlayer, TUNING } from './core/player.js';
 import { createCombat, stepCombat } from './core/combat.js';
@@ -49,12 +51,21 @@ const store = (k, v) => {
   }
 };
 const settings = load(SETTINGS_KEY, { quality: 'medium', sens: 1, volume: 0.7, invert: false });
-const NEW_SAVE = () => ({ shards: [], staminaMax: TUNING.stamina.max, attuned: false, started: false, staff: false, camps: {}, tips: {}, fox: {}, seeds: [] });
+const NEW_SAVE = () => ({ shards: [], staminaMax: TUNING.stamina.max, attuned: false, started: false, staff: false, camps: {}, tips: {}, fox: {}, seeds: [], region: 'hearthmeadow', found: {} });
 let save = load(SAVE_KEY, NEW_SAVE());
 save.camps = save.camps || {};
 save.tips = save.tips || {};
 save.fox = save.fox || {};
 save.seeds = save.seeds || [];
+save.found = save.found || {};
+
+// ---------- which region are we in? (Esc → Travel picks it; ?region=… for tests) ----------
+const REGION = regionById(new URLSearchParams(location.search).get('region') || save.region);
+const FEAT = REGION.features; // what this region has: gloom, fox, wildlife, life, camp, shards, snow
+const HOME = REGION.id === 'hearthmeadow';
+setRegion(REGION.id);
+applySky(REGION.sky);
+save.found[REGION.id] = save.found[REGION.id] || [];
 // every 3 Sun Seeds = +20 max health
 const SEED_HEALTH = 20;
 const healthFor = (n) => TUNING.health.max + SEED_HEALTH * Math.floor(n / 3);
@@ -69,7 +80,7 @@ const QUALITY = {
 const canvas = $('game');
 const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.toneMapping = ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.9;
+renderer.toneMappingExposure = SKY.exposure;
 renderer.outputColorSpace = SRGBColorSpace;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = PCFShadowMap;
@@ -79,6 +90,7 @@ scene.fog = createFog();
 const camera = new PerspectiveCamera(60, 1, 0.1, 6000);
 
 const worker = new Worker(new URL('./render/terrainWorker.js', import.meta.url), { type: 'module' });
+worker.postMessage({ type: 'region', id: REGION.id }); // (before any tile request)
 const terrain = createTerrain({ worker });
 scene.add(terrain.group);
 const sky = createSky();
@@ -100,18 +112,21 @@ sun.shadow.camera.layers.enable(1); // layer 1 = shadow-only tree copies (see fl
 // ---------- the world ----------
 const world = createWorld();
 attachTrunks(world);
-const ruins = buildRuins(world, terrain.material);
+const ruins = buildRuins(world, terrain.material, { snow: FEAT.snow || 0 });
 scene.add(ruins);
-const camp = buildCamp(world);
-scene.add(camp.group);
-const life = createLife();
-scene.add(life.group);
+const camp = FEAT.camp ? buildCamp(world) : null;
+if (camp) scene.add(camp.group);
+const life = FEAT.life ? createLife() : null; // birds, butterflies, pollen
+if (life) scene.add(life.group);
+const snow = FEAT.snow ? createSnow() : null; // falling snow
+if (snow) scene.add(snow.points);
 const waystoneGlow = buildWaystoneGlow(world);
 scene.add(waystoneGlow);
 const shards = buildShards(world);
 scene.add(shards.group);
 shards.hideTaken(save.shards);
 const flora = createFlora({ worker, detailMap });
+flora.setSnow(FEAT.snow || 0);
 scene.add(flora.group);
 
 const hero = createHero(world);
@@ -133,7 +148,7 @@ let G = null; // the creature sim (core/creatures.js)
 let gloomApi = null;
 let gloomView = null;
 let aura = null; // the camps' dark ground, mist and (once cleared) flowers
-Promise.all([import('./core/creatures.js'), import('./render/gloom.js'), import('./render/gloomAura.js')]).then(([cr, gv, ga]) => {
+if (FEAT.gloom) Promise.all([import('./core/creatures.js'), import('./render/gloom.js'), import('./render/gloomAura.js')]).then(([cr, gv, ga]) => {
   gloomApi = cr;
   // shards already taken = their camps are cleared
   const s = { camps: { ...save.camps } };
@@ -152,7 +167,7 @@ let foxApi = null;
 let foxView = null;
 let seedsView = null;
 const FOX_ACTS = { startUse, startToss };
-Promise.all([import('./core/fox.js'), import('./render/fox.js'), import('./render/seeds.js')]).then(([fc, fv, sv]) => {
+if (FEAT.fox) Promise.all([import('./core/fox.js'), import('./render/fox.js'), import('./render/seeds.js')]).then(([fc, fv, sv]) => {
   foxApi = fc;
   F = fc.createFox(world, save.fox, 7);
   F.canPop = canPop;
@@ -168,7 +183,7 @@ Promise.all([import('./core/fox.js'), import('./render/fox.js'), import('./rende
 let wild = null; // the wildlife sim (core/wildlife.js)
 let wildApi = null;
 let wildView = null;
-Promise.all([import('./core/wildlife.js'), import('./render/wildlife.js')]).then(([wc, wv]) => {
+if (FEAT.wildlife) Promise.all([import('./core/wildlife.js'), import('./render/wildlife.js')]).then(([wc, wv]) => {
   wildApi = wc;
   wild = wc.createWildlife(world, 13);
   wildView = wv.createWildlifeView(wild);
@@ -199,19 +214,29 @@ const rig = createCameraRig(camera, world);
 rig.yaw = world.spawn.yaw;
 const hud = createHud({ world, camera, rig, player, taken: (id) => save.shards.includes(id), shardCount: () => save.shards.length });
 const audio = createAudio();
+audio.setPlace({ birds: !!FEAT.life, wind: FEAT.snow ? 2.2 : 1, snow: !!FEAT.snow });
 
 // ---------- quality ----------
 let viewDist = 1800;
+// high up you see much further: the view, the haze and the far plane stretch with the camera's
+// height (×1 up to 250 m, ×2.5 by 1,150 m). Far tiles are big and coarse, so it stays cheap.
+let reach = 1;
+const reachFor = (y) => 1 + Math.min(1.5, Math.max(0, (y - 250) / 600));
+function setReach(k) {
+  reach = k;
+  const d = viewDist * k;
+  terrain.setViewDistance(d);
+  scene.fog.density = (1.9 / d) * SKY.fog;
+  camera.far = d * 1.3 + 400;
+  camera.updateProjectionMatrix();
+}
 let quality = QUALITY.medium;
 function applyQuality(name) {
   quality = QUALITY[name] || QUALITY.medium;
   settings.quality = name;
   viewDist = quality.view;
-  terrain.setViewDistance(viewDist);
   terrain.setDetail(quality.split);
-  scene.fog.density = 1.9 / viewDist;
-  camera.far = viewDist * 1.3 + 400;
-  camera.updateProjectionMatrix();
+  setReach(1);
   renderer.setPixelRatio(Math.min(devicePixelRatio, quality.ratio));
   sun.castShadow = quality.shadow > 0;
   if (quality.shadow && sun.shadow.mapSize.x !== quality.shadow) {
@@ -220,7 +245,8 @@ function applyQuality(name) {
     sun.shadow.map = null;
   }
   flora.setQuality(quality);
-  life.setQuality(quality);
+  life?.setQuality(quality);
+  snow?.setQuality(quality);
   resize();
 }
 
@@ -257,6 +283,11 @@ function startGame() {
   Object.assign(prev, player.pos);
   audio.start(settings.volume);
   if (!TEST) input.lock();
+  if (!HOME) {
+    hud.banner(REGION.name, `Region ${REGION.num} · ${REGION.tag}`, 4);
+    setTimeout(() => mode === 'play' && hud.toast(`Brrr! Nothing lives in ${REGION.name} yet: explore, climb and glide. Esc → Travel to go home.`), 4500);
+    return;
+  }
   if (save.shards.length === 0 && !save.attuned) hud.banner('Hearthmeadow', 'Find the five Sky Shards', 4);
   if (!save.staff) setTimeout(() => !save.staff && mode === 'play' && hud.toast('✦ Something glows at the explorer camp, by the campfire…'), 4500);
 }
@@ -282,7 +313,8 @@ input.on('unlock', () => {
 input.on('lock', () => show('click', false));
 input.on('key', (code) => {
   if (code === 'KeyM') audio.toggleMute();
-  if (code === 'Escape' && mode === 'paused' && $('settings').hidden && $('controls').hidden && $('naming').hidden) resume();
+  if (code === 'Escape' && mode === 'paused' && !$('travel').hidden) show('travel', false);
+  else if (code === 'Escape' && mode === 'paused' && $('settings').hidden && $('controls').hidden && $('naming').hidden) resume();
 });
 canvas.addEventListener('click', () => {
   if (mode === 'play' && !input.st.locked && !TEST) input.lock();
@@ -341,6 +373,62 @@ if (save.started) {
   $('play-btn').textContent = '▶ Continue journey';
   show('reset-btn', true);
 }
+// the title + loading screens follow the region
+document.querySelector('#title .chapter').innerHTML = REGION.chapter;
+document.querySelector('#title .blurb').innerHTML = REGION.title;
+$('load-text').textContent = REGION.loadText;
+show('shards', !!FEAT.shards);
+
+// ---------- travel (Esc → Travel): pick a region, then the page reloads into it ----------
+function buildTravel() {
+  const box = $('regions');
+  box.innerHTML = '';
+  for (const r of REGIONS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `region${r.locked ? ' locked' : ''}${r.id === REGION.id ? ' here' : ''}`;
+    b.dataset.id = r.id;
+    b.innerHTML = `<span class="r-icon">${r.locked ? '🔒' : r.icon}</span><span class="r-text"><small>${r.num ? `Region ${r.num}` : 'Home'}</small><b>${r.name}</b><em>${r.id === REGION.id ? 'You are here' : r.tag}</em><span class="r-blurb">${r.blurb}</span></span>`;
+    b.addEventListener('click', () => pickRegion(r, b));
+    box.appendChild(b);
+  }
+  $('travel-msg').textContent = 'Where to?';
+}
+function pickRegion(r, b) {
+  const msg = $('travel-msg');
+  if (r.locked) {
+    b.classList.remove('shake');
+    void b.offsetWidth;
+    b.classList.add('shake');
+    msg.textContent = `🔒 ${r.name} is locked: coming in a future update!`;
+    return;
+  }
+  if (r.id === REGION.id) {
+    msg.textContent = `You're already in ${r.name}!`;
+    return;
+  }
+  travel(r.id);
+}
+function travel(id) {
+  const r = REGIONS.find((q) => q.id === id && !q.locked);
+  if (!r) return;
+  save.region = id;
+  store(SAVE_KEY, save);
+  mode = 'loading';
+  input.unlock();
+  for (const sc of ['pause', 'travel', 'hud', 'click']) show(sc, false);
+  $('load-text').textContent = `Travelling to ${r.name}…`;
+  $('load-fill').style.width = '0%';
+  show('loading', true);
+  // reload into the new region (keep ?test, drop ?region)
+  const u = new URL(location.href);
+  u.searchParams.delete('region');
+  setTimeout(() => location.assign(u.toString()), 350);
+}
+$('travel-btn').addEventListener('click', () => {
+  buildTravel();
+  show('travel', true);
+});
 
 function respawn() {
   const s = world.spawn;
@@ -508,9 +596,9 @@ $('fox-name').addEventListener('keydown', (e) => {
 
 // ---------- the Dawnstaff ----------
 let pickup = null; // the 'use' action that's picking it up
-const nearStaff = () => !save.staff && Math.hypot(player.pos.x - world.camp.staff.x, player.pos.z - world.camp.staff.z) < 2.2 && Math.abs(player.pos.y - world.camp.staff.y) < 1.5;
+const nearStaff = () => !save.staff && !!world.camp && Math.hypot(player.pos.x - world.camp.staff.x, player.pos.z - world.camp.staff.z) < 2.2 && Math.abs(player.pos.y - world.camp.staff.y) < 1.5;
 function tryUse() {
-  const cs = world.camp.staff;
+  const cs = world.camp?.staff;
   if (nearStaff()) {
     if (startUse(player, cs.x, cs.z, 0.75)) pickup = player.act;
     return;
@@ -597,9 +685,20 @@ function checkPickups() {
       }
     }
   }
+  // named places: a banner the first time you get to each one
+  const found = save.found[REGION.id];
+  for (const pl of world.places) {
+    if (found.includes(pl.id)) continue;
+    if (Math.hypot(p.x - pl.x, p.z - pl.z) > pl.r || (pl.minY && p.y < pl.minY)) continue;
+    found.push(pl.id);
+    store(SAVE_KEY, save);
+    audio.chime(pl.id === 'summit', true);
+    hud.banner(pl.name, pl.sub || REGION.name, 4);
+    if (pl.id === 'summit') hero.event({ type: 'shard', all: true }); // made it to the top!
+  }
   // touching the Waystone attunes it (it's where you respawn)
   const w = world.waystone;
-  if (!save.attuned && Math.hypot(p.x - w.x, p.z - w.z) < 2.6) {
+  if (HOME && !save.attuned && Math.hypot(p.x - w.x, p.z - w.z) < 2.6) {
     save.attuned = true;
     store(SAVE_KEY, save);
     audio.chime(false, true);
@@ -613,11 +712,13 @@ const look = new Vector3();
 
 function titleCamera(t) {
   const a = 2.35 + Math.sin(t * 0.03) * 0.5;
-  const ws = spot('waystone');
+  const ws = world.waystone;
   const x = ws.x + Math.cos(a) * 120;
   const z = ws.z + Math.sin(a) * 120;
   camera.position.set(x, Math.max(heightAt(x, z), 0) + 30, z);
-  look.set(ws.x + 40, heightAt(ws.x, ws.z) + 22, ws.z - 140);
+  // Hearthmeadow: toward Sunward Cliff · elsewhere: up the valley, north
+  if (HOME) look.set(ws.x + 40, heightAt(ws.x, ws.z) + 22, ws.z - 140);
+  else look.set(ws.x, heightAt(ws.x, ws.z) + 70, ws.z - 500);
   camera.lookAt(look);
 }
 
@@ -769,20 +870,23 @@ function frame(now) {
 
   // world follows the camera
   const cp = camera.position;
+  if (Math.abs(reachFor(cp.y) - reach) > 0.02) setReach(reachFor(cp.y));
   terrain.update(cp.x, cp.y, cp.z);
   const inGame = mode === 'play' || mode === 'paused'; // (paused: the hero is still standing there)
   flora.update(cp, inGame ? draw : cp, time);
-  camp.update(time, renderer.domElement.height);
-  life.update(dt, time, inGame ? draw : cp, renderer.domElement.height);
+  camp?.update(time, renderer.domElement.height);
+  life?.update(dt, time, inGame ? draw : cp, renderer.domElement.height);
+  snow?.update(time, cp, renderer.domElement.height);
   sky.mesh.position.copy(cp);
   sky.uniforms.time.value = time;
   water.mesh.position.set(cp.x, 0, cp.z);
-  water.mesh.scale.set(viewDist * 2.6, 1, viewDist * 2.6);
+  water.mesh.scale.set(viewDist * reach * 2.6, 1, viewDist * reach * 2.6);
   water.uniforms.time.value = time;
   terrain.material.userData.u.time.value = time;
   shards.update(time, dt);
-  waystoneGlow.userData.material.opacity = save.attuned ? 0.75 + Math.sin(time * 2.4) * 0.2 : 0.35;
-  waystoneGlow.userData.beam.visible = save.attuned;
+  const attuned = save.attuned || !HOME; // (elsewhere you always come back to the arrival stone)
+  waystoneGlow.userData.material.opacity = attuned ? 0.75 + Math.sin(time * 2.4) * 0.2 : 0.35;
+  waystoneGlow.userData.beam.visible = attuned;
   // the sun's shadow box follows the hero
   const fp = mode === 'play' ? draw : cp;
   const sx = Math.round(fp.x * 2) / 2;
@@ -861,6 +965,9 @@ if (TEST) {
     START,
     spot,
     heightAt,
+    region: REGION.id,
+    travel: (id) => travel(id),
+    snow,
     get mode() {
       return mode;
     },

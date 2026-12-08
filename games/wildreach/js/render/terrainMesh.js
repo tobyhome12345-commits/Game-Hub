@@ -14,10 +14,11 @@ import {
   BufferGeometry, BufferAttribute, Mesh, Group, MeshLambertMaterial, CanvasTexture, RepeatWrapping,
   LinearMipmapLinearFilter, SRGBColorSpace, NoColorSpace,
 } from 'three';
-import { WORLD } from '../core/terrain.js';
+import { WORLD, heightAt, SEA } from '../core/terrain.js';
 
 const RES = 32;
-const MAX_LEVEL = 7; // 4096 / 2^7 = 32 m tiles with 1 m cells
+// the finest tiles are 32 m with 1 m cells: 4096 m / 2^7, 16384 m / 2^9…
+const maxLevel = () => Math.round(Math.log2(WORLD.size / 32));
 const MAX_INFLIGHT = 4;
 const KEEP = 420; // tiles kept in memory
 
@@ -191,18 +192,21 @@ export function createTerrain({ worker }) {
     queue.push({ key, level, x0, z0, size, d });
   }
 
-  // how far the camera is from a tile's square (flat), plus a bit for height
+  // how far the camera is from a tile's square (flat), plus a bit for its height ABOVE the ground
+  // (not its height above the sea: standing on a 1 km mountain, the tiles under your feet must
+  // still be the finest ones, the same 1 m triangles you stand on)
   let cx = 0;
   let cz = 0;
-  let cy = 0;
+  let cy = 0; // camera height above the ground
+  let top = 7;
   function dist(x0, z0, size) {
     const dx = Math.max(x0 - cx, 0, cx - (x0 + size));
     const dz = Math.max(z0 - cz, 0, cz - (z0 + size));
-    return Math.hypot(dx, dz, Math.max(0, cy - 120) * 0.5);
+    return Math.hypot(dx, dz, Math.max(0, cy - 110) * 0.5);
   }
 
   const show = [];
-  const wantSplit = (level, x0, z0, size) => level < MAX_LEVEL && dist(x0, z0, size) < size * split;
+  const wantSplit = (level, x0, z0, size) => level < top && dist(x0, z0, size) < size * split;
   const has = (level, ix, iz) => tiles.has(keyOf(level, ix, iz));
 
   // can this square be drawn without holes?
@@ -260,8 +264,9 @@ export function createTerrain({ worker }) {
   function update(camX, camY, camZ) {
     frame++;
     cx = camX;
-    cy = camY;
+    cy = camY - Math.max(heightAt(camX, camZ), SEA);
     cz = camZ;
+    top = maxLevel();
     for (const t of tiles.values()) t.mesh.visible = false;
     show.length = 0;
     queue.length = 0;

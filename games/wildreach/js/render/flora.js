@@ -39,7 +39,7 @@ function natureMaterial(u, { swayFrom = 1.6, sway = 0.022, fadeFar = 0, dissolve
   };
   m.userData.u = own;
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, own, { time: u.time, focus: u.focus, playerPos: u.playerPos });
+    Object.assign(s.uniforms, own, { time: u.time, focus: u.focus, playerPos: u.playerPos, snow: u.snow });
     s.vertexShader = s.vertexShader
       .replace(
         'void main() {',
@@ -48,6 +48,8 @@ function natureMaterial(u, { swayFrom = 1.6, sway = 0.022, fadeFar = 0, dissolve
         uniform vec3 playerPos;
         uniform float swayFrom, swayAmt, fadeFar, bend, bendH;
         varying float vFade;
+        varying float vUp;
+        varying vec3 vSnowP;
         void main() {`,
       )
       .replace(
@@ -60,6 +62,9 @@ function natureMaterial(u, { swayFrom = 1.6, sway = 0.022, fadeFar = 0, dissolve
           transformed.x += sin(time * 1.3 + ip.x * 0.31 + ip.z * 0.17) * sway * gust;
           transformed.z += cos(time * 1.05 + ip.z * 0.27) * sway * 0.7 * gust;
           vFade = fadeFar > 0.0 ? 1.0 - smoothstep(fadeFar * 0.8, fadeFar, length(ip.xz - focus.xz)) : 1.0;
+          // which way this bit of the plant faces (for snow on top: plants only turn round y)
+          vUp = objectNormal.y;
+          vSnowP = position + ip * 0.37;
           // walking through: leaves and stems lean away from the hero (worked out in the plant's own
           // space, so it follows its turn and size)
           if (bend > 0.0) {
@@ -81,8 +86,10 @@ function natureMaterial(u, { swayFrom = 1.6, sway = 0.022, fadeFar = 0, dissolve
     s.fragmentShader = s.fragmentShader
       .replace(
         'void main() {',
-        `uniform float dissolve, glow;
+        `uniform float dissolve, glow, snow;
         varying float vFade;
+        varying float vUp;
+        varying vec3 vSnowP;
         void main() {
         {
           float dn = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
@@ -94,11 +101,21 @@ function natureMaterial(u, { swayFrom = 1.6, sway = 0.022, fadeFar = 0, dissolve
           }
         }`,
       )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        // snowy regions: a white layer on everything that faces up (patchy at the edges)
+        if (snow > 0.0) {
+          float sp = sin(vSnowP.x * 7.1 + sin(vSnowP.z * 5.3)) * sin(vSnowP.z * 6.3 + vSnowP.y * 4.1) * 0.18;
+          float cover = smoothstep(0.18, 0.55, vUp + sp) * snow;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.92, 0.97), cover);
+        }`,
+      )
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * glow;');
     // thin leaves: light both sides the same (no dark backs)
     if (thin) s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  normal = normalize(vNormal);');
   };
-  m.customProgramCacheKey = () => `wr-nature-v2${thin ? 't' : ''}${bend > 0 ? 'b' : ''}`;
+  m.customProgramCacheKey = () => `wr-nature-v3${thin ? 't' : ''}${bend > 0 ? 'b' : ''}`;
   return m;
 }
 
@@ -207,12 +224,15 @@ function finish(m, n, on = true) {
   if (m.instanceColor) m.instanceColor.needsUpdate = true;
 }
 
-// a natural little colour wobble per tree (and a few oaks / birches turning golden)
+// a natural little colour wobble per tree (and a few oaks / birches turning golden;
+// in snowy regions every birch has turned gold, like a larch in late autumn)
 const tint = new Color();
+let goldBirch = false;
 function treeTint(x, z, type) {
   const a = hash2(Math.floor(x * 3), Math.floor(z * 3), 801);
   const b = hash2(Math.floor(x * 3), Math.floor(z * 3), 802);
   if (type === 1 && a < 0.07) return tint.setRGB(1.25, 1.02, 0.55);
+  if (type === 2 && goldBirch) return tint.setRGB(2.4 + 0.5 * b, 0.82 + 0.1 * a, 0.45 + 0.15 * b); // (green leaves × this = gold)
   if (type === 2 && a < 0.1) return tint.setRGB(1.18, 1.1, 0.7);
   const v = 0.86 + 0.26 * b;
   return tint.setRGB(v * (0.97 + 0.08 * a), v, v * (0.92 + 0.1 * (1 - a)));
@@ -222,7 +242,7 @@ export function createFlora({ worker, detailMap }) {
   void detailMap;
   const group = new Group();
   group.name = 'flora';
-  const u = { time: { value: 0 }, playerPos: { value: new Vector3() }, focus: { value: new Vector3() }, radius: { value: 40 } };
+  const u = { time: { value: 0 }, playerPos: { value: new Vector3() }, focus: { value: new Vector3() }, radius: { value: 40 }, snow: { value: 0 } };
 
   // ---------- trees: 3 kinds × 3 detail levels ----------
   const treeMat = natureMaterial(u, { dissolve: 1 });
@@ -453,6 +473,11 @@ export function createFlora({ worker, detailMap }) {
 
   return {
     group,
+    // snowy regions: white on top of every plant and rock (0 = none)
+    setSnow(k) {
+      u.snow.value = k;
+      goldBirch = k > 0;
+    },
     setQuality(qq) {
       q = { scatter: 1, ...qq };
       grassSpacing = qq.grass === 2 ? 0.46 : 0.56;

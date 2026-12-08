@@ -92,9 +92,9 @@ export function createFx(world) {
 
   // ---------- the Dawnstaff waiting at the camp ----------
   const waiting = buildStaff();
-  const cs = world.camp.staff;
+  const cs = world.camp?.staff;
   // stand it up, then tip it toward the crates (it leans on them); the foot stays put
-  {
+  if (cs) {
     const tipDir = new Vector3(-Math.sin(cs.yaw), 0, -Math.cos(cs.yaw));
     const axis = new Vector3(0, 1, 0).cross(tipDir).normalize();
     waiting.group.quaternion.setFromAxisAngle(axis, cs.lean);
@@ -118,7 +118,7 @@ export function createFx(world) {
     },
     // the staff at the camp: shown until it's picked up
     setWaiting(on) {
-      waiting.group.visible = on;
+      waiting.group.visible = on && !!cs;
     },
     waiting,
     update(dt, time, p, hero, cb) {
