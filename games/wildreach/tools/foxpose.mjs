@@ -13,6 +13,7 @@ import { makeFoxRig, poseFox, BONES } from '../js/render/fox.js';
 
 const VERBOSE = process.argv.includes('--verbose');
 const v = makeFoxRig();
+v.t = 0; // (breathing etc. start at the same moment every run)
 const mesh = v.mesh;
 const pos = mesh.geometry.attributes.position;
 const si = mesh.geometry.attributes.skinIndex;
@@ -54,9 +55,9 @@ function lowest(list) {
 }
 
 // a fake sim fox to pose from
-const f = { x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0, yaw: 0, pyaw: 0, anim: { speed: 0, sit: 0, lie: 0, cower: 0, eat: 0, happy: 0, alert: 0, sniff: 0, look: { x: 0, y: 0, z: 0 }, looking: false } };
+const f = { x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0, yaw: 0, pyaw: 0, anim: { speed: 0, sit: 0, lie: 0, cower: 0, eat: 0, happy: 0, alert: 0, sniff: 0, dig: 0, growl: 0, look: { x: 0, y: 0, z: 0 }, looking: false } };
 const settle = (anim, secs = 3) => {
-  Object.assign(f.anim, { speed: 0, sit: 0, lie: 0, cower: 0, eat: 0, happy: 0, alert: 0, sniff: 0 }, anim);
+  Object.assign(f.anim, { speed: 0, sit: 0, lie: 0, cower: 0, eat: 0, happy: 0, alert: 0, sniff: 0, dig: 0, growl: 0 }, anim);
   for (let i = 0; i < secs * 60; i++) poseFox(v, f, 1 / 60, 1, { flat: true });
   v.root.updateMatrixWorld(true);
 };
@@ -120,6 +121,21 @@ for (const [name, a] of [['sniff', { sniff: 1 }], ['eat', { eat: 1 }]]) {
   const lo = lowest(all);
   check(name, head < 0.12 && lo > -0.025, `nose ${(head * 100).toFixed(1)} cm off the ground, lowest ${(lo * 100).toFixed(1)} cm`);
 }
+// digging: the scraping front paws must never go through the ground, nose down near it
+{
+  settle({ dig: 1 }, 2);
+  let lo = Infinity;
+  let head = Infinity;
+  for (let i = 0; i < 60; i++) {
+    poseFox(v, f, 1 / 60, 1, { flat: true });
+    v.root.updateMatrixWorld(true);
+    lo = Math.min(lo, lowest(all));
+    head = Math.min(head, lowest(headIdx));
+  }
+  check('dig', lo > -0.025 && head < 0.16, `lowest ${(lo * 100).toFixed(1)} cm, nose ${(head * 100).toFixed(1)} cm off the ground`);
+}
+settle({ growl: 1, cower: 0.45, alert: 1 });
+check('growl', lowest(all) > -0.025, `lowest ${(lowest(all) * 100).toFixed(1)} cm`);
 // cower + wag
 settle({ cower: 1 });
 {

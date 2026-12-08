@@ -495,6 +495,69 @@ export function createAudio() {
         case 'foxHide':
           tone({ freq: 1000, to: 640, type: 'sine', dur: 0.4, gain: 0.04 * near(e, p), attack: 0.05 });
           break;
+        case 'wildFlee': {
+          const k = near(e, p, 60);
+          if (e.kind === 'rabbit') {
+            // the warning thump of a hind foot, then a patter through the grass
+            for (const d of [0, 0.19]) tone({ freq: 120, to: 60, type: 'sine', dur: 0.12, gain: 0.16 * k, delay: d });
+            for (let i = 0; i < 7; i++) burst({ freq: 2600 + Math.random() * 900, q: 0.9, dur: 0.05, gain: 0.025 * k * (1 - i / 8), delay: 0.32 + i * 0.09 });
+          } else {
+            // a sharp snort, then hooves thudding away
+            burst({ freq: 1500, q: 0.6, dur: 0.22, gain: 0.09 * k, attack: 0.01, sweep: 0.45 });
+            for (let i = 0; i < 8; i++) tone({ freq: 95 + Math.random() * 20, to: 55, type: 'sine', dur: 0.09, gain: 0.12 * k * (1 - i / 9), delay: 0.25 + i * 0.13 + (i % 2) * 0.04 });
+          }
+          break;
+        }
+        case 'foxSmell':
+          // sniff sniff
+          for (const d of [0, 0.14, 0.3]) burst({ freq: 3200, q: 1.5, dur: 0.07, gain: 0.035 * near(e, p), attack: 0.02, delay: d });
+          break;
+        case 'foxDig': {
+          // scritch-scratch for a couple of seconds
+          const k = near(e, p);
+          for (let i = 0; i < 14; i++) burst({ type: 'lowpass', freq: 900 + Math.random() * 500, q: 0.8, dur: 0.07, gain: 0.05 * k, delay: 0.05 + i * 0.16 + Math.random() * 0.04 });
+          break;
+        }
+        case 'seedDug':
+          // a sparkly rising "ta-da"
+          for (const [f, d] of [[880, 0], [1175, 0.08], [1568, 0.16]]) tone({ freq: f, type: 'sine', dur: 0.6, gain: 0.05 * near(e, p), delay: d });
+          yip(0.5 * near(e, p), 0.3, 1.1);
+          break;
+        case 'seedTake':
+          for (const [f, d] of [[1047, 0], [1319, 0.07], [1760, 0.14]]) tone({ freq: f, type: 'triangle', dur: 0.7, gain: 0.07, delay: d });
+          break;
+        case 'healthUp':
+          for (const [f, d] of [[523, 0], [659, 0.1], [784, 0.2], [1047, 0.3], [1319, 0.42]]) tone({ freq: f, type: 'triangle', dur: 1.1, gain: 0.08, delay: d });
+          tone({ freq: 130, to: 260, type: 'sine', dur: 0.9, gain: 0.12 });
+          break;
+        case 'foxGrowl': {
+          // a low rumbling growl (a buzzy note, wobbling)
+          if (!ctx) break;
+          const t = ctx.currentTime;
+          const o = ctx.createOscillator();
+          o.type = 'sawtooth';
+          o.frequency.setValueAtTime(95, t);
+          o.frequency.linearRampToValueAtTime(82, t + 1.1);
+          const f = ctx.createBiquadFilter();
+          f.type = 'lowpass';
+          f.frequency.value = 520;
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(0.09 * near(e, p), t + 0.12);
+          g.gain.setValueAtTime(0.09 * near(e, p), t + 0.9);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 1.2);
+          const lfo = ctx.createOscillator();
+          lfo.frequency.value = 23;
+          const lg = ctx.createGain();
+          lg.gain.value = 0.04 * near(e, p);
+          lfo.connect(lg).connect(g.gain);
+          o.connect(f).connect(g).connect(master);
+          o.start(t);
+          lfo.start(t);
+          o.stop(t + 1.3);
+          lfo.stop(t + 1.3);
+          break;
+        }
         case 'foxPop':
           burst({ freq: 1700, q: 0.7, dur: 0.3, gain: 0.03 * near(e, p), attack: 0.04, sweep: 0.7 });
           break;

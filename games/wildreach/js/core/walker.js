@@ -120,7 +120,7 @@ export function walk(world, a, dt, speed, accel, r) {
   const y = groundHeight(nx, nz);
   if (world.trunks) {
     for (const t of world.trunks(nx, nz)) {
-      const d = propPush(t, nx, nz, y + 0.3, r, _o);
+      const d = propPush(t, nx, nz, y + (a.hy ?? 0.3), r, _o); // (a.hy: how high up it's checked: low for a small animal)
       if (d > 0) {
         // (fast enough to beat a sprint into it, never a big jump)
         nx += _o.nx * Math.min(d, 0.35);

@@ -40,7 +40,7 @@ Wildreach is a big game, so it's being built a chapter at a time.
 - Body-check bot: `tools/animtest.mjs` (sliding feet, sinking, pops, arms in the body, hip / ankle / wrist
   ranges, crossed legs).
 
-## 🔨 Chapter 2: Gloom & Friends (being built now)
+## ✅ Chapter 2: Gloom & Friends (done)
 Walking to five points was boring, so every Sky Shard gets guarded, and you choose: fight or sneak.
 - ✅ **New moves:** the glowing **Dawnstaff** (waiting at the explorer camp) with a 3-hit combo, a charged
   light burst, a dodge roll, sneaking (crouch-walk) and throwing stones (an arc shows where they land).
@@ -66,7 +66,15 @@ Walking to five points was boring, so every Sky Shard gets guarded, and you choo
   third visit it trusts you, and you get to **name it**. Your fox trots after you everywhere, sits by you when
   you stop (curls up for a nap if you wait), loves a pat (E), hides when gloom creatures attack, and finds its
   own way back to you after you climb, glide or swim.
-- ⬜ Hidden **Sun Seeds** your fox sniffs out (more health), its growl warning, rabbits and deer.
+- ✅ **Sun Seeds:** 9 glowing seeds are buried around the meadow. Your fox sniffs them out and digs them up:
+  grab them, and every 3 make your health bar grow.
+- ✅ **Growl warning:** your fox stops and growls when gloom creatures are close ahead (a paw-arrow on screen
+  points at them), so you can sneak round or get your staff ready.
+- ✅ **Rabbits and deer:** little groups graze round the meadow. Run at them and they bolt from far away
+  (rabbits zig-zag and thump a warning, deer snort and bound off with their white tails up). Sneak (C) and
+  move slowly, and you can creep right up close; stand still and they sit up and watch you.
+- Checking bots for all of it: `tools/gloomtest.mjs` (fight / sneak / careless / masher at every camp),
+  `tools/foxtest.mjs` + `tools/foxpose.mjs` (the fox), `tools/wildtest.mjs` + `tools/wildpose.mjs` (the animals).
 
 ## 🔜 Ideas for the next chapters (in rough order)
 1. **World map** + markers, and fast travel between Waystones you've attuned.
