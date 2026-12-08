@@ -36,6 +36,8 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
     unbindFill: $('unbind-fill'),
     boss: $('boss'),
     bossFill: $('boss-fill'),
+    berries: $('berries'),
+    berryCount: $('berry-count'),
   };
 
   // ---------- compass ----------
@@ -83,10 +85,24 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
     marks.push({ s, bearing: () => Math.atan2(cs.x - player.pos.x, -(cs.z - player.pos.z)), target: t });
   }
 
+  // any other place to point at (the fox's den): hidden() says when it's not needed
+  function addMark(x, z, icon, color, hidden) {
+    const s = document.createElement('span');
+    s.className = 'mark';
+    s.innerHTML = `<i style="color:${color};font-style:normal">${icon}</i><small style="color:${color}"></small>`;
+    el.strip.appendChild(s);
+    const t = { s, small: s.querySelector('small'), x, z, id: 'extra', last: '' };
+    marks.push({ s, bearing: () => Math.atan2(x - player.pos.x, -(z - player.pos.z)), target: t, hidden });
+  }
+
   function updateCompass() {
     const view = -rig.yaw; // the bearing straight ahead
     for (const m of marks) {
-      if (m.target && ((m.target.id === 'staff' && player.staff) || (m.target.id !== 'waystone' && m.target.id !== 'staff' && taken?.(m.target.id)))) {
+      if (m.hidden && m.hidden()) {
+        m.s.style.display = 'none';
+        continue;
+      }
+      if (m.target && ((m.target.id === 'staff' && player.staff) || (m.target.id !== 'waystone' && m.target.id !== 'staff' && m.target.id !== 'extra' && taken?.(m.target.id)))) {
         m.s.style.display = 'none';
         continue;
       }
@@ -336,11 +352,29 @@ export function createHud({ world, camera, rig, player, taken, shardCount }) {
   let lastHealth = -1;
   let lastMax = -1;
   let sneaking = false;
+  let berryN = -1;
+  let berryShow = false;
   return {
     banner,
     toast,
     hurt,
     fade,
+    addMark,
+    // the berries you carry (for the fox)
+    berries(n, show) {
+      if (show !== berryShow) {
+        berryShow = show;
+        el.berries.classList.toggle('show', show);
+      }
+      if (n === berryN) return;
+      el.berryCount.textContent = String(n);
+      if (n > berryN && berryN >= 0) {
+        el.berries.classList.remove('pop');
+        void el.berries.offsetWidth;
+        el.berries.classList.add('pop');
+      }
+      berryN = n;
+    },
     // [[key, text], ...]: what you can do right here (shown while standing on the ground)
     hint(list) {
       hints = list;

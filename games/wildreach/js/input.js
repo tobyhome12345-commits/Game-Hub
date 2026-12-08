@@ -14,6 +14,7 @@ export function createInput(canvas) {
 
   addEventListener('keydown', (e) => {
     if (e.repeat) return;
+    if (e.target && e.target.tagName === 'INPUT' && e.target.type === 'text') return; // (typing a name)
     keys.add(e.code);
     pressed.add(e.code);
     for (const f of listeners.key) f(e.code);

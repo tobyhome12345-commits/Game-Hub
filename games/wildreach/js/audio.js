@@ -78,6 +78,13 @@ export function createAudio() {
     o.stop(t + dur + 0.05);
   }
 
+  // a fox yip: a quick bright up-down chirp (k = loudness, pitch = higher for a scared one)
+  function yip(k = 1, delay = 0, pitch = 1) {
+    if (k <= 0.01) return;
+    tone({ freq: 1050 * pitch, to: 1650 * pitch, type: 'triangle', dur: 0.08, gain: 0.07 * k, delay });
+    tone({ freq: 1500 * pitch, to: 900 * pitch, type: 'sine', dur: 0.12, gain: 0.05 * k, delay: delay + 0.06 });
+  }
+
   function startWind() {
     const src = ctx.createBufferSource();
     src.buffer = noiseBuf;
@@ -159,7 +166,8 @@ export function createAudio() {
 
   // a creature sound, quieter far away
   function near(e, p, far = 45) {
-    const d = Math.hypot(e.x - p.pos.x, e.y - p.pos.y, e.z - p.pos.z);
+    if (e.x === undefined) return 1;
+    const d = Math.hypot(e.x - p.pos.x, (e.y ?? p.pos.y) - p.pos.y, e.z - p.pos.z);
     return Math.max(0.1, 1 - d / far);
   }
 
@@ -446,6 +454,50 @@ export function createAudio() {
           for (const [f, d] of [[523, 0.15], [659, 0.25], [784, 0.35], [1047, 0.45]]) tone({ freq: f, type: 'triangle', dur: 1.2, gain: 0.07, delay: d });
           break;
         }
+        // ---- the fox (quieter far away) ----
+        case 'berries':
+          // a leafy rustle + a little pluck
+          burst({ freq: 2600, q: 0.8, dur: 0.3, gain: 0.06, attack: 0.03, sweep: 0.7 });
+          tone({ freq: 880, to: 1150, type: 'sine', dur: 0.12, gain: 0.05, delay: 0.16 });
+          break;
+        case 'toss':
+          burst({ freq: 1800, q: 1.2, dur: 0.14, gain: 0.04, attack: 0.03, sweep: 1.3, delay: 0.18 });
+          break;
+        case 'berryLand':
+          burst({ type: 'lowpass', freq: 700, q: 0.8, dur: 0.06, gain: 0.05 * near(e, p) });
+          break;
+        case 'foxCome':
+          yip(0.6 * near(e, p));
+          break;
+        case 'foxFlee': {
+          const k = near(e, p);
+          yip(k, 0, 1.25);
+          burst({ freq: 2000, q: 0.7, dur: 0.35, gain: 0.05 * k, attack: 0.02, sweep: 0.6, delay: 0.1 });
+          break;
+        }
+        case 'foxEat':
+          // munch munch munch
+          for (let i = 0; i < 3; i++) burst({ type: 'lowpass', freq: 1300 + i * 150, q: 1.5, dur: 0.06, gain: 0.05 * near(e, p), delay: 0.15 + i * 0.17 });
+          break;
+        case 'foxTrust':
+          yip(0.8, 0.5);
+          yip(0.6, 0.68, 1.1);
+          break;
+        case 'foxFriend':
+          for (const [d, k] of [[0, 1], [0.16, 1.1], [0.32, 1.25]]) yip(0.9, d, k);
+          for (const [f, d] of [[659, 0.5], [784, 0.6], [988, 0.7], [1319, 0.82]]) tone({ freq: f, type: 'triangle', dur: 1.0, gain: 0.07, delay: d });
+          break;
+        case 'foxPet':
+          // a happy little whine
+          tone({ freq: 760, to: 980, type: 'sine', dur: 0.3, gain: 0.045, attack: 0.06 });
+          tone({ freq: 980, to: 1250, type: 'sine', dur: 0.35, gain: 0.04, attack: 0.06, delay: 0.35 });
+          break;
+        case 'foxHide':
+          tone({ freq: 1000, to: 640, type: 'sine', dur: 0.4, gain: 0.04 * near(e, p), attack: 0.05 });
+          break;
+        case 'foxPop':
+          burst({ freq: 1700, q: 0.7, dur: 0.3, gain: 0.03 * near(e, p), attack: 0.04, sweep: 0.7 });
+          break;
         case 'pickup':
           for (const [f, d] of [[523, 0], [784, 0.1], [1047, 0.2], [1568, 0.32]]) tone({ freq: f, type: 'triangle', dur: 1.1, gain: 0.08, delay: d });
           break;

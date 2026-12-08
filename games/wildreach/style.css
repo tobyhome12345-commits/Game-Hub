@@ -87,6 +87,14 @@ kbd.wide { min-width: 64px; }
 .shards small { color: var(--dim); font-weight: 600; }
 .shard-icon { width: 12px; height: 18px; background: linear-gradient(160deg, #fff6c8, var(--gold) 45%, #e0902e); clip-path: polygon(50% 0, 100% 40%, 50% 100%, 0 40%); align-self: center; }
 .shards.pop { animation: pop 0.6s; }
+.berries { position: absolute; top: 56px; right: 20px; display: flex; align-items: baseline; gap: 6px; background: rgba(10, 20, 30, 0.45); padding: 5px 11px; border-radius: 12px; border: 1px solid var(--line); opacity: 0; transform: translateY(-4px); transition: opacity 0.25s, transform 0.25s; }
+.berries.show { opacity: 1; transform: none; }
+.berries.pop { animation: pop 0.5s; }
+.berries b { font-size: 1.1rem; color: #ff8a9c; }
+.berries small { color: var(--dim); font-weight: 600; }
+.berry-icon { width: 12px; height: 12px; border-radius: 50%; align-self: center; background: radial-gradient(circle at 35% 30%, #ffb3be, #c2334a 55%, #7d1528); box-shadow: 6px -3px 0 -3px #4c8f3c; }
+.name-input { font: inherit; font-size: 1.3rem; font-weight: 800; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.08); color: var(--ink); outline: none; }
+.name-input:focus { border-color: var(--leaf); }
 @keyframes pop { 30% { transform: scale(1.25); } }
 
 .stamina { position: absolute; left: 0; top: 0; width: 10px; height: 64px; border-radius: 99px; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.25); overflow: hidden; opacity: 0; transition: opacity 0.4s; display: flex; align-items: flex-end; }

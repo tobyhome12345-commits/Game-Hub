@@ -327,10 +327,14 @@ function sit(seed) {
   while (S.t < 4) step(S, { camYaw: 0.5, ay: 0.6 });
   const stopAt = S.t;
   let satAt = -1;
+  let satD = 9;
   let layAt = -1;
   while (S.t < stopAt + 25) {
     step(S, { camYaw: 0.5 });
-    if (satAt < 0 && F.fox.state === 'sit') satAt = S.t - stopAt;
+    if (satAt < 0 && F.fox.state === 'sit') {
+      satAt = S.t - stopAt;
+      satD = Math.hypot(F.fox.x - p.pos.x, F.fox.z - p.pos.z);
+    }
     if (layAt < 0 && F.fox.state === 'lie') layAt = S.t - stopAt;
   }
   // pet it
@@ -346,7 +350,8 @@ function sit(seed) {
     step(S, { camYaw: p.input.camYaw });
     petted = S.ev.some((e) => e.type === 'foxPet');
   }
-  return { ok: satAt > 0 && satAt < 4 && layAt > 10 && petted, satAt, layAt, petted };
+  // (it should sit within reach for a pat, without you walking over)
+  return { ok: satAt > 0 && satAt < 4 && satD < FOX.pet && layAt > 10 && petted, satAt, satD, layAt, petted };
 }
 
 // ---------- hide: a fight near you ----------
@@ -444,7 +449,7 @@ if (want('sit')) {
   const r = [];
   for (let i = 0; i < RUNS; i++) r.push(sit(400 + i));
   if (VERBOSE) for (const q of r) console.log('  ', JSON.stringify(q));
-  report('sit', `sat ${r.filter((q) => q.satAt > 0).length}/${RUNS} (avg ${(r.reduce((s, q) => s + q.satAt, 0) / RUNS).toFixed(1)} s)  lay down ${r.filter((q) => q.layAt > 0).length}/${RUNS}  petted ${r.filter((q) => q.petted).length}/${RUNS}`, r.every((q) => q.ok));
+  report('sit', `sat ${r.filter((q) => q.satAt > 0).length}/${RUNS} (avg ${(r.reduce((s, q) => s + q.satAt, 0) / RUNS).toFixed(1)} s, ${(r.reduce((s, q) => s + q.satD, 0) / RUNS).toFixed(2)} m away)  lay down ${r.filter((q) => q.layAt > 0).length}/${RUNS}  petted ${r.filter((q) => q.petted).length}/${RUNS}`, r.every((q) => q.ok));
 }
 if (want('hide')) {
   rs = 15;

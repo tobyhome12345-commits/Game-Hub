@@ -395,13 +395,22 @@ export function createFoxView(F) {
     den.position.set(F.den.x, lo - 0.02, F.den.z);
   }
   group.add(den);
+  const _p = new Vector3();
   return {
     group,
     rig: v,
+    // a spot on the fox's back for a petting hand (strokes from the neck toward the tail)
+    backAt(out, time) {
+      const f = F.fox;
+      v.bones.spine.getWorldPosition(_p);
+      const k = Math.sin(time * 4.2) * 0.07 - 0.03;
+      out.x = _p.x + Math.sin(f.yaw) * k;
+      out.y = _p.y + 0.1;
+      out.z = _p.z + Math.cos(f.yaw) * k;
+      return out;
+    },
     update(dt, time, alpha) {
       const f = F.fox;
-      // (far away and wild: asleep in the den, nothing to draw)
-      v.root.visible = F.friend || f.state !== 'roam' || Math.hypot(f.x - F.den.x, f.z - F.den.z) > 0.5 || true;
       poseFox(v, f, dt, alpha);
       const b = F.flying || F.landed;
       berry.visible = !!b;

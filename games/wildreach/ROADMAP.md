@@ -61,7 +61,12 @@ Walking to five points was boring, so every Sky Shard gets guarded, and you choo
   walk round it. Sneak past (it snores!) and climb the tower… or wake it up for a boss fight: roll away from
   its claw sweep, jump its shockwave slam, then whack its glowing crystal while it's stuck. At half health it
   calls two Gloomlings out of the ground.
-- ⬜ A **fox** to befriend (feed it berries), hidden Sun Seeds for more health, rabbits and deer.
+- ✅ **A fox friend!** A shy fox lives in a den at the western forest edge. Pick berries from bushes (E),
+  crouch, keep still and let it come: toss it a berry, then another, then hold one out in your hand. On the
+  third visit it trusts you, and you get to **name it**. Your fox trots after you everywhere, sits by you when
+  you stop (curls up for a nap if you wait), loves a pat (E), hides when gloom creatures attack, and finds its
+  own way back to you after you climb, glide or swim.
+- ⬜ Hidden **Sun Seeds** your fox sniffs out (more health), its growl warning, rabbits and deer.
 
 ## 🔜 Ideas for the next chapters (in rough order)
 1. **World map** + markers, and fast travel between Waystones you've attuned.

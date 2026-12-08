@@ -44,10 +44,11 @@ export const FOX = {
   // ---- berries ----
   berries: { max: 6, per: 2, reach: 1.0 }, // reach: m past the bush's edge
   // ---- friend ----
-  follow: { slot: 2.6, stop: 0.7, pop: 38, popAfter: 2.5, stuck: 5 },
+  follow: { slot: 2.6, close: 1.15, stop: 0.7, pop: 38, popAfter: 2.5, stuck: 5, ledge: 2.5, cutOff: 4 },
   sit: 1.2, // s after you stop, it sits
   lie: 16, // s sitting, it lies down
   pet: 1.9, // m: close enough to pet / feed by hand
+  petAt: 0.8, // m: it comes this close for a pat
   hide: 26, // m: a gloom creature fighting this close to you = it hides
   hideDist: 13, // m away from the fight it hides
 };
@@ -88,7 +89,7 @@ export function createFox(world, save = {}, seed = 3) {
     px: 0, py: 0, pz: 0, pyaw: 0,
     vx: 0, vz: 0, yaw: 0, steer: 0, side: 1, steerT: 0,
     state: 'roam', t: 0, goal: null, idle: 0, restUntil: 0, stuck: 0, popT: 0, stillT: 0, sitAt: null, calmT: 0, quietT: 0,
-    hideAt: null, fightT: 0,
+    hideAt: null, fightT: 0, cutT: 0,
     anim: { speed: 0, sit: 0, lie: 0, cower: 0, eat: 0, happy: 0, alert: 0, sniff: 0, look: { x: 0, y: 0, z: 0 }, looking: false },
   };
   const f = F.fox;
@@ -262,19 +263,8 @@ function go(F, f, dt, speed, stop, face = null) {
   }
   let moved = 0;
   if (speed > 0 || Math.hypot(f.vx, f.vz) > 0.02) {
-    if (speed === 0) {
-      // (coming to a stop)
-      const k = Math.exp(-dt * 10);
-      f.vx *= k;
-      f.vz *= k;
-      const nx = f.x + f.vx * dt;
-      const nz = f.z + f.vz * dt;
-      if (standable(world, nx, nz, FOX.r * 0.8)) {
-        f.x = nx;
-        f.z = nz;
-        f.y = groundHeight(nx, nz);
-      } else f.vx = f.vz = 0;
-    } else moved = walk(world, f, dt, speed, FOX.accel, FOX.r);
+    // (coming to a stop goes through walk() too, so it's still kept out of rocks and trees)
+    moved = walk(world, f, dt, speed, speed === 0 ? 10 : FOX.accel, FOX.r);
   }
   // stuck? (wanting to move but hardly moving)
   if (speed > 0.8 && moved < speed * dt * 0.25) f.stuck += dt;
@@ -517,10 +507,13 @@ function friend(F, p, dt, d, ps, G) {
   if (ps < 0.4 && onGround) f.stillT += dt;
   else f.stillT = 0;
 
-  // left far behind (or stuck): pop back near you where you can't see it
-  if (f.state !== 'hide' && onGround && (d > FOX.follow.pop || (f.stuck > FOX.follow.stuck && d > 8))) {
+  // you're up on a ledge (or down a cliff) it can't walk to: after a while it finds its own way up (a pop)
+  if (onGround && Math.abs(p.pos.y - f.y) > FOX.follow.ledge && d < 30) f.cutT += dt;
+  else f.cutT = 0;
+  // left far behind (or stuck, or cut off): pop back near you where you can't see it
+  if (f.state !== 'hide' && onGround && (d > FOX.follow.pop || (f.stuck > FOX.follow.stuck && d > 4) || f.cutT > FOX.follow.cutOff)) {
     f.popT += dt;
-    if (f.popT > FOX.follow.popAfter || f.stuck > FOX.follow.stuck) {
+    if (f.popT > FOX.follow.popAfter || f.stuck > FOX.follow.stuck || f.cutT > FOX.follow.cutOff) {
       // (somewhere you can't see it; if there's nowhere like that for a long while, anywhere near you)
       const anywhere = f.popT > FOX.follow.popAfter + 8;
       if (popNear(F, p, anywhere)) {
@@ -556,11 +549,21 @@ function friend(F, p, dt, d, ps, G) {
       break;
     }
     case 'pet': {
-      an.sit += (1 - an.sit) * (1 - Math.exp(-dt * 6));
-      an.lie = Math.max(0, an.lie - dt * 2);
+      // it trots right up to you for the pat, then sits and leans in
+      if (!f.goal) {
+        const dx = f.x - p.pos.x;
+        const dz = f.z - p.pos.z;
+        const dl = Math.hypot(dx, dz) || 1;
+        const k = Math.min(dl, FOX.petAt);
+        f.goal = spotNear(F.world, p.pos.x + (dx / dl) * k, p.pos.z + (dz / dl) * k, FOX.r, 1, null) || { x: f.x, z: f.z };
+      }
+      const walking = f.t < 1.2 && Math.hypot(f.goal.x - f.x, f.goal.z - f.z) > 0.1;
+      if (walking) an.sit = Math.max(0, an.sit - dt * 6);
+      else an.sit += (1 - an.sit) * (1 - Math.exp(-dt * 6));
+      an.lie = Math.max(0, an.lie - dt * 3);
       an.happy = Math.max(an.happy, 0.6);
       lookAt(f, p.pos.x, p.pos.y + 1.2, p.pos.z);
-      go(F, f, dt, 0, 1, p.pos);
+      go(F, f, dt, walking ? FOX.speed.walk : 0, 0.08, p.pos);
       if (!petting) {
         set(f, 'sit');
         f.sitAt = { x: p.pos.x, z: p.pos.z };
@@ -604,8 +607,10 @@ function friend(F, p, dt, d, ps, G) {
         const bz = Math.cos(yaw);
         const sx = Math.cos(yaw) * f.side * 0.55;
         const sz = -Math.sin(yaw) * f.side * 0.55;
-        tx = p.pos.x + (bx + sx) * FOX.follow.slot;
-        tz = p.pos.z + (bz + sz) * FOX.follow.slot;
+        // (you've stopped: it comes right up beside you, close enough for a pat)
+        const slot = f.stillT > 0.5 ? FOX.follow.close : FOX.follow.slot;
+        tx = p.pos.x + (bx + sx) * slot;
+        tz = p.pos.z + (bz + sz) * slot;
       } else {
         tx = p.pos.x;
         tz = p.pos.z;
@@ -617,7 +622,7 @@ function friend(F, p, dt, d, ps, G) {
       const gd = Math.hypot(f.goal.x - f.x, f.goal.z - f.z);
       // as fast as it needs: walk, trot, run, sprint to catch up
       const sp = gd > 12 ? FOX.speed.sprint : gd > 5 ? Math.max(FOX.speed.run, ps * 1.15) : gd > 1.5 ? Math.max(FOX.speed.trot, ps * 1.05) : Math.max(FOX.speed.walk, ps);
-      go(F, f, dt, sp, FOX.follow.stop, p.pos);
+      go(F, f, dt, sp, f.stillT > 0.5 ? 0.25 : FOX.follow.stop, p.pos);
       if (d < 6) lookAt(f, p.pos.x, p.pos.y + 1.3, p.pos.z);
       // you've stopped: it sits down by you
       if (f.stillT > FOX.sit && d < 5 && Math.hypot(f.vx, f.vz) < 0.4) {

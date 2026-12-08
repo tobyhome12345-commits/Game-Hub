@@ -6,7 +6,7 @@
 //  smooths between physics steps.
 // =============================================================
 
-import { WebGLRenderer, Scene, PerspectiveCamera, ACESFilmicToneMapping, SRGBColorSpace, Vector3, PCFShadowMap } from 'three';
+import { WebGLRenderer, Scene, PerspectiveCamera, ACESFilmicToneMapping, SRGBColorSpace, Vector3, PCFShadowMap, Frustum, Matrix4, Sphere } from 'three';
 import { createTerrain } from './render/terrainMesh.js';
 import { createSky, createWater, createLights, createFog, SKY } from './render/sky.js';
 import { createHero } from './render/hero.js';
@@ -19,7 +19,7 @@ import { heightAt, groundHeight, START, spot } from './core/terrain.js';
 import { createWorld } from './core/world.js';
 import { createPlayer, stepPlayer, placePlayer, TUNING } from './core/player.js';
 import { createCombat, stepCombat } from './core/combat.js';
-import { startUse, startChannel } from './core/actions.js';
+import { startUse, startChannel, startToss } from './core/actions.js';
 import { createFx } from './render/fx.js';
 import { attachTrunks } from './core/plants.js';
 import { createInput } from './input.js';
@@ -49,10 +49,11 @@ const store = (k, v) => {
   }
 };
 const settings = load(SETTINGS_KEY, { quality: 'medium', sens: 1, volume: 0.7, invert: false });
-const NEW_SAVE = () => ({ shards: [], staminaMax: TUNING.stamina.max, attuned: false, started: false, staff: false, camps: {}, tips: {} });
+const NEW_SAVE = () => ({ shards: [], staminaMax: TUNING.stamina.max, attuned: false, started: false, staff: false, camps: {}, tips: {}, fox: {} });
 let save = load(SAVE_KEY, NEW_SAVE());
 save.camps = save.camps || {};
 save.tips = save.tips || {};
+save.fox = save.fox || {};
 
 const QUALITY = {
   low: { view: 1100, ratio: 1, shadow: 0, split: 0.95, grass: 0, trees: 380, scatter: 0.6 },
@@ -138,6 +139,34 @@ Promise.all([import('./core/creatures.js'), import('./render/gloom.js'), import(
   aura = ga.createAura(G, world);
   scene.add(aura.group);
 });
+
+// ---------- the fox (also loaded on the side) ----------
+let F = null; // the fox sim (core/fox.js)
+let foxApi = null;
+let foxView = null;
+const FOX_ACTS = { startUse, startToss };
+Promise.all([import('./core/fox.js'), import('./render/fox.js')]).then(([fc, fv]) => {
+  foxApi = fc;
+  F = fc.createFox(world, save.fox, 7);
+  F.canPop = canPop;
+  if (F.friend) fc.placeFox(F, player.pos.x + 1.5, player.pos.z + 1.5); // (a friend waits by you)
+  foxView = fv.createFoxView(F);
+  scene.add(foxView.group);
+  // the den on the compass, until the fox is your friend
+  hud.addMark(F.den.x, F.den.z, '🐾', '#ffb27a', () => !F || F.friend || F.trust > 0);
+});
+// can the fox pop up here without anyone seeing? (behind the camera, or far away)
+const _frustum = new Frustum();
+const _pm = new Matrix4();
+const _ball = new Sphere(new Vector3(), 0.7);
+function canPop(x, y, z) {
+  if (mode !== 'play' && mode !== 'paused') return true;
+  _ball.center.set(x, y + 0.3, z);
+  if (_ball.center.distanceTo(camera.position) > 60) return true;
+  _pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  _frustum.setFromProjectionMatrix(_pm);
+  return !_frustum.intersectsSphere(_ball);
+}
 
 const input = createInput(canvas);
 const rig = createCameraRig(camera, world);
@@ -227,7 +256,7 @@ input.on('unlock', () => {
 input.on('lock', () => show('click', false));
 input.on('key', (code) => {
   if (code === 'KeyM') audio.toggleMute();
-  if (code === 'Escape' && mode === 'paused' && $('settings').hidden && $('controls').hidden) resume();
+  if (code === 'Escape' && mode === 'paused' && $('settings').hidden && $('controls').hidden && $('naming').hidden) resume();
 });
 canvas.addEventListener('click', () => {
   if (mode === 'play' && !input.st.locked && !TEST) input.lock();
@@ -300,6 +329,7 @@ function respawn() {
   hero.event({ type: 'respawn' }); // wake up and get back on our feet
   // the creatures still standing heal up and go home (the ones you beat stay beaten)
   if (G) gloomApi.resetGloom(G);
+  if (F && F.friend) foxApi.placeFox(F, s.x + 1.6, s.z + 1.2);
 }
 
 // something worth a glance: the nearest Sky Shard (15 m) or else the Waystone (10 m)
@@ -386,19 +416,81 @@ function handleGloom() {
   }
 }
 
+// ---------- events from the fox ----------
+function saveFox() {
+  save.fox = foxApi.foxSave(F);
+  store(SAVE_KEY, save);
+}
+function handleFox() {
+  for (const e of F.events) {
+    audio.event(e, player);
+    if (e.type === 'berries') {
+      saveFox();
+      if (!F.friend) tip('berries', 'Berries! A shy fox might like those. Crouch (C), keep still near its den, and let it come to you.');
+    }
+    if (e.type === 'foxFlee') nag(F.trust > 0 ? 'Too fast! It ran off… crouch (C) and stay still, it\'ll come back.' : 'A fox! It got scared and ran off… crouch (C) and move slowly near it.');
+    if (e.type === 'foxCome') hud.toast(e.visit >= 3 ? 'The fox comes right up to you… hold out a berry (E)!' : `The fox creeps closer… (visit ${e.visit} of 3)`);
+    if (e.type === 'foxTrust' && !F.friend) {
+      saveFox();
+      hud.toast(e.n === 1 ? 'It ate the berry and dashed off! Wait a little and it\'ll come back closer.' : 'It trusts you more! Next time, offer one from your hand.');
+    }
+    if (e.type === 'foxEat' && e.hand) saveFox();
+    if (e.type === 'foxFriend') {
+      saveFox();
+      nameFox();
+    }
+    if (e.type === 'foxHide') tip('foxHide', `${F.name} hides while gloom creatures fight. Don't worry, foxes never get hurt!`);
+  }
+  F.events.length = 0;
+}
+// the "name your fox" box (the game waits)
+function nameFox() {
+  mode = 'paused';
+  audio.event({ type: 'chargeStop' }, player);
+  audio.tension(0);
+  input.unlock();
+  show('naming', true);
+  const box = $('fox-name');
+  box.value = F.name || 'Pip';
+  setTimeout(() => {
+    box.focus();
+    box.select();
+  }, 50);
+}
+function doneNaming() {
+  const n = $('fox-name').value.trim().replace(/\s+/g, ' ').slice(0, 14) || 'Pip';
+  F.name = n;
+  saveFox();
+  show('naming', false);
+  mode = 'play';
+  if (!TEST) input.lock();
+  hud.banner(`${n} is your friend!`, 'It follows you everywhere · E to pet it', 5);
+}
+$('name-ok').addEventListener('click', doneNaming);
+$('fox-name').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') doneNaming();
+});
+
 // ---------- the Dawnstaff ----------
 let pickup = null; // the 'use' action that's picking it up
 const nearStaff = () => !save.staff && Math.hypot(player.pos.x - world.camp.staff.x, player.pos.z - world.camp.staff.z) < 2.2 && Math.abs(player.pos.y - world.camp.staff.y) < 1.5;
 function tryUse() {
   const cs = world.camp.staff;
-  if (nearStaff() && startUse(player, cs.x, cs.z, 0.75)) pickup = player.act;
+  if (nearStaff()) {
+    if (startUse(player, cs.x, cs.z, 0.75)) pickup = player.act;
+    return;
+  }
   // a gloom seal: raise the Dawnstaff to it and hold E to unbind it (while nothing has spotted you)
   const camp = G && gloomApi.sealHere(G, player);
   if (camp) {
     if (!player.staff) nag('Dark thorns hum around the Sky Shard… the Dawnstaff could unbind them.');
     else if (camp.seen) nag('Not while they\'re watching you!');
     else startChannel(player, camp.seal.x, camp.seal.z);
+    return;
   }
+  // berries, the fox
+  const fp = F && foxApi.foxPrompt(F, player);
+  if (fp) foxApi.foxUse(F, player, fp, FOX_ACTS);
 }
 function giveStaff() {
   save.staff = true;
@@ -423,7 +515,10 @@ function checkPickups() {
     }
   }
   const sealCamp = G && gloomApi.sealHere(G, player);
-  hud.hint(nearStaff() && !pickup ? [['E', 'Pick up the Dawnstaff']] : sealCamp && player.staff && !(player.act && player.act.kind === 'channel') ? [['E', 'Hold: unbind the seal (unseen!)']] : []);
+  const fp = !sealCamp && !nearStaff() && F ? foxApi.foxPrompt(F, player) : null;
+  hud.hint(nearStaff() && !pickup ? [['E', 'Pick up the Dawnstaff']] : sealCamp && player.staff && !(player.act && player.act.kind === 'channel') ? [['E', 'Hold: unbind the seal (unseen!)']] : fp ? [['E', fp.label]] : []);
+  // the first time you come near the fox's den
+  if (F && !F.friend && !save.tips.den && Math.hypot(p.x - F.den.x, p.z - F.den.z) < 30) tip('den', 'A fox den! The fox is shy: pick berries from bushes (E), then crouch (C), keep still and wait for it.');
   for (const it of shards.items) {
     if (it.taken || save.shards.includes(it.shard.id)) continue;
     const s = it.shard;
@@ -512,10 +607,19 @@ function simStep() {
     gloomApi.stepGloom(world, G, player, DT, combat);
     handleGloom();
   }
+  if (F) {
+    foxApi.stepFox(F, player, DT, G);
+    handleFox();
+  }
   handleEvents();
   checkPickups();
 }
 let testInput = null;
+// petting: the hand strokes the fox's back
+function petHand() {
+  const a = player.act;
+  if (a && a.kind === 'use' && a.pet) a.at = foxView.backAt(a.at || {}, time);
+}
 function visual(out) {
   out.x = player.pos.x + player.smooth.x;
   out.y = player.pos.y + player.smooth.y;
@@ -555,6 +659,10 @@ function frame(now) {
     draw.x = prev.x + (vis.x - prev.x) * a;
     draw.y = prev.y + (vis.y - prev.y) * a;
     draw.z = prev.z + (vis.z - prev.z) * a;
+    if (foxView) {
+      foxView.update(dt, time, a);
+      petHand();
+    }
     hero.look(rig.yaw, rig.pitch, pointOfInterest(draw));
     hero.update(player, draw, dt);
     fx.update(dt, time, player, hero, combat);
@@ -566,12 +674,14 @@ function frame(now) {
     } else rig.update(draw, player.state, dt);
     hud.update(dt, draw);
     hud.gloom(G, a, G && gloomApi.sealHere(G, player));
+    if (F) hud.berries(F.berries, F.berries > 0 && !F.friend);
     audio.tension(G ? G.tension : 0);
     audio.update(player, dt);
   } else {
     input.mouse();
     input.clearPresses();
     if (mode === 'paused') {
+      if (foxView) foxView.update(0, time, 1);
       hero.update(player, draw, 0);
       fx.update(0, time, player, hero, combat);
       if (gloomView) gloomView.update(0, time, 1, camera, renderer.domElement.height);
@@ -658,6 +768,19 @@ if (TEST) {
       return gloomApi;
     },
     giveStaff: () => giveStaff(),
+    get fox() {
+      return F;
+    },
+    get foxView() {
+      return foxView;
+    },
+    get foxApi() {
+      return foxApi;
+    },
+    nameFox: (n) => {
+      $('fox-name').value = n;
+      doneNaming();
+    },
     START,
     spot,
     heightAt,
@@ -692,6 +815,10 @@ if (TEST) {
       const n = Math.round(sec / DT);
       for (let i = 0; i < n; i++) {
         simStep();
+        if (foxView) {
+          foxView.update(DT, time + i * DT, 1);
+          petHand();
+        }
         hero.update(player, visual(vis), DT);
         fx.update(DT, time + i * DT, player, hero, combat);
         if (gloomView) gloomView.update(DT, time + i * DT, 1, camera, renderer.domElement.height);
