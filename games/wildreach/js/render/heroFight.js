@@ -94,6 +94,13 @@ const CHARGE = key(0, [0.06, 0.08, -0.38], [0.0, 1, -0.04], { two: 1, bob: -0.06
 
 // the left hand throws a stone (chest space; the right hand keeps the staff if it's out)
 const AIM_L = { h: [-0.36, 0.32, 0.18], pole: [-0.7, -0.6, 0.2] };
+// a gentle underhand lob (a berry for a shy fox)
+const TOSS_L = [
+  { t: 0, h: [-0.26, -0.32, 0.12] },
+  { t: 0.38, h: [-0.14, -0.22, -0.4] },
+  { t: 0.7, h: [-0.1, 0.0, -0.48] },
+  { t: 1, h: [-0.22, -0.22, -0.24] },
+];
 const THROW_L = [
   { t: 0, h: [-0.36, 0.32, 0.18] },
   { t: 0.38, h: [-0.12, 0.3, -0.5] },
@@ -155,6 +162,10 @@ export function createFight({ B, root, armL, armR, holdArm, world, shape }) {
   stone.scale.set(1, 0.8, 0.9);
   stone.visible = false;
   armL.wr.add(stone);
+  const berry = new Mesh(new IcosahedronGeometry(0.03, 1), new MeshStandardMaterial({ color: new Color('#c2334a'), roughness: 0.45 }));
+  berry.position.set(0.01, -0.09, -0.01);
+  berry.visible = false;
+  armL.wr.add(berry);
 
   // the staff on the back: diagonal across the backpack (pack bone space), head up over the right shoulder
   const back = new Matrix4().compose(
@@ -279,12 +290,14 @@ export function createFight({ B, root, armL, armR, holdArm, world, shape }) {
       throwL += ((throwing ? 1 : 0) - throwL) * (1 - Math.exp(-dt * (throwing ? 18 : 8)));
       if (a && a.kind === 'throw') {
         const tk = a.t / a.dur;
+        const K = a.berry ? TOSS_L : THROW_L;
         let i = 0;
-        while (i < THROW_L.length - 2 && tk > THROW_L[i + 1].t) i++;
-        const u = smooth(0, 1, (tk - THROW_L[i].t) / (THROW_L[i + 1].t - THROW_L[i].t));
-        for (let j = 0; j < 3; j++) lh.h[j] = lerp(THROW_L[i].h[j], THROW_L[i + 1].h[j], u);
+        while (i < K.length - 2 && tk > K[i + 1].t) i++;
+        const u = smooth(0, 1, (tk - K[i].t) / (K[i + 1].t - K[i].t));
+        for (let j = 0; j < 3; j++) lh.h[j] = lerp(K[i].h[j], K[i + 1].h[j], u);
       } else for (let j = 0; j < 3; j++) lh.h[j] = AIM_L.h[j];
-      stone.visible = !!(a && (a.kind === 'aim' || (a.kind === 'throw' && !a.thrown)));
+      stone.visible = !!(a && (a.kind === 'aim' || (a.kind === 'throw' && !a.thrown && !a.berry)));
+      berry.visible = !!(a && a.kind === 'throw' && a.berry && !a.thrown);
       // reaching down to pick something up
       useW += ((a && a.kind === 'use' ? Math.sin(Math.PI * Math.min(1, a.t / a.dur)) : 0) - useW) * (1 - Math.exp(-dt * 20));
       // flinching
@@ -332,13 +345,15 @@ export function createFight({ B, root, armL, armR, holdArm, world, shape }) {
         // aiming: turned side-on, the throwing shoulder back
         const a = p.act;
         const tk = a && a.kind === 'throw' ? a.t / a.dur : 0;
-        const tw = a && a.kind === 'throw' ? lerp(0.45, -0.3, smooth(0.15, 0.6, tk)) : 0.45;
+        const tw = (a && a.kind === 'throw' ? lerp(0.45, -0.3, smooth(0.15, 0.6, tk)) : 0.45) * (a && a.berry ? 0.35 : 1);
         T.twist += tw * throwL;
         T.hipYaw += tw * 0.4 * throwL;
         T.lean -= (a && a.kind === 'throw' ? 0.12 * smooth(0.2, 0.6, tk) : 0) * throwL;
       }
       if (useW > 0.01) {
-        T.bob -= 0.32 * useW;
+        // (down low for a fox: feeding, petting)
+        const low = p.act && (p.act.feed || p.act.pet) ? 0.14 : 0;
+        T.bob -= (0.32 + low) * useW;
         T.lean -= 0.45 * useW;
         T.chestX -= 0.2 * useW;
         T.headX -= 0.2 * useW;
@@ -439,16 +454,28 @@ export function createFight({ B, root, armL, armR, holdArm, world, shape }) {
         const fz = -Math.cos(vyaw);
         const side = handW > 0.5 ? -1 : 1;
         const arm = side < 0 ? armL : armR;
-        const hx = pos.x + fx * 0.42 + Math.cos(vyaw) * 0.14 * side;
-        const hz = pos.z + fz * 0.42 - Math.sin(vyaw) * 0.14 * side;
-        const gh = Math.max(pos.y - 0.4, Math.min(pos.y + 0.3, footing(world, hx, hz, pos.y + 0.05).h));
-        _a.set(hx, gh + 0.06, hz);
+        const ua = p.act && p.act.kind === 'use' ? p.act : null;
+        if (ua && ua.at) {
+          // a hand to a point: a bush's berries, a fox's back
+          _a.set(ua.at.x, ua.at.y, ua.at.z);
+          arm.sh.getWorldPosition(_b);
+          const dl = _a.distanceTo(_b);
+          if (dl > 0.57) _a.sub(_b).multiplyScalar(0.57 / dl).add(_b);
+        } else if (ua && ua.feed) {
+          // held out low in front, palm up (a berry for the fox)
+          _a.set(pos.x + fx * 0.46 + Math.cos(vyaw) * 0.1 * side, pos.y + 0.36, pos.z + fz * 0.46 - Math.sin(vyaw) * 0.1 * side);
+        } else {
+          const hx = pos.x + fx * 0.42 + Math.cos(vyaw) * 0.14 * side;
+          const hz = pos.z + fz * 0.42 - Math.sin(vyaw) * 0.14 * side;
+          const gh = Math.max(pos.y - 0.4, Math.min(pos.y + 0.3, footing(world, hx, hz, pos.y + 0.05).h));
+          _a.set(hx, gh + 0.06, hz);
+        }
         _c.set(0.6 * side, -0.2, 1).transformDirection(chest.matrixWorld);
         _d.set(side, 0, 0.3).transformDirection(chest.matrixWorld);
         solveLimb(arm.sh, arm.el, 0.285, 0.3, _a, _c, 1, useW, _d);
         holdArm(side, useW);
         arm.sh.updateMatrixWorld(true);
-        orientHand(arm.wr, side, _b.set(0, -1, 0), _e.set(fx, 0, fz), useW);
+        orientHand(arm.wr, side, _b.set(0, ua && ua.feed ? 1 : -1, 0), _e.set(fx, 0, fz), useW);
       }
       fresh = false;
     },

@@ -122,8 +122,9 @@ export function walk(world, a, dt, speed, accel, r) {
     for (const t of world.trunks(nx, nz)) {
       const d = propPush(t, nx, nz, y + 0.3, r, _o);
       if (d > 0) {
-        nx += _o.nx * Math.min(d, 0.12);
-        nz += _o.nz * Math.min(d, 0.12);
+        // (fast enough to beat a sprint into it, never a big jump)
+        nx += _o.nx * Math.min(d, 0.35);
+        nz += _o.nz * Math.min(d, 0.35);
       }
     }
   }

@@ -39,11 +39,22 @@ export function throwStart(p, T, out = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }
 }
 
 // reach down to pick something up / use something at (x, z): returns false if busy
-export function startUse(p, x, z, dur = 0.7) {
+// extra: more fields for the act (`at` = where the hand goes, world point; `pet` = stroke it;
+// `feed`; `keepSneak` = stay crouched, e.g. feeding a shy fox)
+export function startUse(p, x, z, dur = 0.7, extra = null) {
   if (p.state !== 'ground' || (p.act && p.act.kind !== 'aim')) return false;
   const yaw = Math.atan2(-(x - p.pos.x), -(z - p.pos.z));
-  start(p, 'use', dur, { face: yaw, turn: 12 });
-  p.sneak = false;
+  start(p, 'use', dur, { face: yaw, turn: 12, ...extra });
+  if (!extra || !extra.keepSneak) p.sneak = false;
+  return true;
+}
+
+// a gentle underhand toss of a berry to land at (x, z) (quiet: no stone, no noise; you stay crouched)
+export function startToss(p, x, z) {
+  if (p.state !== 'ground' || (p.act && p.act.kind !== 'aim')) return false;
+  const yaw = Math.atan2(-(x - p.pos.x), -(z - p.pos.z));
+  start(p, 'throw', 0.42, { face: yaw, turn: 16, berry: { x, z } });
+  p.events.push({ type: 'toss' });
   return true;
 }
 
@@ -212,11 +223,16 @@ export function stepActions(p, dt, wx, wz, mag, T, useStamina, canUse) {
       break;
     case 'throw':
       p.moveMul = C.throw.slow;
-      a.face = look;
+      if (!a.berry) a.face = look;
       if (!a.thrown && a.t >= C.throw.release) {
         a.thrown = true;
         p.thrownAt = p.time;
-        p.strikes.push({ kind: 'stone', ...throwStart(p, T) });
+        if (a.berry) {
+          // (from the hand, low and in front: fox.js flies it to where it was tossed)
+          const fx = -Math.sin(a.face);
+          const fz = -Math.cos(a.face);
+          p.strikes.push({ kind: 'berry', x: p.pos.x + fx * 0.35 - fz * 0.2, y: p.pos.y + (p.sneak ? 0.75 : 1.05), z: p.pos.z + fz * 0.35 + fx * 0.2, tx: a.berry.x, tz: a.berry.z });
+        } else p.strikes.push({ kind: 'stone', ...throwStart(p, T) });
       }
       if (a.t >= a.dur) p.act = null;
       break;
