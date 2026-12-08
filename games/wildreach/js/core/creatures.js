@@ -28,6 +28,9 @@ import { groundHeight, groundNormal, START, SEA } from './terrain.js';
 import { waterDepth, hurt, TUNING } from './player.js';
 import { propPush } from './colliders.js';
 import { lineOfSight, coverAt } from './senses.js';
+import { rng, boxOverlap, standable, stepOk } from './walker.js';
+
+export { standable };
 
 export const GLOOM = {
   gloomling: {
@@ -129,18 +132,6 @@ export const GLOOM = {
   callout: [0.4, 0.9], // s before friends hear the alarm
 };
 
-// a little seeded random (tests are repeatable)
-function rng(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const smooth = (a, b, x) => {
@@ -150,39 +141,7 @@ const smooth = (a, b, x) => {
 const _n = { x: 0, y: 1, z: 0 };
 const _o = { nx: 0, nz: 0 };
 
-// ---------------------------------------------------------------
-//  Where a creature may stand / walk
-// ---------------------------------------------------------------
-function boxOverlap(b, x, z, y, r) {
-  if (b.y + b.hy < y + 0.35 || b.y - b.hy > y + 0.9) return null; // under its feet / over its head
-  const dx = x - b.x;
-  const dz = z - b.z;
-  if (dx * dx + dz * dz > (b.r + r) ** 2) return null;
-  const lx = dx * b.cos - dz * b.sin;
-  const lz = dx * b.sin + dz * b.cos;
-  const px = b.hx + r - Math.abs(lx);
-  const pz = b.hz + r - Math.abs(lz);
-  if (px <= 0 || pz <= 0) return null;
-  return { lx, lz, px, pz };
-}
-
-// can a creature (radius r) stand at (x, z)? (dry, not a cliff, not inside anything)
-export function standable(world, x, z, r = 0.42) {
-  if (waterDepth(x, z) > 0.35) return false;
-  if (groundNormal(x, z, _n).y < 0.62) return false;
-  const y = groundHeight(x, z);
-  for (const b of world.boxes) if (boxOverlap(b, x, z, y, r)) return false;
-  if (world.trunks) for (const t of world.trunks(x, z)) if (propPush(t, x, z, y + 0.3, r, _o) > 0.02) return false;
-  return true;
-}
-
-// a step from (x0, z0) to (x1, z1) on foot: dry, not too steep, no ledge
-function stepOk(x0, z0, y0, x1, z1) {
-  if (waterDepth(x1, z1) > 0.35) return false;
-  if (groundNormal(x1, z1, _n).y < 0.62) return false;
-  const d = Math.hypot(x1 - x0, z1 - z0);
-  return Math.abs(groundHeight(x1, z1) - y0) < 0.35 + d * 1.1;
-}
+// (where a creature may stand / walk: standable() + stepOk() in walker.js)
 
 // ---------------------------------------------------------------
 //  Camps: where the guards live (built from the world, the same every time)
