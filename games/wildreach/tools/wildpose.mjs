@@ -1,5 +1,6 @@
 // Wildreach wildlife pose check (Node): do the rabbits and deer stand on their feet in every pose?
-// Run: node games/wildreach/tools/wildpose.mjs [--verbose]
+// Run: node games/wildreach/tools/wildpose.mjs [--verbose] [--region=frostpeak]
+// (--region=frostpeak: the reindeer and mountain goats, also on a steep goat slope)
 //
 // Poses the real skinned shapes (render/wildlife.js) on flat ground — and on a slope — and skins
 // every vertex on the CPU, for: standing, grazing, alert, and whole strides of the rabbit's hop
@@ -20,7 +21,9 @@ function report(name, msg, ok) {
   if (!ok) allOk = false;
 }
 
-for (const kind of ['rabbit', 'deer']) {
+const REGION = (process.argv.find((a) => a.startsWith('--region=')) || '').slice(9) || 'hearthmeadow';
+const KINDS = REGION === 'frostpeak' ? ['reindeer', 'goat'] : ['rabbit', 'deer'];
+for (const kind of KINDS) {
   const rig = makeRig(kind);
   const geo = rig.geo;
   const P = geo.attributes.position;
@@ -67,7 +70,8 @@ for (const kind of ['rabbit', 'deer']) {
       out[i * 3 + 2] = oz;
     }
   }
-  // world positions of the foot points
+  // world positions of the foot points (their height; feetAt also keeps x, z)
+  const feetAt = {};
   const feet = () => {
     const r = {};
     for (const name in rig.def.feet) {
@@ -75,12 +79,15 @@ for (const kind of ['rabbit', 'deer']) {
       let lo = Infinity;
       for (const q of rig.def.feet[name]) {
         _v.set(q[0], q[1], q[2]).applyMatrix4(b.matrixWorld.clone().multiply(rig.inv[rig.BI[name]]));
+        if (_v.y < lo) feetAt[name] = [_v.x, _v.z];
         lo = Math.min(lo, _v.y);
       }
       r[name] = lo;
     }
     return r;
   };
+  // the feet's heights above a sloped ground
+  const rel = (f, ground) => Object.fromEntries(Object.entries(f).map(([k, y]) => [k, y - ground(feetAt[k][0], feetAt[k][1])]));
 
   // run a scenario: anim channels, seconds; ground(x, z) = height; the animal moves at anim.speed
   function run(name, anim, secs, { ground = () => 0, check }) {
@@ -133,6 +140,8 @@ for (const kind of ['rabbit', 'deer']) {
   }
   const fmt = (s) => `lowest ${(s.lowest * 100).toFixed(1)} cm, nose ${(s.noseMin * 100).toFixed(0)} cm, worst jump ${(s.worstJump * 100).toFixed(1)} cm`;
   const base = (s) => s.nan === 0 && s.lowest > -0.025 && s.jumps === 0;
+  // (on a slope steeper than you can walk, a hoof tip may dig in a little more)
+  const steep = (s, g) => s.nan === 0 && s.lowest > (g > 1.2 ? -0.05 : -0.025) && s.jumps === 0;
   const allDown = (f, s) => {
     const g = Math.max(...Object.values(f));
     s.maxFootGap = Math.max(s.maxFootGap, g);
@@ -163,7 +172,7 @@ for (const kind of ['rabbit', 'deer']) {
     const s = run('alert', { alert: 1 }, 3, { check: hindDown });
     report(`${kind} alert`, `${fmt(s)}, hind feet up ${s.feetUp}`, base(s) && s.feetUp === 0);
   }
-  const speeds = kind === 'rabbit' ? [1.3, 4, 8, 11] : [1.1, 3, 6, 10.5];
+  const speeds = { rabbit: [1.3, 4, 8, 11], deer: [1.1, 3, 6, 10.5], reindeer: [1.2, 3, 6, 10], goat: [0.9, 3, 6, 9.5] }[kind];
   for (const sp of speeds) {
     const s = run(`move ${sp}`, { speed: sp }, 4, {});
     // (a rabbit is in the air for part of every hop; a deer always has a hoof down, bar short bounds)
@@ -173,6 +182,25 @@ for (const kind of ['rabbit', 'deer']) {
   {
     const s = run('run slope', { speed: speeds[speeds.length - 1] }, 3, { ground: slope });
     report(`${kind} run (slope)`, fmt(s), base(s));
+  }
+  // goats: standing and running on their steep slopes (45° where they live, 54° where they flee to),
+  // facing up, down and across it: nothing through the ground, the feet not far off it
+  if (kind === 'goat') {
+    const yaw = 0.4;
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    for (const g of [1.0, 1.4]) {
+      for (const [dir, gx, gz] of [['up', fx, fz], ['down', -fx, -fz], ['across', -fz, fx]]) {
+        const ground = (x, z) => g * (x * gx + z * gz);
+        const gap = (f, st) => {
+          st.maxFootGap = Math.max(st.maxFootGap, Math.max(...Object.values(f).map((y, i) => y)));
+        };
+        const s1 = run(`slope ${dir}`, {}, 3, { ground, check: (f, st) => gap(rel(f, ground), st) });
+        report(`goat ${Math.round((Math.atan(g) * 180) / Math.PI)}° ${dir}`, `${fmt(s1)}, worst foot ${(s1.maxFootGap * 100).toFixed(0)} cm up`, steep(s1, g) && s1.maxFootGap < 0.04);
+      }
+      const s2 = run('slope run', { speed: 6 }, 3, { ground: (x, z) => g * (x * fx + z * fz) });
+      report(`goat ${Math.round((Math.atan(g) * 180) / Math.PI)}° run up`, fmt(s2), steep(s2, g));
+    }
   }
   if (VERBOSE) console.log(`  ${kind}: ${N} vertices, ${nB} bones`);
 }

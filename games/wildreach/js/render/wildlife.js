@@ -262,7 +262,229 @@ function buildDeer(BI) {
   return done();
 }
 
-const KINDS = { rabbit: { def: RABBIT, build: buildRabbit }, deer: { def: DEER, build: buildDeer } };
+// ---------------------------------------------------------------
+//  REINDEER (Frostpeak): the deer's skeleton, 1.12× bigger, chunkier,
+//  a creamy mane, white socks and big branched antlers on every one
+// ---------------------------------------------------------------
+const RS = 1.12; // (built at deer size, then scaled up)
+const scaled = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Array.isArray(v[0]) ? v.map((q) => q.map((c) => c * RS)) : v.map((c) => c * RS)]));
+const REINDEER = {
+  ...DEER,
+  J: scaled(DEER.J),
+  feet: scaled(DEER.feet),
+  nose: [0, 1.05 * RS, -0.865 * RS],
+  show: 180,
+  radius: 1.25,
+  runAt: [1.4, 5],
+  stride: [1.05, 3.6],
+  half: 0.45,
+  antlers: 'all',
+};
+const RD = {
+  coat: new Color('#7b6a59'),
+  back: new Color('#5b4b3e'),
+  belly: new Color('#d6cbbb'),
+  mane: new Color('#ebe4d6'),
+  rump: new Color('#ece7dd'),
+  legs: new Color('#4d4036'),
+  muzzle: new Color('#5d4e42'),
+  nose: new Color('#2a2320'),
+  eye: new Color('#100b08'),
+  hoof: new Color('#29231e'),
+  antler: new Color('#bfa985'),
+  tip: new Color('#efe5cf'),
+};
+function buildReindeer(BI) {
+  const { add, blend, tube, blob, spike, done } = makeBuilder(BI, 0.12);
+  const coat = (cy, hh, belly = 1) => (x, y, z, o) => o.copy(RD.coat).lerp(RD.back, smooth(0.5, 1, (y - cy) / hh) * 0.45).lerp(RD.belly, smooth(-0.35, -0.85, (y - cy) / hh) * belly);
+  // legs: dark, with white socks just above the hooves
+  const leg = (x, y, z, o) => o.copy(RD.coat).lerp(RD.legs, smooth(0.5, 0.3, y)).lerp(RD.mane, smooth(0.13, 0.09, y) * smooth(0.03, 0.06, y));
+  // body (a pale rump; the chest pale at the front, under the mane)
+  add(
+    loft([
+      [0.5, 0.75, 0.04, 0.05],
+      [0.47, 0.748, 0.11, 0.125],
+      [0.37, 0.73, 0.15, 0.165],
+      [0.18, 0.71, 0.158, 0.175],
+      [0.0, 0.71, 0.158, 0.18],
+      [-0.18, 0.728, 0.16, 0.185],
+      [-0.3, 0.748, 0.14, 0.17],
+      [-0.38, 0.77, 0.095, 0.125],
+      [-0.43, 0.78, 0.035, 0.045],
+    ], 16),
+    (x, y, z, o) => coat(0.71, 0.18)(x, y, z, o).lerp(RD.rump, smooth(0.38, 0.47, z) * smooth(0.6, 0.7, y)).lerp(RD.mane, smooth(-0.3, -0.4, z) * smooth(0.8, 0.66, y)),
+    (x, y, z) => blend('hips', 'chest', smooth(0.15, -0.15, z)),
+  );
+  // a thick neck, pale underneath (the mane), and a shaggy mane hanging off the throat
+  const throat = (y, z) => (y - 0.73) * -0.582 + (z + 0.31) * -0.813; // (> 0 = the front / under side of the neck)
+  add(
+    tube([0, 0.73, -0.31], [0, 1.1, -0.575], [0.118, 0.1, 0.078, 0.062], 12),
+    (x, y, z, o) => coat(0.9, 0.2, 0.6)(x, y, z, o).lerp(RD.mane, smooth(-0.03, 0.04, throat(y, z))),
+    (x, y, z) => (y > 1.04 ? blend('neck', 'head', smooth(1.04, 1.1, y)) : blend('chest', 'neck', smooth(0.74, 0.84, y))),
+  );
+  add(tube([0, 0.9, -0.47], [0, 0.66, -0.39], [0.05, 0.085, 0.09, 0.07, 0.03], 10), (x, y, z, o) => o.copy(RD.mane).lerp(RD.belly, smooth(0.75, 0.66, y) * 0.5), (x, y, z) => blend('chest', 'neck', smooth(0.74, 0.86, y)));
+  // head: a broad, blunt muzzle
+  add(blob([0, 1.13, -0.625], 0.066, 0.07, 0.092, 12, 9), coat(1.13, 0.07, 0.5), 'head');
+  add(tube([0, 1.11, -0.67], [0, 1.055, -0.84], [0.058, 0.055, 0.046], 10), (x, y, z, o) => o.copy(RD.coat).lerp(RD.muzzle, smooth(-0.72, -0.8, z)).lerp(RD.belly, smooth(1.08, 1.04, y + (z + 0.84) * 0.15) * 0.6), 'head');
+  add(blob([0, 1.062, -0.853], 0.032, 0.024, 0.015, 8, 6), RD.nose, 'head');
+  for (const s of [-1, 1]) add(blob([s * 0.055, 1.15, -0.66], 0.014, 0.016, 0.016, 8, 6), RD.eye, 'head');
+  // short, rounded ears
+  for (const s of [-1, 1]) add(ear(tube, [s * 0.048, 1.17, -0.57], [s * 0.8, 0.55, 0.15], 0.1, [0.018, 0.034, 0.036, 0.026, 0.01], 0.45), coat(1.2, 0.08, 0), s < 0 ? 'earL' : 'earR');
+  // big branched antlers: a beam sweeping up and back, then forward at the top, with tines
+  const ant = (x, y, z, o) => o.copy(RD.antler).lerp(RD.tip, smooth(1.55, 1.85, y) * 0.8);
+  for (const s of [-1, 1]) {
+    const P = [[s * 0.035, 1.18, -0.57], [s * 0.12, 1.36, -0.51], [s * 0.21, 1.55, -0.49], [s * 0.24, 1.72, -0.55], [s * 0.2, 1.84, -0.65]];
+    const R = [0.02, 0.017, 0.015, 0.013, 0.006];
+    for (let i = 0; i < P.length - 1; i++) add(tube(P[i], P[i + 1], [R[i], R[i + 1]], 6), ant, 'antler');
+    const tine = (from, dir, len, r) => add(spike(from, dir, len, r, 5), ant, 'antler');
+    // the brow tine over the face (one side has a big flat "shovel")
+    if (s < 0) add(spike([s * 0.05, 1.235, -0.56], [s * 0.05, 0.3, -1], 0.19, 0.02, 6).scale(0.6, 1, 1).translate(s * 0.02, 0, 0), ant, 'antler');
+    else tine([s * 0.05, 1.235, -0.56], [s * 0.1, 0.35, -1], 0.13, 0.01);
+    tine(P[1], [s * 0.2, 0.45, -1], 0.13, 0.011);
+    tine(P[2], [s * 0.35, 0.5, 0.8], 0.12, 0.01);
+    tine(P[3], [s * 0.25, 1, -0.15], 0.1, 0.009);
+    tine(P[4], [s * 0.1, 0.55, -1], 0.09, 0.008);
+    tine(P[4], [s * 0.6, 1, 0.1], 0.08, 0.008);
+  }
+  // legs: sturdy, white socks, wide hooves
+  for (const s of [-1, 1]) {
+    const L = s < 0 ? 'L' : 'R';
+    add(tube([s * 0.1, 0.66, -0.26], [s * 0.1, 0.3, -0.28], [0.064, 0.05, 0.036, 0.03], 9), coat(0.5, 0.2, 0.3), (x, y, z) => blend('chest', 'sh' + L, smooth(0.66, 0.58, y)));
+    add(tube([s * 0.1, 0.3, -0.28], [s * 0.1, 0.035, -0.28], [0.029, 0.025, 0.024], 8), leg, 'kn' + L);
+    add(blob([s * 0.1, 0.026, -0.29], 0.031, 0.028, 0.036, 8, 6), RD.hoof, 'kn' + L);
+    add(tube([s * 0.097, 0.73, 0.33], [s * 0.1, 0.3, 0.41], [0.098, 0.08, 0.05, 0.032], 10), (x, y, z, o) => coat(0.6, 0.2, 0.3)(x, y, z, o).lerp(RD.rump, smooth(0.42, 0.47, z) * smooth(0.5, 0.62, y) * 0.8), (x, y, z) => blend('hips', 'hp' + L, smooth(0.7, 0.58, y)));
+    add(tube([s * 0.1, 0.3, 0.41], [s * 0.1, 0.035, 0.37], [0.03, 0.025, 0.024], 8), leg, 'hk' + L);
+    add(blob([s * 0.1, 0.026, 0.364], 0.031, 0.028, 0.036, 8, 6), RD.hoof, 'hk' + L);
+  }
+  // a short white tail
+  add(blob([0, 0.75, 0.5], 0.035, 0.055, 0.028, 8, 7), RD.rump, 'tail');
+  return done().scale(RS, RS, RS);
+}
+
+// ---------------------------------------------------------------
+//  MOUNTAIN GOAT (Frostpeak): the deer's bones on a stocky body with
+//  short legs, a shaggy white coat, black horns and a beard
+// ---------------------------------------------------------------
+const GOAT = {
+  ...DEER,
+  J: {
+    hips: [0, 0.6, 0.25],
+    chest: [0, 0.62, -0.17],
+    neck: [0, 0.66, -0.29],
+    head: [0, 0.92, -0.5],
+    earL: [-0.045, 0.96, -0.48],
+    earR: [0.045, 0.96, -0.48],
+    antler: [0, 0.975, -0.49],
+    tail: [0, 0.7, 0.4],
+    shL: [-0.095, 0.52, -0.24],
+    knL: [-0.095, 0.24, -0.25],
+    shR: [0.095, 0.52, -0.24],
+    knR: [0.095, 0.24, -0.25],
+    hpL: [-0.095, 0.55, 0.27],
+    hkL: [-0.095, 0.24, 0.33],
+    hpR: [0.095, 0.55, 0.27],
+    hkR: [0.095, 0.24, 0.33],
+  },
+  feet: { knL: [[-0.095, 0, -0.258]], knR: [[0.095, 0, -0.258]], hkL: [[-0.095, 0, 0.302]], hkR: [[0.095, 0, 0.302]] },
+  nose: [0, 0.84, -0.735],
+  show: 170,
+  radius: 0.9,
+  runAt: [1.3, 5],
+  stride: [0.72, 2.6],
+  half: 0.32,
+  width: 0.12,
+  pitch: [0.85, 0.85],
+  roll: [0.6, 0.7],
+  fold: 0.22, // m: standing on a steep slope, the uphill legs bend (up to this much) so every hoof is down
+  graze: [-2.1, 0.8, -0.3, 0.35], // (a short neck: front legs spread, chest dipped)
+  antlers: 'all',
+};
+const GC = {
+  coat: new Color('#efe8d6'), // (a creamy, slightly yellow white: it shows against the snow)
+  shade: new Color('#d2c6aa'),
+  horn: new Color('#171413'),
+  nose: new Color('#191514'),
+  eye: new Color('#0d0b0a'),
+  hoof: new Color('#1f1b19'),
+};
+function buildGoat(BI) {
+  const { add, blend, tube, blob, spike, done } = makeBuilder(BI, 0.1);
+  // creamy white, a touch darker underneath and on the legs
+  const fur = (lo, hi) => (x, y, z, o) => o.copy(GC.coat).lerp(GC.shade, smooth(hi, lo, y) * 0.7);
+  // body: a deep chest rising to a shaggy shoulder hump
+  add(
+    loft([
+      [0.42, 0.68, 0.04, 0.05],
+      [0.39, 0.675, 0.11, 0.13],
+      [0.3, 0.66, 0.155, 0.17],
+      [0.12, 0.645, 0.165, 0.185],
+      [-0.05, 0.665, 0.17, 0.215],
+      [-0.17, 0.695, 0.17, 0.24],
+      [-0.26, 0.715, 0.15, 0.215],
+      [-0.33, 0.73, 0.1, 0.14],
+      [-0.38, 0.735, 0.04, 0.05],
+    ], 16),
+    fur(0.5, 0.75),
+    (x, y, z) => blend('hips', 'chest', smooth(0.12, -0.12, z)),
+  );
+  const body = (x, y, z) => blend('hips', 'chest', smooth(0.12, -0.12, z));
+  // the long shaggy coat: a skirt round the belly whose hem hangs in uneven locks
+  const skirt = [];
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    const z = 0.27 - t * 0.57;
+    const e = Math.sin(t * Math.PI); // (tapers at both ends)
+    skirt.push([z, 0.57 - 0.03 * e, 0.09 + 0.075 * Math.sqrt(e), 0.04 + 0.05 * e]);
+  }
+  const sk = loft(skirt, 22);
+  const sp = sk.attributes.position;
+  for (let i = 0; i < sp.count; i++) {
+    const x = sp.getX(i);
+    const y = sp.getY(i);
+    const z = sp.getZ(i);
+    const below = smooth(0.54, 0.47, y); // (only the hem)
+    const lock = 0.5 + 0.5 * Math.sin(z * 95 + x * 40) * Math.sin(z * 37 - x * 23 + 1.3);
+    sp.setY(i, y - below * (0.012 + lock * 0.045));
+  }
+  sk.computeVertexNormals();
+  add(sk, fur(0.44, 0.62), body);
+  // neck + head: a thick ruff of a neck, a long face, a beard, black nose and eyes
+  add(tube([0, 0.62, -0.25], [0, 0.91, -0.5], [0.135, 0.12, 0.085, 0.06], 12), fur(0.6, 0.8), (x, y, z) => (y > 0.86 ? blend('neck', 'head', smooth(0.86, 0.91, y)) : blend('chest', 'neck', smooth(0.64, 0.72, y))));
+  add(blob([0, 0.94, -0.53], 0.058, 0.062, 0.075, 12, 9), GC.coat, 'head');
+  add(tube([0, 0.92, -0.57], [0, 0.842, -0.72], [0.05, 0.045, 0.033], 10), GC.coat, 'head');
+  add(blob([0, 0.84, -0.727], 0.019, 0.015, 0.011, 8, 6), GC.nose, 'head');
+  add(spike([0, 0.855, -0.645], [0, -1, 0.28], 0.13, 0.028, 7).scale(0.8, 1, 1), fur(0.74, 0.86), 'head');
+  for (const s of [-1, 1]) add(blob([s * 0.046, 0.955, -0.555], 0.011, 0.012, 0.012, 8, 6), GC.eye, 'head');
+  // ears out to the sides
+  for (const s of [-1, 1]) add(ear(tube, [s * 0.045, 0.96, -0.48], [s * 1, 0.25, 0.25], 0.085, [0.014, 0.026, 0.026, 0.018, 0.008], 0.45), GC.coat, s < 0 ? 'earL' : 'earR');
+  // short black horns, curving back
+  for (const s of [-1, 1]) {
+    const b = [s * 0.026, 0.975, -0.51];
+    const m = [s * 0.036, 1.05, -0.475];
+    add(tube(b, m, [0.017, 0.014], 7), GC.horn, 'antler');
+    add(spike(m, [s * 0.08, 0.55, 1], 0.08, 0.0135, 6), GC.horn, 'antler');
+  }
+  // legs: shaggy "trousers" up top, black hooves
+  for (const s of [-1, 1]) {
+    const L = s < 0 ? 'L' : 'R';
+    add(tube([s * 0.095, 0.6, -0.23], [s * 0.095, 0.24, -0.25], [0.076, 0.068, 0.054, 0.037], 9), fur(0.3, 0.6), (x, y, z) => blend('chest', 'sh' + L, smooth(0.58, 0.5, y)));
+    add(tube([s * 0.095, 0.24, -0.25], [s * 0.095, 0.035, -0.255], [0.034, 0.029, 0.027], 8), fur(0.05, 0.3), 'kn' + L);
+    add(blob([s * 0.095, 0.025, -0.262], 0.03, 0.026, 0.034, 8, 6), GC.hoof, 'kn' + L);
+    add(tube([s * 0.09, 0.64, 0.27], [s * 0.095, 0.24, 0.33], [0.09, 0.078, 0.055, 0.038], 10), fur(0.3, 0.6), (x, y, z) => blend('hips', 'hp' + L, smooth(0.6, 0.5, y)));
+    add(tube([s * 0.095, 0.24, 0.33], [s * 0.095, 0.035, 0.305], [0.035, 0.03, 0.027], 8), fur(0.05, 0.3), 'hk' + L);
+    add(blob([s * 0.095, 0.025, 0.298], 0.03, 0.026, 0.034, 8, 6), GC.hoof, 'hk' + L);
+  }
+  // a little tail
+  add(blob([0, 0.7, 0.42], 0.03, 0.05, 0.025, 8, 7), GC.coat, 'tail');
+  return done();
+}
+
+const KINDS = {
+  rabbit: { def: RABBIT, build: buildRabbit },
+  deer: { def: DEER, build: buildDeer },
+  reindeer: { def: REINDEER, build: buildReindeer },
+  goat: { def: GOAT, build: buildGoat },
+};
 
 // ---------------------------------------------------------------
 //  A rig: one skeleton per kind, re-posed for each animal in turn
@@ -369,18 +591,63 @@ export function poseAnimal(rig, L, m, x, y, z, yaw, dt, time, to, ground = groun
   const lift = def.pose(B, L, time, m, def);
   B.hips.rotation.x += L.pitch;
   if (def.roll[1]) B.hips.rotation.z += L.roll;
+  // standing on a steep slope (def.fold): lower the body so the highest hoof reaches the ground and
+  // bend the uphill legs to fit (only when still: a swinging leg mustn't pull the body down)
+  const fk = (def.fold || 0) * (1 - L.amp);
+  if (fk > 0.005) {
+    footGaps(rig, ground);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const name in def.feet) {
+      lo = Math.min(lo, GAP[name]);
+      hi = Math.max(hi, GAP[name]);
+    }
+    const drop = Math.min(hi, lo + fk);
+    B.hips.position.y -= drop;
+    // the legs that end up in the ground fold; how much is found by halving (the hock's bend makes it uneven)
+    const fold = [];
+    for (const name in def.feet) {
+      if (drop - GAP[name] < 0.003) continue;
+      const lg = LEGS[name];
+      fold.push({ name, lg, up0: B[lg.up].rotation.x, lo0: B[name].rotation.x, a: 0, b: 1.3 });
+    }
+    if (fold.length) {
+      for (let it = 0; it < 7; it++) {
+        for (const f of fold) {
+          const th = (f.a + f.b) / 2;
+          B[f.lg.up].rotation.x = f.up0 + (f.lg.front ? th : -th);
+          B[f.name].rotation.x = f.lo0 + (f.lg.front ? -2 * th : 2 * th);
+        }
+        footGaps(rig, ground);
+        for (const f of fold) {
+          if (GAP[f.name] > 0) f.b = (f.a + f.b) / 2; // (folded too far: the hoof is off the ground)
+          else f.a = (f.a + f.b) / 2;
+        }
+      }
+    }
+  }
   // keep the lowest foot on the ground (+ the hop's lift)
+  B.hips.position.y += lift - footGaps(rig, ground);
+}
+// the legs (by their lower bone): the upper bone and whether it's a front leg (a knee) or a hind one (a hock)
+const LEGS = { knL: { up: 'shL', front: true }, knR: { up: 'shR', front: true }, hkL: { up: 'hpL', front: false }, hkR: { up: 'hpR', front: false } };
+// how high each foot is above the ground (into GAP); returns the lowest
+const GAP = {};
+function footGaps(rig, ground) {
   rig.root.updateMatrixWorld(true);
   let lo = Infinity;
   for (const name in rig.def.feet) {
     const i = rig.BI[name];
     _m.multiplyMatrices(rig.list[i].matrixWorld, rig.inv[i]);
+    let g = Infinity;
     for (const q of rig.def.feet[name]) {
       _f.set(q[0], q[1], q[2]).applyMatrix4(_m);
-      lo = Math.min(lo, _f.y - ground(_f.x, _f.z));
+      g = Math.min(g, _f.y - ground(_f.x, _f.z));
     }
+    GAP[name] = g;
+    lo = Math.min(lo, g);
   }
-  B.hips.position.y += lift - lo;
+  return lo;
 }
 
 function poseRabbit(B, L, time) {
@@ -438,6 +705,7 @@ function poseRabbit(B, L, time) {
   return rise * amp;
 }
 
+const GRAZE = [-2.05, 0.62, -0.1];
 function poseDeer(B, L, time, m, def) {
   const amp = L.amp;
   const run = L.run;
@@ -480,11 +748,12 @@ function poseDeer(B, L, time, m, def) {
   // walk: a nod each step; run: stretched forward
   B.neck.rotation.x += amp * (Math.sin(c2 * 2) * 0.04 * (1 - run) - 0.55 * run);
   B.head.rotation.x += amp * 0.35 * run;
-  // grazing: neck right down, nose in the grass, chewing
-  B.neck.rotation.x += -2.05 * g;
-  B.head.rotation.x += (0.62 + Math.sin(time * 3.1) * 0.06) * g;
-  B.chest.rotation.x += -0.1 * g;
-  for (const s of ['L', 'R']) B['sh' + s].rotation.x += 0.1 * g; // (front legs braced a little forward)
+  // grazing: neck right down, nose in the grass, chewing (def.graze: neck, head, chest, front legs)
+  const GZ = def.graze || GRAZE;
+  B.neck.rotation.x += GZ[0] * g;
+  B.head.rotation.x += (GZ[1] + Math.sin(time * 3.1) * 0.06) * g;
+  B.chest.rotation.x += GZ[2] * g;
+  for (const s of ['L', 'R']) B['sh' + s].rotation.x += (GZ[3] ?? 0.1) * g; // (front legs braced a little forward)
   // alert: neck up tall, head level, looking at you
   B.neck.rotation.x += 0.22 * a;
   B.head.rotation.x += -0.12 * a;

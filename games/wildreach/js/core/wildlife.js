@@ -15,10 +15,11 @@
 //  Events (W.events): wildFlee {kind, x, z} (once per group scare).
 // =============================================================
 
-import { groundHeight, START } from './terrain.js';
+import { groundHeight, groundNormal, START } from './terrain.js';
 import { rng, steerTo, walk, spotNear } from './walker.js';
 
 const TAU = Math.PI * 2;
+const _gn = { x: 0, y: 1, z: 0 };
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export const WILD = {
@@ -47,6 +48,35 @@ export const WILD = {
     fox: 0,
     zig: 0.15,
   },
+  // ---- Frostpeak ----
+  reindeer: {
+    r: 0.4, hy: 0.35,
+    home: 30,
+    speed: { hop: 1.2, run: 10 }, // (a stampede: still faster than your sprint)
+    accel: 10, turn: 4.5,
+    scare: { run: 32, walk: 17, still: 10, sneak: 6 },
+    alert: 1.6,
+    safe: 50,
+    alarm: 30, // (the whole herd goes together)
+    fox: 0,
+    zig: 0.1,
+    push: 0.2, solid: true, // rocks push it out gently, and it never squeezes between two
+  },
+  goat: {
+    r: 0.3, hy: 0.3,
+    home: 26,
+    speed: { hop: 0.9, run: 9.5 },
+    accel: 16, turn: 6,
+    scare: { run: 26, walk: 14, still: 8, sneak: 5 },
+    alert: 1.6,
+    safe: 40,
+    alarm: 16,
+    fox: 0,
+    zig: 0.1,
+    minNy: 0.55, // steepest ground it stands on (ground normal y ≈ 57°): steeper than you can walk (0.66 ≈ 49°)
+    uphill: 1.2, // when it flees, how hard it heads uphill (onto ground you'd have to climb)
+    push: 0.2, solid: true, // (rocky slopes: see reindeer)
+  },
 };
 // homes (local coords) and how many live there
 export const HERDS = [
@@ -70,8 +100,9 @@ export function createWildlife(world, seed = 11) {
   for (const h of herdList(world)) {
     const hx = h.x;
     const hz = h.z;
-    const herd = { kind: h.kind, x: hx, z: hz, members: [], fledAt: -99 };
     const K = WILD[h.kind];
+    if (!K) continue; // (a kind this sim doesn't know)
+    const herd = { kind: h.kind, x: hx, z: hz, members: [], fledAt: -99 };
     const ny = K.minNy; // (undefined = the walker's usual limit)
     for (let i = 0; i < h.n; i++) {
       const a = W.rand() * TAU;
@@ -80,7 +111,7 @@ export function createWildlife(world, seed = 11) {
       const m = {
         kind: h.kind, K, herd, id: `${h.kind}${W.list.length}`, stag: h.kind === 'deer' && i === 0, // (one stag with antlers per herd)
         x: s.x, y: groundHeight(s.x, s.z), z: s.z, px: s.x, py: 0, pz: s.z, yaw: W.rand() * TAU, pyaw: 0,
-        vx: 0, vz: 0, steer: 0, side: W.rand() < 0.5 ? -1 : 1, steerT: 0, hy: K.hy, ny,
+        vx: 0, vz: 0, steer: 0, side: W.rand() < 0.5 ? -1 : 1, steerT: 0, hy: K.hy, ny, push: K.push, solid: K.solid,
         state: 'graze', t: 0, until: 1 + W.rand() * 4, goal: null, from: null, zigT: 0, stuck: 0,
         anim: { speed: 0, graze: 1, alert: 0 },
       };
@@ -213,6 +244,28 @@ function stepOne(W, m, p, dt, fox) {
       const fl = Math.hypot(fx, fz) || 1;
       let ax = fx / fl;
       let az = fz / fl;
+      // (goats: up the slope, where you can't follow on foot; never back toward you)
+      if (K.uphill) {
+        const n = groundNormal(m.x, m.z, _gn);
+        const ul = Math.hypot(n.x, n.z);
+        if (ul > 0.05) {
+          const k = K.uphill * Math.min(1, ul * 3);
+          let ux = -n.x / ul;
+          let uz = -n.z / ul;
+          if (ux * ax + uz * az < -0.2) {
+            // (uphill is behind it, toward you: go across the slope instead, on the side away from you)
+            const sx = uz * (az * ux - ax * uz > 0 ? -1 : 1);
+            const sz = -ux * (az * ux - ax * uz > 0 ? -1 : 1);
+            ux = sx;
+            uz = sz;
+          }
+          const bx = ax + ux * k;
+          const bz = az + uz * k;
+          const bl = Math.hypot(bx, bz) || 1;
+          ax = bx / bl;
+          az = bz / bl;
+        }
+      }
       const pull = Math.max(0, Math.min(1, (dh - K.home * 1.5) / (K.home * 2))) * 1.3;
       if (pull > 0) {
         const hx = (m.herd.x - m.x) / dh;

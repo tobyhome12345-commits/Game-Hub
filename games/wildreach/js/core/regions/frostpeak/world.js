@@ -2,14 +2,16 @@
 //  FROSTPEAK — the hand-placed things (Region 1, a test area for now)
 // =============================================================
 //  Right now: the arrival waystone ring in Arrival Vale (your respawn
-//  point) and the named places. The empty lists below are where the
-//  next things go: campsites, villages, animals, Sky Shards…
+//  point), the named places, the animals' homes (fauna.js) and the
+//  arctic fox's den. The empty lists below are where the next things
+//  go: campsites, villages, Sky Shards…
 //  (createWorld() in core/world.js fills in every field this leaves out.)
 // =============================================================
 
 import { groundHeight } from '../../terrain.js';
 import { block } from '../../blocks.js';
 import { SPOTS, PLACES, LAKES } from './land.js';
+import { placeHerds } from './fauna.js';
 
 export function frostpeakWorld() {
   const boxes = [];
@@ -39,7 +41,7 @@ export function frostpeakWorld() {
     // ---- coming later (add them here) ----
     camps: [], // campsites: { x, z, … } (a tent, a fire, a place to rest)
     villages: [], // villages: { name, x, z, houses: […] }
-    herds: [], // animals: { kind, x, z, n } (see core/wildlife.js HERDS)
+    herds: placeHerds(), // animals: { kind, x, z, n }: reindeer, goats, ptarmigan (picked by code in fauna.js)
     shards: [], // things to find
     ground: groundHeight(v.x, v.z),
   };

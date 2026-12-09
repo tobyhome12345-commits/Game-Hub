@@ -100,10 +100,20 @@ export function steerTo(world, a, want, r, look = 1.8) {
   return false;
 }
 
+// how deep the middle of a body (radius r) at (x, z) is inside the worst trunk / rock there
+function coreDepth(world, x, z, y, r) {
+  let worst = 0;
+  for (const t of world.trunks(x, z)) worst = Math.max(worst, propPush(t, x, z, y, r * 0.55, _o));
+  return worst;
+}
+
 // move along a.steer at `speed` (accelerating at `accel`), on foot, pushed out of whatever is solid.
-// a = { x, y, z, vx, vz, steer, (hy, ny) }. Returns how far it really moved.
+// a = { x, y, z, vx, vz, steer, (hy, ny, push, solid) }. Returns how far it really moved.
+//   push:  most a rock / trunk pushes it out in one step (default 0.35; smaller = gentler, over a few steps)
+//   solid: a step that leaves its middle deeper inside a rock or trunk (wedged between two) isn't taken
 export function walk(world, a, dt, speed, accel, r) {
   const ny = a.ny ?? MIN_NY;
+  const pmax = a.push ?? 0.35;
   const tx = -Math.sin(a.steer) * speed;
   const tz = -Math.cos(a.steer) * speed;
   const k = 1 - Math.exp(-dt * accel / Math.max(1, speed));
@@ -130,8 +140,8 @@ export function walk(world, a, dt, speed, accel, r) {
       const d = propPush(t, nx, nz, y + (a.hy ?? 0.3), r, _o); // (a.hy: how high up it's checked: low for a small animal)
       if (d > 0) {
         // (fast enough to beat a sprint into it, never a big jump)
-        nx += _o.nx * Math.min(d, 0.35);
-        nz += _o.nz * Math.min(d, 0.35);
+        nx += _o.nx * Math.min(d, pmax);
+        nz += _o.nz * Math.min(d, pmax);
       }
     }
   }
@@ -149,6 +159,15 @@ export function walk(world, a, dt, speed, accel, r) {
   if (!stepOk(a.x, a.z, a.y, nx, nz, ny)) {
     nx = a.x;
     nz = a.z;
+  } else if (a.solid && world.trunks) {
+    const lv = a.hy ?? 0.3;
+    const now = coreDepth(world, nx, nz, groundHeight(nx, nz) + lv, r);
+    if (now > 0.03 && now > coreDepth(world, a.x, a.z, a.y + lv, r) + 0.005) {
+      nx = a.x;
+      nz = a.z;
+      a.vx *= 0.5;
+      a.vz *= 0.5;
+    }
   }
   const moved = Math.hypot(nx - a.x, nz - a.z);
   a.x = nx;

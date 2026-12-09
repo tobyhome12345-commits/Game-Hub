@@ -503,6 +503,25 @@ export function createAudio() {
             // the warning thump of a hind foot, then a patter through the grass
             for (const d of [0, 0.19]) tone({ freq: 120, to: 60, type: 'sine', dur: 0.12, gain: 0.16 * k, delay: d });
             for (let i = 0; i < 7; i++) burst({ freq: 2600 + Math.random() * 900, q: 0.9, dur: 0.05, gain: 0.025 * k * (1 - i / 8), delay: 0.32 + i * 0.09 });
+          } else if (e.kind === 'reindeer') {
+            // a deep snort, then a long thunder of heavy hooves (and the click-click of reindeer knees!)
+            burst({ freq: 850, q: 0.5, dur: 0.32, gain: 0.1 * k, attack: 0.015, sweep: 0.4 });
+            for (let i = 0; i < 16; i++) {
+              const d = 0.3 + i * 0.1 + (i % 3) * 0.03 + Math.random() * 0.02;
+              tone({ freq: 70 + Math.random() * 18, to: 42, type: 'sine', dur: 0.12, gain: 0.15 * k * (1 - i / 18), delay: d });
+              if (i % 2 === 0) burst({ freq: 2600 + Math.random() * 600, q: 4, dur: 0.025, gain: 0.02 * k * (1 - i / 18), delay: d + 0.02 });
+            }
+          } else if (e.kind === 'goat') {
+            // a wobbly bleat ("meh-eh-eh"), then stones clattering down the slope
+            for (let i = 0; i < 5; i++) {
+              tone({ freq: 440 - i * 10, to: 410 - i * 10, type: 'sawtooth', dur: 0.085, gain: 0.03 * k, attack: 0.01, delay: i * 0.075 });
+              tone({ freq: 880 - i * 20, type: 'triangle', dur: 0.08, gain: 0.012 * k, attack: 0.01, delay: i * 0.075 });
+            }
+            for (let i = 0; i < 9; i++) {
+              const d = 0.5 + i * 0.11 + Math.random() * 0.08;
+              burst({ freq: 3000 + Math.random() * 1600, q: 3, dur: 0.03, gain: 0.04 * k * (1 - i / 11), delay: d });
+              tone({ freq: 900 + Math.random() * 600, to: 700, type: 'sine', dur: 0.04, gain: 0.025 * k * (1 - i / 11), delay: d + 0.01 });
+            }
           } else {
             // a sharp snort, then hooves thudding away
             burst({ freq: 1500, q: 0.6, dur: 0.22, gain: 0.09 * k, attack: 0.01, sweep: 0.45 });
