@@ -90,10 +90,23 @@ Hearthmeadow was the tutorial island. Now there's more world to go to.
   - **Shiverpine Woods:** snowy pine forest, with golden birches lower down.
   - Snow on trees, rocks and stones, falling snow, a cold pale sky, howling wind and crunchy footsteps.
   - Name banners the first time you find each place.
-  - **Nothing lives here yet**: no creatures, fox or animals (your fox waits at home).
-- Next: animals, campsites and villages in Frostpeak, then the locked regions.
-- Checking bot: `tools/frosttest.mjs` (the land, speed, plants, a player fuzz all over the map, and a climb
-  from the vale to the summit).
+- ✅ **Frostpeak animals:**
+  - **🦊 Your fox, in a white winter coat:** a fox friend from Hearthmeadow comes with you as a fluffy
+    white **arctic fox** (same name; follows, sits, lets you pet it). No friend yet? A shy wild arctic fox
+    lives by Arrival Vale, with berry bushes round its den: befriend it the same way (berries, crouch,
+    3 visits). It's ONE fox: friends in one region = friends in both.
+  - **🦌 Reindeer herds** (16 herds of 5–8) on the tundra and valley floors: big antlers, creamy manes.
+    Get too close and the whole herd stampedes.
+  - **🐐 Mountain goats** (12 groups) high on rocky slopes: when scared they bound up onto ground too steep
+    for you to walk, so you have to climb after them.
+  - **🐦 Ptarmigan** (18 flocks): white snow birds you can hardly see. They peck about, freeze when you come
+    near, then the whole flock bursts up with a whirr, flies low over the snow and lands again a little way
+    off. Your fox flushes them too.
+  - Sneak (C) to get close. A tip the first time you scare each kind.
+- Next: campsites and villages in Frostpeak, then the locked regions.
+- Checking bots: `tools/frosttest.mjs` (the land, speed, plants, a player fuzz all over the map, a climb from
+  the vale to the summit, and where the animals live), `tools/wildtest.mjs --region=frostpeak` and
+  `tools/wildpose.mjs --region=frostpeak` (the animals), `tools/foxtest.mjs --region=frostpeak`.
 
 ## 🔜 Ideas for the next chapters (in rough order)
 1. **World map** + markers, and fast travel between Waystones you've attuned.
@@ -101,5 +114,5 @@ Hearthmeadow was the tutorial island. Now there's more world to go to.
 3. **More ruins and puzzles** across the island (more shards, secret caves).
 4. **Dragons!** Find a dragon egg, raise and tame a dragon, then fly it around the island.
 5. **Upgrades**: better gliders, climbing gear, more stamina and health.
-6. **More regions**: fill Frostpeak with life, then open Emberwaste, Mirefen and the Stormcrest Isles.
+6. **More regions**: campsites and villages in Frostpeak, then open Emberwaste, Mirefen and the Stormcrest Isles.
 7. **Touch controls** so it works on phones and tablets.

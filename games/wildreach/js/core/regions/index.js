@@ -40,10 +40,10 @@ export const REGIONS = [
     name: 'Frostpeak',
     icon: '🏔️',
     tag: 'Test area · snow animals',
-    blurb: 'Huge snowy mountains, glaciers and frozen lakes. 13\u00a0km across, with a 1,150\u00a0m summit to climb. Reindeer, mountain goats and a shy arctic fox live here.',
+    blurb: 'Huge snowy mountains, glaciers and frozen lakes. 13\u00a0km across, with a 1,150\u00a0m summit to climb. Reindeer, mountain goats, snow-white ptarmigan and a shy arctic fox live here.',
     chapter: 'Region 1 · <b>Frostpeak</b> · test area',
-    title: 'Huge snowy mountains, glaciers and frozen lakes, far bigger than Hearthmeadow. Explore, climb the <b>Frostpeak</b> and glide down. Reindeer herds roam the valleys, goats hide on the cliffs, and a shy arctic fox lives by Arrival Vale…',
-    hello: 'Brrr! Reindeer and mountain goats live up here: sneak (C) to get close. Esc → Travel to go home.',
+    title: 'Huge snowy mountains, glaciers and frozen lakes, far bigger than Hearthmeadow. Explore, climb the <b>Frostpeak</b> and glide down. Reindeer herds roam the valleys, goats hide on the cliffs, ptarmigan peck about in the snow, and a shy arctic fox lives by Arrival Vale…',
+    hello: 'Brrr! Reindeer, goats and ptarmigan live up here: sneak (C) to get close. Esc → Travel to go home.',
     loadText: 'Freezing the peaks…',
     locked: false,
     // fox: 'arctic' = your fox comes along in its white winter coat (or a wild arctic fox lives by Arrival Vale)

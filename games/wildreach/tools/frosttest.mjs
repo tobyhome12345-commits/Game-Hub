@@ -1,12 +1,19 @@
 // Frostpeak (Region 1) checks: the land, how fast it is, the plants, the player all over the map,
 // and a bot that walks + climbs from Arrival Vale to the very top with BASE stamina.
-// Run: node games/wildreach/tools/frosttest.mjs [--only=land,speed,plants,fuzz,summit] [--runs=40] [--verbose]
+// Run: node games/wildreach/tools/frosttest.mjs [--only=land,speed,plants,fuzz,summit,animals] [--runs=40] [--verbose]
+//  animals: how many groups of each kind, every home fits its kind's rules, every animal starts on
+//           dry standable ground (birds out in the open), one of each near Arrival Vale, and the
+//           arctic fox's den: standable, ≥ 6 berry bushes within 60 m, walkable from where you arrive
 import { setRegion, heightAt, groundHeight, groundNormal, smoothNormal, colorAt, WORLD, SEA } from '../js/core/terrain.js';
 import { createWorld } from '../js/core/world.js';
 import { attachTrunks, treesInTile, scatterInTile, grassInTile, SCATTER, BUSH_SOLID, TREE_TILE } from '../js/core/plants.js';
 import { createPlayer, stepPlayer, placePlayer, TUNING } from '../js/core/player.js';
 import { mulberry32 as rng } from '../js/core/noise.js';
 import { SPOTS, LAKES, SUMMIT_H, TREE_LINE, iceAt } from '../js/core/regions/frostpeak/land.js';
+import { FAUNA, homeFits } from '../js/core/regions/frostpeak/fauna.js';
+import { createWildlife, WILD } from '../js/core/wildlife.js';
+import { standable, stepOk } from '../js/core/walker.js';
+import { waterDepth } from '../js/core/player.js';
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => a.replace(/^--/, '').split('=')).map(([k, v]) => [k, v ?? true]));
 const only = args.only ? String(args.only).split(',') : null;
@@ -510,6 +517,91 @@ if (want('summit')) {
     if (!got) fail('the bot could not reach the summit');
     if (TUNING.stamina.max !== 100) fail('not base stamina');
   }
+}
+
+// ---------- the animals ----------
+if (want('animals')) {
+  console.log('-- animals');
+  const v = SPOTS.vale;
+  const herds = world.herds;
+  // (how many groups of each kind, and the nearest one to Arrival Vale)
+  for (const kind of Object.keys(FAUNA)) {
+    const k = herds.filter((h) => h.kind === kind);
+    const near = Math.min(...k.map((h) => Math.hypot(h.x - v.x, h.z - v.z)));
+    const bad = k.filter((h) => !homeFits(kind, h.x, h.z));
+    console.log(`${kind.padEnd(9)} ${k.length} groups (${k.reduce((n, h) => n + h.n, 0)} animals), nearest ${near.toFixed(0)} m from the vale${bad.length ? `, ${bad.length} homes break the rules` : ''}`);
+    if (k.length < FAUNA[kind].count * 0.75) fail(`too few ${kind} groups`);
+    if (bad.length) fail(`${kind} homes that don't fit: ${bad.map((h) => `(${h.x}, ${h.z})`).join(' ')}`);
+    if (FAUNA[kind].near && near > FAUNA[kind].near[1] + 5) fail(`no ${kind} group near the vale`);
+  }
+  // (every animal starts on dry ground it can stand on; birds not under a tree)
+  const W = createWildlife(world, 1);
+  let bad = 0;
+  for (const m of W.list) {
+    const K = WILD[m.kind];
+    const why = [];
+    if (!standable(world, m.x, m.z, K.r + 0.1, K.minNy, K.fly ? K.hy : 0.3)) why.push('not standable');
+    if (waterDepth(m.x, m.z) > 0) why.push('wet');
+    if (Math.hypot(m.x - m.herd.x, m.z - m.herd.z) > K.home + 2) why.push('far from home');
+    if (K.fly) for (const t of world.trunks(m.x, m.z)) if (t.kind === 'tree' && Math.hypot(t.x - m.x, t.z - m.z) < t.br / 0.85 + 0.5) why.push('under a tree');
+    if (why.length) {
+      bad++;
+      if (VERBOSE || bad < 4) console.log(`  ${m.id} (${m.x.toFixed(1)}, ${m.z.toFixed(1)}): ${why.join(', ')}`);
+    }
+  }
+  console.log(`${W.list.length} animals start on dry standable ground: ${W.list.length - bad}/${W.list.length}`);
+  if (bad) fail(`${bad} animals start somewhere they can't stand`);
+  // (the fox den)
+  const den = world.foxDen;
+  let bushes = 0;
+  for (let tz = Math.floor((den.z - 60) / TREE_TILE); tz <= Math.floor((den.z + 60) / TREE_TILE); tz++) {
+    for (let tx = Math.floor((den.x - 60) / TREE_TILE); tx <= Math.floor((den.x + 60) / TREE_TILE); tx++) {
+      const it = scatterInTile(tx, tz);
+      for (let i = 0; i < it.length; i += 7) if (SCATTER[it[i + 5]] === 'bush' && Math.hypot(it[i] - den.x, it[i + 2] - den.z) < 60) bushes++;
+    }
+  }
+  // walkable from where you arrive? (a 2 m grid flood fill over ground you can stand and walk on)
+  const sp = world.spawn;
+  const C = 2;
+  const x0 = Math.min(sp.x, den.x) - 80;
+  const z0 = Math.min(sp.z, den.z) - 80;
+  const nx = Math.ceil((Math.max(sp.x, den.x) + 80 - x0) / C);
+  const nz = Math.ceil((Math.max(sp.z, den.z) + 80 - z0) / C);
+  const cell = (x, z) => Math.round((z - z0) / C) * nx + Math.round((x - x0) / C);
+  const ok2 = new Int8Array(nx * nz); // 0 = unknown, 1 = walkable, -1 = not
+  const walkable = (i) => {
+    if (!ok2[i]) ok2[i] = standable(world, x0 + (i % nx) * C, z0 + Math.floor(i / nx) * C, 0.3) ? 1 : -1;
+    return ok2[i] > 0;
+  };
+  const seen = new Uint8Array(nx * nz);
+  const start = cell(sp.x, sp.z);
+  const goal = cell(den.x, den.z);
+  const q = [start];
+  seen[start] = 1;
+  let reached = false;
+  while (q.length && !reached) {
+    const i = q.shift();
+    const ix = i % nx;
+    const iz = Math.floor(i / nx);
+    const x = x0 + ix * C;
+    const z = z0 + iz * C;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const jx = ix + dx;
+      const jz = iz + dz;
+      if (jx < 0 || jz < 0 || jx >= nx || jz >= nz) continue;
+      const j = jz * nx + jx;
+      if (seen[j]) continue;
+      if (!walkable(j) || !stepOk(x, z, groundHeight(x, z), x + dx * C, z + dz * C)) continue;
+      seen[j] = 1;
+      if (Math.abs(jx - (goal % nx)) <= 1 && Math.abs(jz - Math.floor(goal / nx)) <= 1) reached = true;
+      q.push(j);
+    }
+  }
+  const denOk = standable(world, den.x, den.z, 0.3);
+  console.log(`fox den (${den.x.toFixed(0)}, ${den.z.toFixed(0)}): ${denOk ? 'standable' : 'NOT standable'}, ${bushes} berry bushes within 60 m, ${reached ? 'walkable' : 'NOT walkable'} from where you arrive (${Math.hypot(den.x - sp.x, den.z - sp.z).toFixed(0)} m)`);
+  if (!denOk) fail('the fox den is not standable');
+  if (bushes < 6) fail('too few berry bushes by the fox den');
+  if (!reached) fail('you cannot walk to the fox den');
 }
 
 console.log(ok ? 'FROSTPEAK OK' : 'FROSTPEAK FAILED');
