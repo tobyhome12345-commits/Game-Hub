@@ -522,6 +522,14 @@ export function createAudio() {
               burst({ freq: 3000 + Math.random() * 1600, q: 3, dur: 0.03, gain: 0.04 * k * (1 - i / 11), delay: d });
               tone({ freq: 900 + Math.random() * 600, to: 700, type: 'sine', dur: 0.04, gain: 0.025 * k * (1 - i / 11), delay: d + 0.01 });
             }
+          } else if (e.kind === 'ptarmigan') {
+            // a WHIRR of little wings (one bird after another), then their croaky "kok-kok-kok-kowww"
+            for (let b = 0; b < 5; b++) {
+              const st = b * 0.08 + Math.random() * 0.05;
+              for (let i = 0; i < 14; i++) burst({ freq: 650 + Math.random() * 450, q: 0.7, dur: 0.035, gain: 0.05 * k * (1 - i / 16), delay: st + i * 0.042 });
+            }
+            for (let i = 0; i < 4; i++) tone({ freq: 270, to: 245, type: 'sawtooth', dur: 0.06, gain: 0.025 * k, attack: 0.005, delay: 0.75 + i * 0.1 });
+            tone({ freq: 235, to: 310, type: 'sawtooth', dur: 0.26, gain: 0.025 * k, attack: 0.02, delay: 1.18 });
           } else {
             // a sharp snort, then hooves thudding away
             burst({ freq: 1500, q: 0.6, dur: 0.22, gain: 0.09 * k, attack: 0.01, sweep: 0.45 });

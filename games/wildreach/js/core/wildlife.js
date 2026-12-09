@@ -10,13 +10,19 @@
 //  you're far enough away they calm down and drift back home. Rabbits
 //  also hop away from your fox.
 //
+//  Frostpeak has reindeer, mountain goats (they flee uphill, onto
+//  ground too steep for you) and ptarmigan: snow birds that peck about,
+//  freeze when you come near, and then the whole flock bursts up and
+//  flies low over the snow to land somewhere else (stepBird).
+//
 //  Everything is plain data + numbers so Node bots can run it
 //  (tools/wildtest.mjs). render/wildlife.js draws them.
 //  Events (W.events): wildFlee {kind, x, z} (once per group scare).
 // =============================================================
 
 import { groundHeight, groundNormal, START } from './terrain.js';
-import { rng, steerTo, walk, spotNear } from './walker.js';
+import { rng, steerTo, walk, spotNear, standable } from './walker.js';
+import { waterDepth } from './player.js';
 
 const TAU = Math.PI * 2;
 const _gn = { x: 0, y: 1, z: 0 };
@@ -77,6 +83,28 @@ export const WILD = {
     uphill: 1.2, // when it flees, how hard it heads uphill (onto ground you'd have to climb)
     push: 0.2, solid: true, // (rocky slopes: see reindeer)
   },
+  ptarmigan: {
+    r: 0.1, hy: 0.05,
+    home: 16,
+    speed: { hop: 0.45, run: 0.45 }, // (it only potters about on foot: to get away it flies)
+    accel: 14, turn: 8,
+    scare: { run: 12, walk: 7, still: 3.5, sneak: 2.2 }, // (white on white: they trust their camouflage)
+    alert: 1.8, // × scare: they freeze, crouched low
+    safe: 20,
+    alarm: 30, // m: one going up sets off the whole flock
+    fox: 4.5, // m: your fox flushes them too
+    zig: 0,
+    fly: {
+      speed: [9, 11], // m/s cruising
+      height: [2, 4.5], // m over the ground (and over the tree tops)
+      dist: [35, 70], // m: how far one flight goes
+      climb: 6, // m/s: fastest it climbs (it comes down at 0.8×)
+      rise: 0.8, // taking off, it's at most this many m up per m flown (+ 0.6)
+      glide: 0.42, // coming in to land: m down per m forward
+      delay: 0.4, // s: the flock goes up one after another, within this
+      leash: 60, // m from home it may land
+    },
+  },
 };
 // homes (local coords) and how many live there
 export const HERDS = [
@@ -107,7 +135,9 @@ export function createWildlife(world, seed = 11) {
     for (let i = 0; i < h.n; i++) {
       const a = W.rand() * TAU;
       const rr = 1.5 + W.rand() * K.home * 0.5;
-      const s = spotNear(world, hx + Math.sin(a) * rr, hz + Math.cos(a) * rr, K.r + 0.1, 6, null, ny) || spotNear(world, hx, hz, K.r + 0.1, 12, null, ny) || { x: hx, z: hz };
+      const s = K.fly
+        ? birdSpot(world, hx + Math.sin(a) * rr, hz + Math.cos(a) * rr, K, 6) || birdSpot(world, hx, hz, K, 12) || { x: hx, z: hz }
+        : spotNear(world, hx + Math.sin(a) * rr, hz + Math.cos(a) * rr, K.r + 0.1, 6, null, ny) || spotNear(world, hx, hz, K.r + 0.1, 12, null, ny) || { x: hx, z: hz };
       const m = {
         kind: h.kind, K, herd, id: `${h.kind}${W.list.length}`, stag: h.kind === 'deer' && i === 0, // (one stag with antlers per herd)
         x: s.x, y: groundHeight(s.x, s.z), z: s.z, px: s.x, py: 0, pz: s.z, yaw: W.rand() * TAU, pyaw: 0,
@@ -115,6 +145,11 @@ export function createWildlife(world, seed = 11) {
         state: 'graze', t: 0, until: 1 + W.rand() * 4, goal: null, from: null, zigT: 0, stuck: 0,
         anim: { speed: 0, graze: 1, alert: 0 },
       };
+      if (K.fly) {
+        // (birds: height above the ground, last step's, the flight plan; wings / landing channels)
+        Object.assign(m, { air: 0, pair: 0, fl: null, noFly: -9 });
+        Object.assign(m.anim, { fly: 0, flap: 0, land: 0, bank: 0 });
+      }
       m.py = m.y;
       m.pyaw = m.yaw;
       herd.members.push(m);
@@ -208,11 +243,14 @@ export function stepWildlife(W, p, dt, fox = null) {
       m.py = m.y;
       m.pz = m.z;
       m.pyaw = m.yaw;
-      if (far) {
+      if (m.K.fly) m.pair = m.air;
+      // (a bird already in the air finishes its flight)
+      if (far && !(m.air > 0 || m.state === 'fly')) {
         m.anim.speed = 0;
         continue;
       }
-      stepOne(W, m, p, dt, fox);
+      if (m.K.fly) stepBird(W, m, p, dt, fox);
+      else stepOne(W, m, p, dt, fox);
     }
   }
 }
@@ -333,6 +371,340 @@ function stepOne(W, m, p, dt, fox) {
       move(W, m, dt, 0);
       if (d < sc * K.alert) set(m, 'alert', 1.5 + W.rand() * 2);
       else if (m.t > m.until) set(m, W.rand() < 0.6 ? 'wander' : 'graze', 2 + W.rand() * 6);
+      break;
+    }
+  }
+  an.speed = Math.hypot(m.vx, m.vz);
+}
+
+// =============================================================
+//  BIRDS (ptarmigan): peck → freeze → the flock bursts up → a low
+//  flight over the snow → glide down and land → freeze, then peck
+// =============================================================
+const easeK = (k, dt) => 1 - Math.exp(-dt * k);
+
+// the flock goes up: this one now (or after `delay`), the rest one after another
+function flush(W, m, x, z) {
+  if (W.time < m.noFly) return;
+  set(m, 'flush', 0.05);
+  m.from = { x, z };
+  const h = m.herd;
+  if (W.time - h.fledAt > 3) {
+    h.fledAt = W.time;
+    W.events.push({ type: 'wildFlee', kind: m.kind, x: m.x, z: m.z });
+  }
+  spread(W, m, x, z);
+}
+// the ones near a bird going up go up too (a chain reaction: a straggler further along the flock follows them)
+function spread(W, m, x, z) {
+  for (const o of m.herd.members) {
+    if (o === m || o.state === 'flush' || o.state === 'fly' || W.time < o.noFly) continue;
+    if (Math.hypot(o.x - m.x, o.z - m.z) < m.K.alarm) {
+      set(o, 'flush', 0.08 + W.rand() * m.K.fly.delay);
+      o.from = { x, z };
+    }
+  }
+}
+
+// is (x, z) under a tree crown (within pad m of it)? returns the crown top (or -Infinity)
+function treeTop(world, x, z, pad) {
+  let top = -Infinity;
+  if (!world.trunks) return top;
+  for (const t of world.trunks(x, z)) {
+    if (t.kind !== 'tree') continue;
+    if (Math.hypot(t.x - x, t.z - z) < t.br / 0.85 + pad) top = Math.max(top, t.crown1);
+  }
+  return top;
+}
+// the highest thing a bird flying over (x, z) must clear: tree crowns, rocks, logs, stumps, bushes (or -Infinity)
+function overTop(world, x, z, pad) {
+  let top = -Infinity;
+  if (!world.trunks) return top;
+  for (const t of world.trunks(x, z)) {
+    const d = Math.hypot(t.x - x, t.z - z);
+    if (t.kind === 'tree') {
+      if (d < t.br / 0.85 + pad) top = Math.max(top, t.crown1);
+    } else if (t.top !== undefined && d < t.br + pad) top = Math.max(top, t.top);
+  }
+  return top;
+}
+
+// a quadratic curve from the bird to the landing spot; arc-length table so it flies at an even speed
+function curve(fl, u, out) {
+  const a = (1 - u) * (1 - u);
+  const b = 2 * u * (1 - u);
+  const c = u * u;
+  out.x = fl.x0 * a + fl.cx * b + fl.x1 * c;
+  out.z = fl.z0 * a + fl.cz * b + fl.z1 * c;
+  // (the direction)
+  out.dx = 2 * (1 - u) * (fl.cx - fl.x0) + 2 * u * (fl.x1 - fl.cx);
+  out.dz = 2 * (1 - u) * (fl.cz - fl.z0) + 2 * u * (fl.z1 - fl.cz);
+  return out;
+}
+const _c = { x: 0, z: 0, dx: 0, dz: 0 };
+const ARC = 24;
+function uAt(fl, s) {
+  const T = fl.arc;
+  for (let i = 1; i <= ARC; i++) {
+    if (T[i] >= s) {
+      const k = (s - T[i - 1]) / Math.max(1e-6, T[i] - T[i - 1]);
+      return (i - 1 + k) / ARC;
+    }
+  }
+  return 1;
+}
+
+// plan a flight to (x1, z1): null if it can't get there smoothly (a ridge or a tree in the way)
+function flightPlan(W, m, x1, z1) {
+  const K = m.K;
+  const F = K.fly;
+  const fl = { x0: m.x, z0: m.z, x1, z1, cx: 0, cz: 0, arc: [0], L: 0, s: 0, v: 0.3, y: m.y, yf: m.y, vy: 0, g0: m.y, gL: groundHeight(x1, z1), need: m.y, needT: 0, flapT: 0, flapOn: true };
+  const dx = x1 - m.x;
+  const dz = z1 - m.z;
+  const D = Math.hypot(dx, dz);
+  if (D < 8) return null;
+  // (a gentle curve to one side)
+  const bend = (W.rand() - 0.5) * 0.3 * D;
+  fl.cx = (m.x + x1) / 2 + (dz / D) * bend;
+  fl.cz = (m.z + z1) / 2 - (dx / D) * bend;
+  let px = m.x;
+  let pz = m.z;
+  for (let i = 1; i <= ARC; i++) {
+    curve(fl, i / ARC, _c);
+    fl.L += Math.hypot(_c.x - px, _c.z - pz);
+    fl.arc.push(fl.L);
+    px = _c.x;
+    pz = _c.z;
+  }
+  fl.cruise = F.speed[0] + W.rand() * (F.speed[1] - F.speed[0]);
+  fl.h = F.height[0] + W.rand() * (F.height[1] - F.height[0]);
+  // can it fly it? the ground and trees must stay under the most it can be up (climbing out, gliding in)
+  for (let s = 1; s < fl.L - 1.5; s += 2.5) {
+    curve(fl, uAt(fl, s), _c);
+    const g = groundHeight(_c.x, _c.z);
+    const need = Math.max(g + 0.8, overTop(W.world, _c.x, _c.z, 0.8) + 0.8);
+    const cap = Math.min(fl.g0 + 0.6 + s * F.rise, fl.gL + (fl.L - s) * F.glide);
+    if (need > cap) return null;
+  }
+  return fl;
+}
+
+// where to fly: away from the threat (fanned out a little), landing on dry open ground not too far from home
+function planFlight(W, m) {
+  const K = m.K;
+  const F = K.fly;
+  const h = m.herd;
+  const ax = m.x - m.from.x;
+  const az = m.z - m.from.z;
+  const away = Math.atan2(ax, az);
+  const fan = (W.rand() - 0.5) * 0.6;
+  const D0 = F.dist[0] + W.rand() * (F.dist[1] - F.dist[0]);
+  const tries = [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2.2, -2.2];
+  for (const off of tries) {
+    for (const k of [1, 0.75, 0.55]) {
+      const a = away + fan + off;
+      const tx = m.x + Math.sin(a) * D0 * k;
+      const tz = m.z + Math.cos(a) * D0 * k;
+      if (Math.hypot(tx - h.x, tz - h.z) > F.leash) continue;
+      const fl = flightTo(W, m, tx, tz);
+      if (fl) return fl;
+    }
+  }
+  // (every way off is blocked: any flight round it, as far from the threat as it can get)
+  let best = null;
+  let bd = -1;
+  for (let i = 0; i < 16; i++) {
+    for (const R of [30, 18]) {
+      const a = (i / 16) * TAU;
+      const tx = m.x + Math.sin(a) * R;
+      const tz = m.z + Math.cos(a) * R;
+      const d = Math.hypot(tx - m.from.x, tz - m.from.z);
+      if (d <= bd || Math.hypot(tx - h.x, tz - h.z) > F.leash) continue;
+      const fl = flightTo(W, m, tx, tz);
+      if (fl) {
+        best = fl;
+        bd = d;
+        break;
+      }
+    }
+  }
+  return best;
+}
+// a spot near (x, z) where a bird can stand: dry, flat enough, clear of rocks down at its own height,
+// and out in the open (never under a tree crown: it couldn't take off from there)
+function birdSpot(world, x, z, K, max) {
+  for (let R = 0; R <= max; R++) {
+    const n = R ? Math.max(6, Math.round(R * 5)) : 1;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU + R * 0.7;
+      const px = x + Math.sin(a) * R;
+      const pz = z + Math.cos(a) * R;
+      if (standable(world, px, pz, K.r + 0.1, undefined, K.hy) && treeTop(world, px, pz, 0.6) === -Infinity) return { x: px, z: pz };
+    }
+  }
+  return null;
+}
+// a flight to a dry standing spot near (x, z), or null
+function flightTo(W, m, x, z) {
+  const s = birdSpot(W.world, x, z, m.K, 4);
+  if (!s || waterDepth(s.x, s.z) > 0) return null;
+  return flightPlan(W, m, s.x, s.z);
+}
+
+function flyStep(W, m, dt) {
+  const F = m.K.fly;
+  const fl = m.fl;
+  const an = m.anim;
+  const rem = fl.L - fl.s;
+  // speed: bursts off, cruises, slows right down to land
+  const vmax = Math.min(fl.cruise, 0.35 + rem * 1.3);
+  fl.v += (vmax - fl.v) * easeK(fl.s < 5 ? 5 : 3, dt);
+  fl.v = Math.min(fl.v, vmax); // (coming in, it always slows in time: a soft touchdown)
+  fl.s = Math.min(fl.L, fl.s + fl.v * dt);
+  curve(fl, uAt(fl, fl.s), _c);
+  const g = groundHeight(_c.x, _c.z);
+  // how high: cruise height over the ground (and the trees) just ahead, never above what the climb / glide allow
+  fl.needT -= dt;
+  if (fl.needT <= 0) {
+    fl.needT = 0.1;
+    let need = -Infinity;
+    for (let k = 0; k <= 12; k += 3) {
+      curve(fl, uAt(fl, Math.min(fl.L, fl.s + k)), _c2);
+      need = Math.max(need, groundHeight(_c2.x, _c2.z) + fl.h, overTop(W.world, _c2.x, _c2.z, 1) + 1);
+    }
+    fl.need = need;
+  }
+  // yf = where it would fly (climbing / sinking eased in and out); what it really does is kept under
+  // the climb-out and glide-in lines, blended smoothly onto them (no kinks)
+  const want = clamp((fl.need - fl.yf) * 4, -F.climb * 0.8, F.climb);
+  fl.vy += (want - fl.vy) * easeK(10, dt);
+  fl.yf += fl.vy * dt;
+  const was = fl.y;
+  fl.y = Math.max(g, smin(smin(fl.yf, fl.g0 + 0.6 + fl.s * F.rise, 0.6), fl.gL + rem * F.glide, 1));
+  // (it turns into the flight line quickly, not in one jump)
+  const turn = clamp(wrap(Math.atan2(-_c.dx, -_c.dz) - m.yaw), -9 * dt, 9 * dt);
+  m.yaw = wrap(m.yaw + turn);
+  const yaw = m.yaw;
+  m.x = _c.x;
+  m.z = _c.z;
+  m.y = g;
+  m.air = Math.max(0, fl.y - g);
+  m.vx = -Math.sin(yaw) * fl.v;
+  m.vz = -Math.cos(yaw) * fl.v;
+  // wings: hard flapping taking off and climbing; at cruise, bursts of flaps between glides
+  fl.flapT -= dt;
+  if (fl.flapT <= 0) {
+    fl.flapOn = !fl.flapOn;
+    fl.flapT = fl.flapOn ? 0.5 + W.rand() * 0.4 : 0.6 + W.rand() * 0.6;
+  }
+  const climbing = (fl.y - was) / dt > 1 || fl.s < 6;
+  const landing = smooth01(1 - rem / 5);
+  an.fly += (1 - an.fly) * easeK(8, dt);
+  an.flap += ((climbing || fl.flapOn ? 1 : 0) * (1 - landing) + landing * 0.6 - an.flap) * easeK(8, dt);
+  an.land = landing;
+  an.bank += (clamp(turn / dt * 0.12, -0.6, 0.6) - an.bank) * easeK(4, dt);
+  an.graze = 0;
+  an.alert = 0;
+  if (rem <= 0.01) {
+    // down: crouch and keep still for a bit
+    m.air = 0;
+    m.fl = null;
+    m.vx = m.vz = 0;
+    set(m, 'alert', 2 + W.rand() * 2.5);
+  }
+}
+const _c2 = { x: 0, z: 0, dx: 0, dz: 0 };
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const smooth01 = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+// a smooth minimum (blends over k: never above either)
+const smin = (a, b, k) => {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+};
+
+function stepBird(W, m, p, dt, fox) {
+  const K = m.K;
+  const an = m.anim;
+  m.t += dt;
+  const ease = (k) => easeK(k, dt);
+  const d = Math.hypot(p.pos.x - m.x, p.pos.z - m.z);
+  const sc = scareDist(K, p);
+  const dh = Math.hypot(m.herd.x - m.x, m.herd.z - m.z);
+  const up = m.state === 'flush' || m.state === 'fly';
+  if (!up) {
+    const fd = fox && K.fox ? Math.hypot(fox.x - m.x, fox.z - m.z) : 99;
+    if (d < sc) flush(W, m, p.pos.x, p.pos.z);
+    else if (fd < K.fox) flush(W, m, fox.x, fox.z);
+  }
+  if (m.state !== 'fly') {
+    an.fly += (0 - an.fly) * ease(10);
+    an.flap += (0 - an.flap) * ease(10);
+    an.land += (0 - an.land) * ease(4);
+    an.bank += (0 - an.bank) * ease(6);
+  }
+  switch (m.state) {
+    case 'flush': {
+      // crouched for a split second, then up
+      an.graze += (0 - an.graze) * ease(14);
+      an.alert += (1 - an.alert) * ease(14);
+      move(W, m, dt, 0);
+      if (m.t >= m.until) {
+        const fl = planFlight(W, m);
+        if (fl) {
+          m.fl = fl;
+          m.state = 'fly';
+          m.t = 0;
+          spread(W, m, m.from.x, m.from.z);
+        } else {
+          // (nowhere to go: sit tight, and don't keep trying every step)
+          m.noFly = W.time + 2;
+          set(m, 'alert', 2);
+        }
+      }
+      break;
+    }
+    case 'fly':
+      flyStep(W, m, dt);
+      break;
+    case 'alert': {
+      // frozen, crouched low (white on white)
+      an.graze += (0 - an.graze) * ease(8);
+      an.alert += (1 - an.alert) * ease(6);
+      move(W, m, dt, 0);
+      if (d < sc * K.alert) m.t = Math.min(m.t, 0.5);
+      if (m.t > m.until) set(m, dh > K.home ? 'wander' : 'graze', 2 + W.rand() * 5);
+      break;
+    }
+    case 'wander': {
+      // pottering along, pecking now and then
+      an.graze += ((Math.sin(m.t * 2.1 + m.side) > 0.6 ? 1 : 0) - an.graze) * ease(8);
+      an.alert += (0 - an.alert) * ease(3);
+      if (!m.goal) {
+        const a = W.rand() * TAU;
+        const rr = dh > K.home ? K.home * 0.4 : W.rand() * K.home;
+        m.goal = birdSpot(W.world, m.herd.x + Math.sin(a) * rr, m.herd.z + Math.cos(a) * rr, K, 3) || { x: m.x, z: m.z };
+      }
+      const gd = Math.hypot(m.goal.x - m.x, m.goal.z - m.z);
+      // (it keeps out in the open: never pottering in under a tree, where it couldn't take off)
+      const ax = m.x + ((m.goal.x - m.x) / Math.max(gd, 1e-3)) * 0.5;
+      const az = m.z + ((m.goal.z - m.z) / Math.max(gd, 1e-3)) * 0.5;
+      if (gd > 0.3 && treeTop(W.world, ax, az, 0.4) > -Infinity && treeTop(W.world, m.x, m.z, 0.4) === -Infinity) {
+        m.goal = null;
+        set(m, 'graze', 1 + W.rand() * 3);
+        break;
+      }
+      move(W, m, dt, an.graze > 0.5 ? 0 : K.speed.hop);
+      if (d < sc * K.alert) set(m, 'alert', 1.5 + W.rand() * 2);
+      else if (gd < 0.3 || m.t > (dh > K.home ? 200 : 20) || m.stuck > 2) set(m, 'graze', 2 + W.rand() * 5);
+      break;
+    }
+    case 'graze':
+    default: {
+      an.graze += (1 - an.graze) * ease(5);
+      an.alert += (0 - an.alert) * ease(3);
+      move(W, m, dt, 0);
+      if (d < sc * K.alert) set(m, 'alert', 1.5 + W.rand() * 2);
+      else if (m.t > m.until) set(m, W.rand() < 0.55 || dh > K.home ? 'wander' : 'graze', 2 + W.rand() * 5);
       break;
     }
   }

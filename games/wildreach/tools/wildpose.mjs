@@ -1,4 +1,4 @@
-// Wildreach wildlife pose check (Node): do the rabbits and deer stand on their feet in every pose?
+// Wildreach wildlife pose check (Node): do the rabbits and deer (Frostpeak: reindeer, goats, ptarmigan) stand on their feet in every pose?
 // Run: node games/wildreach/tools/wildpose.mjs [--verbose] [--region=frostpeak]
 // (--region=frostpeak: the reindeer and mountain goats, also on a steep goat slope)
 //
@@ -22,7 +22,7 @@ function report(name, msg, ok) {
 }
 
 const REGION = (process.argv.find((a) => a.startsWith('--region=')) || '').slice(9) || 'hearthmeadow';
-const KINDS = REGION === 'frostpeak' ? ['reindeer', 'goat'] : ['rabbit', 'deer'];
+const KINDS = REGION === 'frostpeak' ? ['reindeer', 'goat', 'ptarmigan'] : ['rabbit', 'deer'];
 for (const kind of KINDS) {
   const rig = makeRig(kind);
   const geo = rig.geo;
@@ -90,8 +90,10 @@ for (const kind of KINDS) {
   const rel = (f, ground) => Object.fromEntries(Object.entries(f).map(([k, y]) => [k, y - ground(feetAt[k][0], feetAt[k][1])]));
 
   // run a scenario: anim channels, seconds; ground(x, z) = height; the animal moves at anim.speed
-  function run(name, anim, secs, { ground = () => 0, check }) {
-    const m = { kind, stag: true, anim: { speed: 0, graze: 0, alert: 0, ...anim } };
+  // (anim may be a function of time; air(t) = height above the ground (birds); noJump: skip the per-frame jump check)
+  function run(name, anim, secs, { ground = () => 0, check, air = null, noJump = false }) {
+    const A = (t) => (typeof anim === 'function' ? anim(t) : anim);
+    const m = { kind, stag: true, anim: { speed: 0, graze: 0, alert: 0, fly: 0, flap: 0, land: 0, bank: 0, ...A(0) } };
     const L = makeLook(m, 0.3);
     let x = 0;
     let z = 0;
@@ -102,9 +104,10 @@ for (const kind of KINDS) {
     let by = 0;
     let bz = 0;
     for (let t = 0; t < secs; t += DT) {
+      Object.assign(m.anim, A(t));
       x += -Math.sin(yaw) * m.anim.speed * DT;
       z += -Math.cos(yaw) * m.anim.speed * DT;
-      poseAnimal(rig, L, m, x, ground(x, z), z, yaw, DT, t, { x: x + 10, y: 0, z: z - 10 }, ground, () => 0.5);
+      poseAnimal(rig, L, m, x, ground(x, z) + (air ? air(t) : 0), z, yaw, DT, t, { x: x + 10, y: 0, z: z - 10 }, ground, () => 0.5);
       skin();
       const settled = t > 1.2;
       // (how far the body moved this frame: parts may move that much more; swinging legs about as fast again)
@@ -128,7 +131,7 @@ for (const kind of KINDS) {
       if (!settled) continue;
       stats.frames++;
       stats.lowest = Math.min(stats.lowest, lo);
-      if (worst > 0.06) stats.jumps++;
+      if (!noJump && worst > 0.06) stats.jumps++;
       stats.worstJump = Math.max(stats.worstJump, worst);
       stats.noseMin = Math.min(stats.noseMin, out[noseI * 3 + 1] - ground(out[noseI * 3], out[noseI * 3 + 2]));
       const f = feet();
@@ -148,7 +151,7 @@ for (const kind of KINDS) {
     if (g > 0.025) s.feetUp++;
   };
   const hindDown = (f, s) => {
-    const hind = kind === 'rabbit' ? [f.footL, f.footR] : [f.hkL, f.hkR];
+    const hind = kind === 'rabbit' ? [f.footL, f.footR] : kind === 'ptarmigan' ? [f.legL, f.legR] : [f.hkL, f.hkR];
     const g = Math.max(...hind);
     s.maxFootGap = Math.max(s.maxFootGap, g);
     if (g > 0.025) s.feetUp++;
@@ -165,14 +168,14 @@ for (const kind of KINDS) {
   }
   {
     const s = run('graze', { graze: 1 }, 4, { check: allDown });
-    const nose = kind === 'rabbit' ? 0.07 : 0.1;
+    const nose = kind === 'rabbit' ? 0.07 : kind === 'ptarmigan' ? 0.03 : 0.1;
     report(`${kind} graze`, `${fmt(s)}, feet up ${s.feetUp}`, base(s) && s.feetUp === 0 && s.noseMin < nose);
   }
   {
     const s = run('alert', { alert: 1 }, 3, { check: hindDown });
     report(`${kind} alert`, `${fmt(s)}, hind feet up ${s.feetUp}`, base(s) && s.feetUp === 0);
   }
-  const speeds = { rabbit: [1.3, 4, 8, 11], deer: [1.1, 3, 6, 10.5], reindeer: [1.2, 3, 6, 10], goat: [0.9, 3, 6, 9.5] }[kind];
+  const speeds = { rabbit: [1.3, 4, 8, 11], deer: [1.1, 3, 6, 10.5], reindeer: [1.2, 3, 6, 10], goat: [0.9, 3, 6, 9.5], ptarmigan: [0.45] }[kind];
   for (const sp of speeds) {
     const s = run(`move ${sp}`, { speed: sp }, 4, {});
     // (a rabbit is in the air for part of every hop; a deer always has a hoof down, bar short bounds)
@@ -201,6 +204,76 @@ for (const kind of KINDS) {
       const s2 = run('slope run', { speed: 6 }, 3, { ground: (x, z) => g * (x * fx + z * fz) });
       report(`goat ${Math.round((Math.atan(g) * 180) / Math.PI)}° run up`, fmt(s2), steep(s2, g));
     }
+  }
+  // ptarmigan: flying well up with the wings beating; then a real flush → flight → landing from the sim
+  if (kind === 'ptarmigan') {
+    let tipI = 0;
+    for (let i = 0; i < N; i++) if (P.getX(i) < P.getX(tipI)) tipI = i; // (the left wing's tip)
+    for (const [name, flap, up] of [['fly', 1, 3], ['glide', 0, 2.5]]) {
+      let lo = Infinity;
+      let hi = -Infinity;
+      const s = run(name, { fly: 1, flap, speed: 10 }, 3, { air: () => up, noJump: true, check: () => {
+        lo = Math.min(lo, out[tipI * 3 + 1]);
+        hi = Math.max(hi, out[tipI * 3 + 1]);
+      } });
+      const swing = hi - lo;
+      report(`ptarmigan ${name}`, `lowest ${s.lowest.toFixed(2)} m up, wingtip swings ${(swing * 100).toFixed(0)} cm`, s.nan === 0 && s.lowest > up - 0.4 && (flap ? swing > 0.15 : swing < 0.05));
+    }
+    // the real thing: walk at a flock until it goes up, pose one bird every step as it flies off and lands
+    const { setRegion, groundHeight } = await import('../js/core/terrain.js');
+    setRegion('frostpeak');
+    const { createWorld } = await import('../js/core/world.js');
+    const { attachTrunks } = await import('../js/core/plants.js');
+    const { createWildlife, stepWildlife } = await import('../js/core/wildlife.js');
+    const world = createWorld();
+    attachTrunks(world);
+    const st = { flights: 0, lowest: Infinity, nan: 0, feetOff: 0, worstFoot: 0, pop: 0, maxAir: 0, frames: 0 };
+    for (const seed of [5, 9, 14]) {
+      const W = createWildlife(world, seed);
+      const flocks = W.herds.filter((q) => q.kind === 'ptarmigan');
+      const h = flocks[seed % flocks.length];
+      const m = h.members[0];
+      const p = { pos: { x: m.x + 20, y: 0, z: m.z + 6 }, vel: { x: -1.4, y: 0, z: 0 }, state: 'ground', sneak: false };
+      const L = makeLook(m, 0.3);
+      let b1 = null;
+      let b2 = null;
+      let flying = false;
+      for (let t = 0; t < 22; t += DT) {
+        const d = Math.hypot(p.pos.x - m.x, p.pos.z - m.z);
+        if (d > 1.5 && m.state !== 'fly') {
+          p.pos.x += ((m.x - p.pos.x) / d) * 1.4 * DT;
+          p.pos.z += ((m.z - p.pos.z) / d) * 1.4 * DT;
+        }
+        stepWildlife(W, p, DT, null);
+        W.events.length = 0;
+        if (m.state === 'fly' && !flying) st.flights++;
+        flying = m.state === 'fly';
+        st.maxAir = Math.max(st.maxAir, m.air);
+        const y = m.y + m.air;
+        poseAnimal(rig, L, m, m.x, y, m.z, m.yaw, DT, t, p.pos, groundHeight, () => 0.5);
+        skin();
+        st.frames++;
+        let lo = Infinity;
+        for (let i = 0; i < N; i++) {
+          if (!Number.isFinite(out[i * 3] + out[i * 3 + 1] + out[i * 3 + 2])) st.nan++;
+          lo = Math.min(lo, out[i * 3 + 1] - groundHeight(out[i * 3], out[i * 3 + 2]));
+        }
+        st.lowest = Math.min(st.lowest, lo);
+        // (standing: both feet on the snow)
+        if (m.air === 0 && L.fly < 0.02) {
+          const g = Object.values(rel(feet(), groundHeight));
+          const worst = Math.max(...g.map(Math.abs));
+          st.worstFoot = Math.max(st.worstFoot, worst);
+          if (worst > 0.025) st.feetOff++;
+        }
+        // (the drawn body never jolts: its speed doesn't change by more than 1.8 m/s in one frame)
+        const b = rig.list[0].getWorldPosition(_v).clone();
+        if (b2 && Math.hypot(b.x - 2 * b1.x + b2.x, b.y - 2 * b1.y + b2.y, b.z - 2 * b1.z + b2.z) > 0.03) st.pop++;
+        b2 = b1;
+        b1 = b;
+      }
+    }
+    report('ptarmigan flush+land', `${st.flights} flights, up to ${st.maxAir.toFixed(1)} m; lowest ${(st.lowest * 100).toFixed(1)} cm, feet off the snow ${st.feetOff} (worst ${(st.worstFoot * 100).toFixed(1)} cm), pops ${st.pop}`, st.flights >= 3 && st.nan === 0 && st.lowest > -0.025 && st.feetOff === 0 && st.pop === 0 && st.maxAir > 1.5);
   }
   if (VERBOSE) console.log(`  ${kind}: ${N} vertices, ${nB} bones`);
 }

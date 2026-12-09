@@ -13,6 +13,9 @@
 //     racing), nibbles the grass, sits up tall on alert, ears twitch
 //   - deer: walk (one leg at a time) → bounding run (white tail up),
 //     grazes with its nose in the grass, head up and ears forward on alert
+//   - Frostpeak: reindeer and mountain goats (the deer's skeleton; goats
+//     fold their uphill legs on steep slopes), and ptarmigan (7 bones:
+//     pecks, freezes crouched, flies with beating / gliding wings)
 //  The pose code only touches bones, so tools/wildpose.mjs checks it in
 //  Node (feet on the ground, nothing through it, nose down when grazing).
 // =============================================================
@@ -469,13 +472,98 @@ function buildGoat(BI) {
     const L = s < 0 ? 'L' : 'R';
     add(tube([s * 0.095, 0.6, -0.23], [s * 0.095, 0.24, -0.25], [0.076, 0.068, 0.054, 0.037], 9), fur(0.3, 0.6), (x, y, z) => blend('chest', 'sh' + L, smooth(0.58, 0.5, y)));
     add(tube([s * 0.095, 0.24, -0.25], [s * 0.095, 0.035, -0.255], [0.034, 0.029, 0.027], 8), fur(0.05, 0.3), 'kn' + L);
-    add(blob([s * 0.095, 0.025, -0.262], 0.03, 0.026, 0.034, 8, 6), GC.hoof, 'kn' + L);
+    add(blob([s * 0.095, 0.025, -0.258], 0.03, 0.026, 0.03, 8, 6), GC.hoof, 'kn' + L);
     add(tube([s * 0.09, 0.64, 0.27], [s * 0.095, 0.24, 0.33], [0.09, 0.078, 0.055, 0.038], 10), fur(0.3, 0.6), (x, y, z) => blend('hips', 'hp' + L, smooth(0.6, 0.5, y)));
     add(tube([s * 0.095, 0.24, 0.33], [s * 0.095, 0.035, 0.305], [0.035, 0.03, 0.027], 8), fur(0.05, 0.3), 'hk' + L);
-    add(blob([s * 0.095, 0.025, 0.298], 0.03, 0.026, 0.034, 8, 6), GC.hoof, 'hk' + L);
+    add(blob([s * 0.095, 0.025, 0.302], 0.03, 0.026, 0.03, 8, 6), GC.hoof, 'hk' + L);
   }
   // a little tail
   add(blob([0, 0.7, 0.42], 0.03, 0.05, 0.025, 8, 7), GC.coat, 'tail');
+  return done();
+}
+
+// ---------------------------------------------------------------
+//  PTARMIGAN (Frostpeak): a plump white snow bird, black tail, red
+//  eyebrow, feathery feet. 7 bones. The flight wings are folded away
+//  (scaled down along the body) on the ground and open out to fly.
+// ---------------------------------------------------------------
+const PTARMIGAN = {
+  bird: true,
+  bones: ['body', 'head', 'wingL', 'wingR', 'tail', 'legL', 'legR'],
+  parent: { head: 'body', wingL: 'body', wingR: 'body', tail: 'body', legL: 'body', legR: 'body' },
+  J: {
+    body: [0, 0.13, 0.01],
+    head: [0, 0.185, -0.085],
+    wingL: [-0.058, 0.165, -0.035],
+    wingR: [0.058, 0.165, -0.035],
+    tail: [0, 0.15, 0.1],
+    legL: [-0.03, 0.085, 0.015],
+    legR: [0.03, 0.085, 0.015],
+  },
+  yxz: ['head', 'body'],
+  zyx: ['wingL', 'wingR'], // (wings: twist, then sweep back / forward, then flap up / down)
+  feet: { legL: [[-0.03, 0, -0.012]], legR: [[0.03, 0, -0.012]] },
+  nose: [0, 0.19, -0.162],
+  show: 110,
+  radius: 0.35,
+  runAt: [8, 9], // (it never runs)
+  stride: [0.16, 0.16],
+  half: 0.1,
+  pitch: [0.3, 0.6],
+  roll: [0, 0],
+  pose: poseBird,
+};
+const PT = {
+  white: new Color('#f6f7f9'),
+  shade: new Color('#dde3ea'),
+  tail: new Color('#1c1b1d'),
+  beak: new Color('#1a1919'),
+  eye: new Color('#0b0b0c'),
+  comb: new Color('#d8352a'),
+};
+function buildPtarmigan(BI) {
+  const { add, blend, tube, blob, spike, done } = makeBuilder(BI, 0.06);
+  // white, a cool shade underneath
+  const down = (lo, hi) => (x, y, z, o) => o.copy(PT.white).lerp(PT.shade, smooth(hi, lo, y) * 0.8);
+  // a round body and a full breast
+  add(blob([0, 0.13, 0.015], 0.07, 0.066, 0.112, 14, 10), down(0.07, 0.13), 'body');
+  add(blob([0, 0.148, -0.05], 0.06, 0.058, 0.062, 12, 9), down(0.09, 0.15), 'body');
+  // neck + head
+  add(blob([0, 0.178, -0.08], 0.038, 0.036, 0.038, 10, 8), PT.white, (x, y, z) => blend('body', 'head', smooth(0.17, 0.19, y)));
+  add(blob([0, 0.2, -0.1], 0.035, 0.035, 0.04, 12, 9), PT.white, 'head');
+  // black beak, black eyes with a little black stripe, red eyebrows
+  add(spike([0, 0.196, -0.137], [0, -0.25, -1], 0.026, 0.009, 6), PT.beak, 'head');
+  for (const s of [-1, 1]) {
+    add(blob([s * 0.026, 0.207, -0.114], 0.0065, 0.0065, 0.0065, 8, 6), PT.eye, 'head');
+    add(tube([s * 0.011, 0.199, -0.135], [s * 0.026, 0.206, -0.116], [0.0035, 0.0045], 5), PT.eye, 'head');
+    add(blob([s * 0.022, 0.221, -0.111], 0.009, 0.0055, 0.015, 8, 6), PT.comb, 'head');
+  }
+  // tail: a black fan under white feathers
+  add(blob([0, 0.147, 0.15], 0.048, 0.01, 0.046, 10, 6), PT.tail, 'tail');
+  add(blob([0, 0.158, 0.122], 0.046, 0.016, 0.042, 10, 6), PT.white, 'tail');
+  // feathery legs and feet
+  for (const s of [-1, 1]) {
+    const L = s < 0 ? 'legL' : 'legR';
+    add(tube([s * 0.03, 0.09, 0.015], [s * 0.03, 0.014, 0.0], [0.021, 0.017, 0.015], 8), down(0.0, 0.09), L);
+    add(blob([s * 0.03, 0.008, -0.012], 0.02, 0.008, 0.03, 8, 6), PT.shade, L);
+  }
+  // the flight wings (built spread out to the side, a rounded white paddle; folded away on the ground)
+  for (const s of [-1, 1]) {
+    const span = [
+      [0, 0, 0.048, 0.009],
+      [0.06, 0, 0.056, 0.008],
+      [0.14, 0, 0.052, 0.007],
+      [0.2, 0, 0.04, 0.005],
+      [0.232, 0, 0.022, 0.004],
+      [0.242, 0, 0.004, 0.002],
+    ];
+    const w = loft(span, 10);
+    w.rotateY(s < 0 ? -Math.PI / 2 : Math.PI / 2); // (span → out to the side, chord → back)
+    w.translate(0, 0, 0.035);
+    const J = PTARMIGAN.J[s < 0 ? 'wingL' : 'wingR'];
+    w.translate(J[0], J[1], J[2]);
+    add(w, down(J[1] - 0.01, J[1] + 0.005), s < 0 ? 'wingL' : 'wingR');
+  }
   return done();
 }
 
@@ -484,6 +572,7 @@ const KINDS = {
   deer: { def: DEER, build: buildDeer },
   reindeer: { def: REINDEER, build: buildReindeer },
   goat: { def: GOAT, build: buildGoat },
+  ptarmigan: { def: PTARMIGAN, build: buildPtarmigan },
 };
 
 // ---------------------------------------------------------------
@@ -506,6 +595,7 @@ export function makeRig(kind) {
   }
   for (const name of def.bones) if (def.parent[name]) bones[def.parent[name]].add(bones[name]);
   for (const name of def.yxz) bones[name].rotation.order = 'YXZ';
+  for (const name of def.zyx || []) bones[name].rotation.order = 'ZYX';
   root.add(bones[def.bones[0]]);
   root.updateMatrixWorld(true);
   const inv = list.map((b) => b.matrixWorld.clone().invert());
@@ -566,11 +656,21 @@ export function stepLook(kind, L, m, x, z, yaw, dt, to, rand = Math.random) {
   // look toward you when alert (the head / neck turns)
   const want = wrap(Math.atan2(-(to.x - x), -(to.z - z)) - yaw);
   L.look += (clamp(want, -1, 1) * L.alert * (1 - L.amp) - L.look) * ease(5, dt);
+  if (def.bird) {
+    // (the sim smooths these already) + the wingbeat: fast while flapping, slow while gliding
+    L.fly = an.fly;
+    L.flap = an.flap;
+    L.land = an.land;
+    L.bank = an.bank;
+    L.wp = ((L.wp || 0) + dt * mix(2.5, 11, an.flap) * (an.fly > 0.02 ? 1 : 0)) % 1;
+    if (L.seed === undefined) L.seed = L.phase;
+  }
 }
 
 const _f = new Vector3();
 export function poseAnimal(rig, L, m, x, y, z, yaw, dt, time, to, ground = groundHeight, rand = Math.random) {
   resetBones(rig);
+  if (rig.def.bird) return poseBirdRig(rig, L, m, x, y, z, yaw, dt, time, to, ground, rand);
   const B = rig.bones;
   const def = rig.def;
   stepLook(rig.kind, L, m, x, z, yaw, dt, to, rand);
@@ -703,6 +803,102 @@ function poseRabbit(B, L, time) {
   // (breathing)
   B.chest.scale.setScalar(1 + Math.sin(time * 4.5) * 0.015);
   return rise * amp;
+}
+
+// a bird: y is where it is (in the air or on the ground). Near the ground (under 45 cm) it's blended
+// onto its feet, both feet reaching the snow (on a side slope the lower leg bends to make room)
+const LEG = 0.085; // (hip to foot)
+function poseBirdRig(rig, L, m, x, y, z, yaw, dt, time, to, ground, rand) {
+  const B = rig.bones;
+  const def = rig.def;
+  stepLook(rig.kind, L, m, x, z, yaw, dt, to, rand);
+  const air = Math.max(0, y - ground(x, z));
+  L.air = air;
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  const slope = Math.atan2(ground(x + fx * def.half, z + fz * def.half) - ground(x - fx * def.half, z - fz * def.half), def.half * 2);
+  L.pitch += (clamp(slope, -def.pitch[0], def.pitch[0]) * def.pitch[1] * (1 - L.fly) - L.pitch) * ease(8, dt);
+  rig.root.position.set(x, y, z);
+  rig.root.rotation.set(0, yaw, 0, 'YXZ');
+  def.pose(B, L, time, m, def);
+  // on a slope the body follows it, the legs stay upright
+  B.body.rotation.x += L.pitch;
+  B.legL.rotation.x -= L.pitch;
+  B.legR.rotation.x -= L.pitch;
+  const fit = smooth(0.45, 0, air);
+  if (fit > 0) {
+    // (only the pose's own offset is corrected: in the air the feet are `air` up anyway)
+    const lo = footGaps(rig, ground);
+    B.body.position.y -= fit * (lo - air);
+    const hi = Math.max(GAP.legL, GAP.legR) - lo;
+    const drop = Math.min(hi, 0.045) * fit;
+    if (drop > 0.001) {
+      B.body.position.y -= drop;
+      for (const n of ['legL', 'legR']) {
+        const buried = drop - (GAP[n] - lo) * fit;
+        if (buried > 0.0005) B[n].scale.y *= Math.max(0.3, 1 - buried / LEG);
+      }
+    }
+  }
+}
+
+function poseBird(B, L, time) {
+  const fly = L.fly;
+  const gnd = 1 - fly;
+  const air = L.air || 0;
+  const amp = L.amp * gnd;
+  const g = L.graze * gnd;
+  const a = L.alert * gnd * (1 - g);
+  // ---- on foot: little steps, the head bobbing ----
+  const c = L.phase * TAU;
+  B.legL.rotation.x = Math.sin(c) * 0.55 * amp;
+  B.legR.rotation.x = Math.sin(c + Math.PI) * 0.55 * amp;
+  B.head.position.z += Math.sin(c * 2) * 0.01 * amp;
+  // crouching (legs folded under the feathers): frozen, or pecking
+  const crouch = 0.33 * a + 0.25 * g;
+  B.legL.scale.y = B.legR.scale.y = 1 - crouch;
+  // pecking at the snow: body tipped forward (legs kept upright), head reaching down
+  const pk = Math.max(0, Math.sin(time * 6.3 + L.seed * 20)) ** 6;
+  B.body.rotation.x += -0.55 * g;
+  B.legL.rotation.x += 0.55 * g;
+  B.legR.rotation.x += 0.55 * g;
+  B.head.rotation.x += (-0.55 - 0.6 * pk) * g;
+  B.head.position.y -= 0.015 * g;
+  B.head.position.z -= 0.012 * g;
+  // frozen: head drawn in
+  B.head.position.y -= 0.014 * a;
+  B.head.position.z += 0.012 * a;
+  B.head.rotation.y = L.look * 0.5 * (1 - a);
+  // ---- flying: the wings open out and beat (or hold, bowed, in a glide) ----
+  const spread = smooth(0, 0.6, fly);
+  const beat = Math.sin(L.wp * TAU);
+  const room = smooth(0, 0.6, air); // (low down, the downstroke is shallower: wingtips off the snow)
+  const amt = beat > 0 ? 0.85 : 0.85 * mix(0.45, 1, room);
+  const up = fly * (L.flap * (amt * beat + 0.15) - (1 - L.flap) * 0.12) + L.land * 0.4;
+  const sweep = mix(1.35, 0.08 - 0.2 * L.land, spread);
+  for (const [s, sd] of [['L', 1], ['R', -1]]) {
+    const w = B['wing' + s];
+    w.rotation.y = sd * sweep;
+    w.rotation.z = -sd * up;
+    w.rotation.x = fly * L.flap * Math.cos(L.wp * TAU) * 0.25; // (the feathers twist through each beat)
+    w.scale.set(mix(0.2, 1, spread), 1, mix(0.45, 1, spread));
+  }
+  // legs tucked back once it's up, reaching down to land
+  const tuck = fly * (-1.4 * smooth(0.05, 0.5, air) * (1 - L.land) + 0.35 * L.land);
+  B.legL.rotation.x += tuck;
+  B.legR.rotation.x += tuck;
+  // body level, nose up flaring to land (not once it's down), banking into turns; head kept level
+  const flare = 0.5 * L.land * smooth(0, 0.35, air);
+  B.body.rotation.x += fly * (0.1 * L.flap * room + flare);
+  B.body.rotation.z += L.bank * room;
+  B.body.position.y += fly * beat * L.flap * -0.008 * room; // (each downstroke lifts it)
+  B.head.rotation.x += -fly * (0.1 * L.flap * room + flare * 0.8);
+  // tail fanned open in the air (the black shows), pressed down to brake
+  B.tail.scale.set(1 + 0.6 * fly, 1, 1 + 0.15 * fly);
+  B.tail.rotation.x = -0.35 * L.land * fly * room;
+  // (breathing)
+  B.body.scale.setScalar(1 + Math.sin(time * 3.3) * 0.012);
+  return 0;
 }
 
 const GRAZE = [-2.05, 0.62, -0.1];
@@ -873,7 +1069,8 @@ export function createWildlifeView(W) {
             L.amp = 0;
             continue;
           }
-          const y = m.py + (m.y - m.py) * alpha;
+          let y = m.py + (m.y - m.py) * alpha;
+          if (m.air !== undefined) y += m.pair + (m.air - m.pair) * alpha; // (a bird in the air)
           _s.center.set(x, y + def.radius * 0.5, z);
           _s.radius = def.radius;
           const yaw = m.pyaw + wrap(m.yaw - m.pyaw) * alpha;

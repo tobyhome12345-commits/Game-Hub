@@ -48,12 +48,13 @@ export const MIN_NY = 0.62;
 const climbFor = (ny) => (ny >= MIN_NY ? 1.1 : Math.sqrt(1 - ny * ny) / ny + 0.15);
 
 // can a body (radius r) stand at (x, z)? (dry, not a cliff, not inside anything; ny = steepest ground)
-export function standable(world, x, z, r = 0.42, ny = MIN_NY) {
+// (lv: how high up rocks / trunks are checked; a small bird stands low, where a rock is wide)
+export function standable(world, x, z, r = 0.42, ny = MIN_NY, lv = 0.3) {
   if (waterDepth(x, z) > 0.35) return false;
   if (groundNormal(x, z, _n).y < ny) return false;
   const y = groundHeight(x, z);
   for (const b of world.boxes) if (boxOverlap(b, x, z, y, r)) return false;
-  if (world.trunks) for (const t of world.trunks(x, z)) if (propPush(t, x, z, y + 0.3, r, _o) > 0.02) return false;
+  if (world.trunks) for (const t of world.trunks(x, z)) if (propPush(t, x, z, y + lv, r, _o) > 0.02) return false;
   return true;
 }
 
