@@ -227,6 +227,14 @@
   - **Check:** `node games/sheer/tools/routes.mjs` → ROUTES OK (every story trip reachable with starting gear + a real-physics bot swings across Fen's Slab). `node games/sheer/tools/fuzz.mjs [runs] [secs]` → 0 problems (nan / smooth / rope / speed / stuck / deck). Re-run both after changing `wall.js`, `places.js`, `player.js` or `TUNING`.
   - **Test hooks (`?test=1`):** `window.__sh` (`start()`, `tp(x, y)` = feet position, `advance(sec)`, `setTime(tod)`, `give([...upgrade ids])`, `talk(npcId)` — use `void __sh.talk(...)` in Playwright, it waits for the dialogue — `goal()`, `ready()`). Saving is off in test mode.
 
+- Nobody Goes Outside (first-person stealth story, linear chapters, open world after the story — see `games/nobody-goes-outside/ROADMAP.md`; `early: true`, `touch: false`):
+  - **DOM-free core** (`js/core/`: `hold.js` map, `physics.js` player + `TUNING`, `keeper.js` guard AI, `story.js` all the text) so `tools/sneaktest.mjs` runs it in Node. Keep it that way.
+  - **The Hold (`hold.js`):** y = 0 is Level 88 (Kit's home), `k = 88 − level`, each level is `P` = 6 m higher. The Coil is a ramp for walking (`helixY`) drawn as steps (`stepY`); going up = the angle increases. Collision = boxes (`look` = how `render/build.js` draws them, `see` = see-through rails, `off` = an open door) + segment walls (gates) + the column/rail rings. `floorAt` only takes tops with headroom; `ceilingAt` stops heads going through ceilings.
+  - **Keeper (`keeper.js`): no cheating on information** (same rule as Neon Strike / Wildreach). Only SEEING you (`lineOfSight` + `noticeRate`: distance, light from `lightAt`, the beam, crouch, moving) gives an exact position; noises (`p.noise`) only give a guess. `spot` meter: "?" at `KEEPER.huh`, caught at 1. Its beat is `L.patrol` (gate 86 → landing 87 → Stores 87, ping-pong, `stops` with `wait` / `look` / `sweep`).
+  - **Main loop (`main.js`):** fixed 60 Hz `tick`; cutscenes are async (`wait`, `tween`, `walkView`, `say`) on game time `G.clock`. Lights never toggle on/off (that recompiles shaders): set intensity 0 instead.
+  - **Check:** `node games/nobody-goes-outside/tools/sneaktest.mjs [--runs=N] [--only=route,careless,runner,sneak,fuzz] [--verbose]` → NOBODY GOES OUTSIDE OK (the route bot reaches the gate; careless walkers and runners mostly get caught; a sneaker mostly makes it; fuzz 0 problems). Re-run after changing `hold.js`, `physics.js` or `keeper.js`.
+  - **Test hooks (`?test=1`):** `window.__ngo` (`ready()`, `state()`, `begin(skip)`, `jump(step)`, `tp(x, y, z, yaw, pitch)`, `keeperTo(s, state, yaw)`, `keeperLook(yaw, pitch)`, `advance(sec)`, `photo()`, `quality()`, `night(k)`…).
+
 ## Workflow rule (owner request)
 After EVERY update: commit, push to the working `claude/*` branch, AND push to `main`
 (`git push origin HEAD:main`) so GitHub Pages redeploys the live site.

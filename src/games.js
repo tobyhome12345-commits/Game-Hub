@@ -31,6 +31,18 @@
 
 export const games = [
   {
+    id: 'nobody-goes-outside',
+    title: 'Nobody Goes Outside',
+    genre: 'Stealth',
+    tagline: "Dad found a photo of the outside. Now he's gone. Sneak up the endless spiral stair and find out the truth.",
+    icon: '🌀',
+    colors: ['#ffb35c', '#1d1a2e'],
+    status: 'playable',
+    url: 'games/nobody-goes-outside/',
+    early: true, // only the very start of the story so far
+    touch: false, // mouse-look + keyboard, no on-screen controls (yet)
+  },
+  {
     id: 'sheer',
     title: 'Sheer',
     genre: 'Adventure',

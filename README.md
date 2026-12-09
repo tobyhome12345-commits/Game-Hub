@@ -8,10 +8,26 @@ A home for fast, lightweight 3D browser games — built with **[Three.js](https:
 
 | Game | Status |
 |---|---|
+| 🌀 **[Nobody Goes Outside](https://tobyhome12345-commits.github.io/Game-Hub/games/nobody-goes-outside/)** | 🚧 Early build: a first-person stealth story. Sneak up an endless spiral stair past Keepers with flashlights (keyboard & mouse) |
 | 📮 **[Sheer](https://tobyhome12345-commits.github.io/Game-Hub/games/sheer/)** | 🚧 Early build: deliver the mail on an endless cliff. Climb, swing on ropes, leave your own routes behind (works on phones too) |
 | 🎯 **[Neon Strike](https://tobyhome12345-commits.github.io/Game-Hub/games/neon-strike/)** | ✅ Playable: neon arena shooter vs smart bots (1v1, 2v2, Chaos) |
 | 🚵 **[Bike Rush](https://tobyhome12345-commits.github.io/Game-Hub/games/bike-rush/)** | ✅ Playable: downhill mountain biking on a brand-new trail every run |
 | 🏎️ Turbo Drift, ✈️ Sky Raiders, 🧟 Zombie Outpost, 🧗 Parkour Peak, 💥 Tank Arena, 🚀 Galaxy Run | 🔒 Coming soon |
+
+### 🌀 Nobody Goes Outside
+**Deep Hold is a giant silo under the ground, and the rule is: nobody goes outside.** Then Kit's dad finds a photo of the
+outside… and the Keepers take him away in the night. Find the clues he left behind, then sneak up the Coil (an endless
+spiral stair) past a Keeper with a flashlight. Stay in the dark, crouch, and don't run: it hears you. *Early build: Chapter 1.*
+
+| Key | Action |
+|---|---|
+| WASD · Mouse | Move · look |
+| C | Crouch (quiet and hard to see) |
+| Shift | Run (LOUD!) |
+| Space | Jump |
+| E | Look at / use things |
+| Enter | Skip a cutscene |
+| Esc | Pause |
 
 ### 📮 Sheer
 **Deliver the mail on a cliff with no top and no bottom.** You're the new runner of the Ledgepost, the mail service of the
@@ -106,6 +122,7 @@ Every push to the `main` branch runs [`.github/workflows/deploy.yml`](.github/wo
 | `src/main.js` | Builds the cards, search, touch icons and pop-up messages |
 | `src/background.js` | The floating 3D shapes behind the page |
 | `src/style.css` | All the colors, layout and animations |
+| `games/nobody-goes-outside/` | Nobody Goes Outside: `js/core/*` (the Hold map + spiral stair, player physics + `TUNING`, the Keeper's eyes and ears, story text; runs in Node), `js/render/*` (builds the whole Hold from code, people + flashlight beam, the photo), `js/audio.js` (all sounds made by code), `tools/sneaktest.mjs` (test bots) |
 | `games/sheer/` | Sheer: `js/core/*` (wall generator, places, player physics + `TUNING`, ropes, hazards, story, mail, shop; runs in Node), `js/render/*` (wall painter worker + tiles, villages, people, sky + lights), `js/ui.js` (dialogue, shop, map), `tools/` (test bots) |
 | `games/neon-strike/` | Neon Strike: `js/map.js` (map grid), `js/movement.js`, `js/weapons.js`, `js/sim.js` (match simulation), `js/ai.js` (bot brain), `js/render/*` (graphics: `materials.js` shiny neon material, `characters.js` robots, `gunmodels.js` guns + hands, `world.js` city, `decor.js` decorations + sky, `effects.js` explosions/sparks) |
 | `games/bike-rush/` | Bike Rush: `js/trail.js` (trail generator), `js/bike.js` (physics + `TUNING`), `js/rider.js` (bike/rider model), `js/main.js` (game loop) |
