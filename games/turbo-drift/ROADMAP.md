@@ -21,8 +21,13 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - **TGC — City detail:** fake 3D rooms behind windows, lit shop interiors, neon trims, blade signs, warehouse lamps, red aviation lights.
 - **TG5 — Extras:** hologram koi over the plaza and market, steaming manholes, animated LED billboards that rotate their ads.
 
+## Done (drift feel)
+- **DF1 — Feel lab:** `tools/feel.mjs` drives keyboard-style moves (hold, steer into, countersteer taps, feathering, flick, exit, power-over) and measures snap, jerk, wobble, overshoot, speed kept and how tightly the slide carves (g).
+- **DF2 — Arcade:** drifts carve round the corner instead of skating like on ice (more sliding grip, front tyres that bite, a "line" help that bends the path), eased pedals + handbrake, no snap when the rear grabs again, side-to-side flicks flow through the middle, speed stays about the same through a drift, softer camera swing.
+- **DF3 — Sim:** the plain physics, no hidden help: the throttle sets the angle, YOU countersteer (let go of the wheel and the caster turns it into the slide). Drift points ×1.25. Both modes got real brake balance + tyre load sensitivity, so braking mid-turn pushes wide instead of spinning.
+
 ## Next ideas (pick any; each is mostly a new table entry or a new file)
-- **Sim handling:** a `sim` preset in `HANDLING` (`js/core/car.js`) with the arcade help turned down or off. Then enable the "Sim (soon)" button in the pause menu.
+- **Sim extras:** a steering-wheel / analog-stick sensitivity slider, and a separate leaderboard for Sim runs.
 - **Time Trial + ghost:** a new entry in `MODES`, checkpoints in `track.js`, and a recorded ghost car (save inputs at 120 Hz and replay them through `stepCar`).
 - **Drift zones:** marked areas that score ×2, with a judge line to follow (like a drift competition).
 - **Cone challenges:** knock-out or avoid courses in the Drift Lot.

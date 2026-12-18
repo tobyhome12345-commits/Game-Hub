@@ -1,7 +1,8 @@
 // =============================================================
 //  DRIVE TEST — bots check the car feels right and never glitches
 // =============================================================
-//  node games/turbo-drift/tools/drivetest.mjs [--only=accel,brake,grip,drift,power,lap,walls,fuzz,speed] [--runs=N] [--verbose]
+//  node games/turbo-drift/tools/drivetest.mjs [--only=accel,brake,grip,drift,power,sim,lap,walls,fuzz,speed] [--runs=N] [--verbose]
+//  (the smoothness of the drifting itself is checked by tools/feel.mjs)
 //  Prints DRIVE OK when every check passes.
 // =============================================================
 
@@ -10,6 +11,7 @@ import { placeCar } from '../js/core/car.js';
 import { TRACK, makeTrack, blocked, inBounds } from '../js/core/track.js';
 import { createDrift, stepDrift } from '../js/core/drift.js';
 import { wallGap } from '../js/core/collide.js';
+import { drifter } from './drifter.mjs';
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -40,6 +42,8 @@ function rng(seed) {
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 }
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+// spun: the travel direction is more than 110° from the nose (car.beta folds back past 90°, so measure it here)
+const spunOut = (c) => c.speed > 3 && Math.abs(Math.atan2(-c.vx * Math.cos(c.h) + c.vz * Math.sin(c.h), c.vx * Math.sin(c.h) + c.vz * Math.cos(c.h))) > 110 / DEG;
 
 // ---------- 1. acceleration + top speed ----------
 if (want('accel')) {
@@ -146,14 +150,14 @@ if (want('drift')) {
       maxB = Math.max(maxB, b);
       if (t > 1) minV = Math.min(minV, c.speed);
       if (b > 20 / DEG && b < 60 / DEG && c.speed > 6) held += STEP;
-      if (Math.abs(c.beta) > 110 / DEG) spun = true;
+      if (spunOut(c)) spun = true;
     }
     // let go: straighten up
     let t = 0;
     while (Math.abs(c.beta) > 6 / DEG && t < 4) {
       stepSim(S, { throttle: 0.3 }, STEP);
       t += STEP;
-      if (Math.abs(c.beta) > 110 / DEG) spun = true;
+      if (spunOut(c)) spun = true;
     }
     const good = held >= 3 && !spun && t < 2.5;
     if (good) pass++;
@@ -176,7 +180,7 @@ if (want('power')) {
       const t = i / 120;
       stepSim(S, t < 0.6 ? { throttle: 0.3, steer: -dir * 0.7 } : { throttle: 1, steer: -dir * 0.7 }, STEP);
       maxB = Math.max(maxB, dir * S.car.beta);
-      if (Math.abs(S.car.beta) > 110 / DEG) spun = true;
+      if (spunOut(S.car)) spun = true;
     }
     best = dir === 1 ? maxB : Math.min(best, maxB);
     if (spun) best = -1;
@@ -184,9 +188,63 @@ if (want('power')) {
   ok('power', best > 18 / DEG, `full throttle in a turn → ${(best * DEG).toFixed(0)}° slide (want > 18, no spin)`);
 }
 
+// ---------- 5b. sim handling: no hidden help, but a skilled driver can hold it ----------
+if (want('sim')) {
+  const openSim = () => createSim(makeTrack([], [], { spawn: { x: 0, z: 0, h: 0 } }), { handling: 'sim' });
+  let pass = 0;
+  let n = 0;
+  let worst = '';
+  for (const v of [16, 22, 28]) {
+    for (const dir of [1, -1]) {
+      for (const target of [0.52, 0.7]) {
+        const S = openSim();
+        set(S, v);
+        const c = S.car;
+        const st = {};
+        let held = 0;
+        let spun = false;
+        for (let i = 0; i < 6 * 120; i++) {
+          const t = i / 120;
+          stepSim(S, t < 0.35 ? { throttle: 0.4, steer: -dir, handbrake: true } : drifter(c, dir * target, st), STEP);
+          const b = dir * c.beta;
+          if (b > 20 / DEG && b < 60 / DEG && c.speed > 6) held += STEP;
+          if (spunOut(c)) spun = true;
+        }
+        let t = 0;
+        while (Math.abs(c.beta) > 6 / DEG && t < 4) {
+          stepSim(S, { throttle: 0 }, STEP);
+          t += STEP;
+          if (spunOut(c)) spun = true;
+        }
+        n++;
+        const good = held >= 3 && !spun && t < 2.5;
+        if (good) pass++;
+        else worst = `${v}m/s dir ${dir} → ${(target * DEG).toFixed(0)}°: held ${held.toFixed(1)} s, exit ${t.toFixed(2)} s${spun ? ' SPUN' : ''}`;
+      }
+    }
+  }
+  ok('sim drift', pass === n, `${pass}/${n} skilled-driver drifts held ≥ 3 s, no spins, lift → grips in < 2.5 s ${worst}`);
+  // no hidden help: a handbrake flick, then full gas with hands off → it spins
+  let spins = 0;
+  for (const dir of [1, -1]) {
+    const S = openSim();
+    set(S, 20);
+    for (let i = 0; i < 4 * 120; i++) {
+      const t = i / 120;
+      stepSim(S, t < 0.35 ? { throttle: 1, steer: -dir, handbrake: true } : { throttle: 1 }, STEP);
+      if (spunOut(S.car)) {
+        spins++;
+        break;
+      }
+    }
+  }
+  ok('sim spin', spins === 2, `full gas + hands off after a flick: ${spins}/2 spun (sim has no hidden help)`);
+}
+
 // ---------- 6. lap bot round the city ----------
 // follows a closed polyline (pure pursuit: aim at a point a little way ahead on the path)
-function lapBot(S, corners, laps, maxT) {
+// careful = drive like a real driver in a car with no help (sim): ease the gas while turning, lift when the tail steps out
+function lapBot(S, corners, laps, maxT, careful = false) {
   const c = S.car;
   const P = []; // the path every 2 m
   for (let i = 0; i < corners.length; i++) {
@@ -223,7 +281,8 @@ function lapBot(S, corners, laps, maxT) {
     }
     travelled += bi;
     idx = (idx + bi) % N;
-    const look = Math.round((7 + c.speed * 0.35) / 2);
+    // (careful = a calm driver: looks further ahead and steers more gently at speed)
+    const look = Math.round((careful ? 9 + c.speed * 0.6 : 7 + c.speed * 0.35) / 2);
     const [tx, tz] = P[(idx + look) % N];
     const want = Math.atan2(tx - c.x, tz - c.z);
     const travel = c.speed > 3 ? Math.atan2(c.vx, c.vz) : c.h;
@@ -234,11 +293,10 @@ function lapBot(S, corners, laps, maxT) {
     let turn = 0;
     for (let k = 1; k < span; k++) turn = Math.max(turn, Math.abs(wrap(dirAt(idx + k) - d0)));
     const vT = 11 + Math.max(0, 1 - turn / (Math.PI / 2)) * 45;
-    const inp = {
-      steer: Math.max(-1, Math.min(1, -err * 2.4 + c.w * 0.2)),
-      throttle: c.speed < vT ? (Math.abs(c.beta) > 0.25 ? 0.35 : 1) : 0,
-      brake: c.speed > vT + 2 ? 1 : 0,
-    };
+    const steer = Math.max(-1, Math.min(1, careful ? -err * 2.4 * Math.min(1, 14 / Math.max(c.speed, 1)) + c.w * 0.3 : -err * 2.4 + c.w * 0.2));
+    let throttle = c.speed < vT ? (Math.abs(c.beta) > 0.25 ? 0.35 : 1) : 0;
+    if (careful && throttle > 0) throttle = Math.abs(c.beta) > 0.1 ? 0.1 : Math.min(throttle, 1 - 0.75 * Math.abs(steer));
+    const inp = { steer, throttle, brake: c.speed > vT + 2 ? 1 : 0 };
     stepSim(S, inp, STEP);
     t += STEP;
     if (c.impact > 3) {
@@ -257,20 +315,21 @@ function lapBot(S, corners, laps, maxT) {
   }
   return { done: Math.floor(travelled / N), t, hits, maxStuck };
 }
-if (want('lap')) {
+for (const handling of ['arcade', 'sim']) if (want('lap')) {
+  const tag = handling === 'sim' ? ' (sim)' : '';
   const { X, Z } = TRACK;
   // big loop on the avenues round Downtown (≈ 3.8 km)
   const ring = [[X[8].at, Z[16].at], [X[8].at, Z[8].at], [X[16].at, Z[8].at], [X[16].at, Z[16].at]];
-  const S = createSim(TRACK);
+  const S = createSim(TRACK, { handling });
   placeCar(S.car, X[8].at, Z[16].at - 40, Math.PI);
-  const r = lapBot(S, ring, 2, 500);
-  ok('lap ring', r.done >= 2 && r.hits <= 2, `avenue loop: ${r.done}/2 laps in ${r.t.toFixed(1)} s, ${r.hits} wall hits, longest stop ${r.maxStuck.toFixed(1)} s`);
+  const r = lapBot(S, ring, 2, 500, handling === 'sim');
+  ok('lap ring' + tag, r.done >= 2 && r.hits <= 2, `avenue loop: ${r.done}/2 laps in ${r.t.toFixed(1)} s, ${r.hits} wall hits, longest stop ${r.maxStuck.toFixed(1)} s`);
   // smaller loop east of the plaza
   const sq = [[X[12].at, Z[12].at], [X[16].at, Z[12].at], [X[16].at, Z[16].at], [X[12].at, Z[16].at]];
-  const S2 = createSim(TRACK);
+  const S2 = createSim(TRACK, { handling });
   placeCar(S2.car, X[12].at + 40, Z[12].at, Math.PI / 2);
-  const r2 = lapBot(S2, sq, 2, 400);
-  ok('lap inner', r2.done >= 2 && r2.hits <= 2, `inner loop: ${r2.done}/2 laps in ${r2.t.toFixed(1)} s, ${r2.hits} wall hits`);
+  const r2 = lapBot(S2, sq, 2, 400, handling === 'sim');
+  ok('lap inner' + tag, r2.done >= 2 && r2.hits <= 2, `inner loop: ${r2.done}/2 laps in ${r2.t.toFixed(1)} s, ${r2.hits} wall hits`);
 }
 
 // ---------- 7. walls: no tunnelling, never left inside ----------
@@ -350,7 +409,7 @@ if (want('fuzz')) {
   let steps = 0;
   for (let run = 0; run < RUNS; run++) {
     const r = rng(1000 + run);
-    const S = createSim(TRACK);
+    const S = createSim(TRACK, { handling: run % 2 ? 'sim' : 'arcade' });
     const c = S.car;
     let inp = {};
     let last = { x: c.x, z: c.z, h: c.h };
@@ -382,7 +441,7 @@ if (want('fuzz')) {
     }
   }
   const total = Object.values(probs).reduce((a, b) => a + b, 0);
-  ok('fuzz', total === 0, `${RUNS} × 90 s random driving (${steps} steps): ${total ? JSON.stringify(probs) : '0 problems'}`);
+  ok('fuzz', total === 0, `${RUNS} × 90 s random driving, arcade + sim (${steps} steps): ${total ? JSON.stringify(probs) : '0 problems'}`);
 }
 
 // ---------- 9. drift score ----------

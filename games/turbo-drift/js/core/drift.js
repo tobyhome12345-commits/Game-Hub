@@ -133,7 +133,7 @@ export function stepDrift(D, c, dt, gap = 9) {
       D.closeT = 0;
       D.closeShown = false;
     }
-    D.chain += deg * c.speed * S.rate * near * D.mult * dt;
+    D.chain += deg * c.speed * S.rate * near * D.mult * (c.H?.score ?? 1) * dt; // (sim handling scores a bit more)
     if (D.slideT > S.long * (D.longs + 1)) {
       D.longs++;
       D.chain += S.longPts * D.mult;

@@ -3,7 +3,7 @@
 // =============================================================
 //  • it trails behind the way the car is TRAVELLING (blended with
 //    where the nose points), so a drift shows the car sideways
-//  • springs (lags a little when you speed up / turn)
+//  • a smooth spring (lags a little when you turn, eases in and out)
 //  • wider view (FOV) the faster you go, plus a tiny shake on hits
 //  • pulls in when a building would block the view
 // =============================================================
@@ -18,7 +18,7 @@ export const CAM = {
   height: 2.35,
   lookAhead: 2.5, // look at a point this far in front of the car
   lookUp: 0.9,
-  yawLag: 5.5, // how quickly the camera swings round (1/s)
+  yawLag: 7, // how quickly the camera swings round (1/s; a critically damped spring: eases in AND out)
   travelBlend: 0.55, // 0 = behind the nose, 1 = behind the travel direction
   fov: 62,
   fovFast: 80, // at top speed
@@ -28,6 +28,7 @@ export const CAM = {
 
 export function createChaseCam(camera, track) {
   let yaw = 0;
+  let yawV = 0; // how fast the camera is swinging round (rad/s)
   let dist = CAM.dist;
   let shake = 0;
   let fov = CAM.fov;
@@ -85,9 +86,14 @@ export function createChaseCam(camera, track) {
     const back = c.u < -1 ? pose.h : pose.h + wrap(travel - pose.h) * CAM.travelBlend * clamp(c.speed / 8, 0, 1);
     if (first) {
       yaw = back;
+      yawV = 0;
       first = false;
     }
-    yaw += wrap(back - yaw) * Math.min(1, CAM.yawLag * dt);
+    // a spring with no bounce: the swing speeds up and slows down smoothly, never jerks into motion
+    const k = CAM.yawLag;
+    const h = Math.min(dt, 0.05);
+    yawV += (k * k * wrap(back - yaw) - 2 * k * yawV) * h;
+    yaw += yawV * h;
     const fx = Math.sin(yaw);
     const fz = Math.cos(yaw);
     const sp = clamp(c.speed / CAM.fovSpeed, 0, 1);

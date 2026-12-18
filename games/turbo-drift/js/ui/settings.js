@@ -59,7 +59,7 @@ export const SECTIONS = [
   {
     title: 'Game',
     rows: [
-      { key: 'handling', label: 'Handling', hint: 'Sim handling is coming in a later update', choices: [['arcade', 'Arcade'], ['sim', 'Sim (soon)', true]] },
+      { key: 'handling', label: 'Handling', hint: 'Arcade: the car helps you hold and carve every drift. Sim: no hidden help — steer the angle with the throttle and catch the slide yourself (drift points ×1.25)', choices: [['arcade', 'Arcade'], ['sim', 'Sim']] },
       { key: 'sound', label: 'Sound', hint: 'M toggles it while driving', choices: [[false, 'Off'], [true, 'On']] },
     ],
   },

@@ -244,12 +244,20 @@ const pauseTab = tabs('pause-tabs');
 
 // the settings panel (built once, moved between the menu and pause screens)
 const setBox = document.createElement('div');
+// arcade / sim: swaps the car's help layers on the fly (same physics underneath)
+function setHandling(value) {
+  if (!HANDLING[value]) return false;
+  car.handling = value;
+  car.H = HANDLING[value];
+  modeLabel();
+  return true;
+}
+// the HUD's mode name (+ a SIM tag, so you always know which handling you're on)
+function modeLabel() {
+  hud.el.mode.textContent = MODES[game.mode].name.toUpperCase() + (car.handling === 'sim' ? ' · SIM' : '');
+}
 const setPanel = buildPanel(setBox, settings, (key, value) => {
-  if (key === 'handling') {
-    if (!HANDLING[value]) return;
-    car.handling = value;
-    car.H = HANDLING[value];
-  }
+  if (key === 'handling' && !setHandling(value)) return;
   change(settings, key, value);
   if (key === 'sound') audio.setOn(value);
   saveSettings();
@@ -387,7 +395,7 @@ function startDrive() {
   game.count = m.count ? 3.4 : 0;
   game.timeLeft = m.time;
   game.flash = 0;
-  hud.el.mode.textContent = m.name.toUpperCase();
+  modeLabel();
   hud.el.objText.textContent = m.time ? 'Bank as many drift points as you can before time runs out' : 'Cruise Neon Bay · chain drifts for points';
   hud.el.bestLabel.textContent = m.bestLabel.toUpperCase();
   hud.el.best.textContent = bests[m.id] ? fmtPts(bests[m.id]) : '—';
@@ -725,6 +733,7 @@ if (TEST) {
       applyGraphics();
     },
     set(key, value) {
+      if (key === 'handling' && !setHandling(value)) return;
       change(settings, key, value);
       setPanel.refresh();
       applyGraphics();
