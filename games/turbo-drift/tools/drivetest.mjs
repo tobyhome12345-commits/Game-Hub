@@ -1,0 +1,402 @@
+// =============================================================
+//  DRIVE TEST — bots check the car feels right and never glitches
+// =============================================================
+//  node games/turbo-drift/tools/drivetest.mjs [--only=accel,brake,grip,drift,power,lap,walls,fuzz,speed] [--runs=N] [--verbose]
+//  Prints DRIVE OK when every check passes.
+// =============================================================
+
+import { createSim, stepSim, resetCar, STEP } from '../js/core/sim.js';
+import { placeCar } from '../js/core/car.js';
+import { TRACK, makeTrack, blocked, EDGE, quayZ, LINES } from '../js/core/track.js';
+
+const args = Object.fromEntries(
+  process.argv.slice(2).map((a) => {
+    const [k, v] = a.replace(/^--/, '').split('=');
+    return [k, v ?? true];
+  }),
+);
+const only = args.only ? String(args.only).split(',') : null;
+const RUNS = Number(args.runs || 8);
+const V = !!args.verbose;
+const DEG = 180 / Math.PI;
+let fails = 0;
+const ok = (name, pass, msg) => {
+  console.log(`${pass ? '  ok ' : ' FAIL'}  ${name.padEnd(12)} ${msg}`);
+  if (!pass) fails++;
+};
+const want = (n) => !only || only.includes(n);
+const open = () => createSim(makeTrack([], [], { spawn: { x: 0, z: 0, h: 0 } }));
+const set = (S, speed, h = 0) => {
+  placeCar(S.car, 0, 0, h);
+  S.car.vx = Math.sin(h) * speed;
+  S.car.vz = Math.cos(h) * speed;
+  S.car.speed = S.car.u = speed;
+  S.car.gear = speed > 30 ? 3 : speed > 20 ? 2 : speed > 12 ? 1 : 0;
+};
+function rng(seed) {
+  let s = seed >>> 0 || 1;
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+}
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+// ---------- 1. acceleration + top speed ----------
+if (want('accel')) {
+  const S = open();
+  let t = 0;
+  let t100 = 0;
+  while (t < 45) {
+    stepSim(S, { throttle: 1 }, STEP);
+    t += STEP;
+    if (!t100 && S.car.speed > 100 / 3.6) t100 = t;
+  }
+  const top = S.car.speed * 3.6;
+  ok('accel', t100 > 4.5 && t100 < 7.5, `0–100 km/h in ${t100.toFixed(2)} s (want 4.5–7.5)`);
+  ok('top speed', top > 190 && top < 235, `${top.toFixed(0)} km/h (want 190–235), gear ${S.car.gear + 1}`);
+  ok('straight', Math.abs(S.car.x) < 0.05 && Math.abs(S.car.h) < 0.01, `drift off line ${S.car.x.toFixed(3)} m`);
+}
+
+// ---------- 2. braking ----------
+if (want('brake')) {
+  const S = open();
+  set(S, 100 / 3.6);
+  let t = 0;
+  while (S.car.speed > 0.2 && t < 10) {
+    stepSim(S, { brake: 1 }, STEP);
+    t += STEP;
+  }
+  const d = S.car.z;
+  ok('brake', d > 30 && d < 45 && Math.abs(S.car.h) < 0.03, `100–0 in ${d.toFixed(1)} m / ${t.toFixed(2)} s, turned ${(S.car.h * DEG).toFixed(1)}°`);
+  // stops for real (no creeping / reverse when you just hold the brake briefly)
+  let creep = 0;
+  for (let i = 0; i < 20; i++) stepSim(S, { brake: 1 }, STEP), (creep = Math.max(creep, S.car.speed));
+  for (let i = 0; i < 240; i++) stepSim(S, {}, STEP), (creep = Math.max(creep, S.car.speed));
+  ok('stops', creep < 0.3, `max speed while parked ${creep.toFixed(2)} m/s`);
+  // reverse: hold brake when stopped
+  for (let i = 0; i < 240; i++) stepSim(S, { brake: 1 }, STEP);
+  ok('reverse', S.car.rev && S.car.u < -2, `holding brake when stopped → u ${S.car.u.toFixed(1)} m/s`);
+}
+
+// ---------- 3. grip cornering: steady turns don't slide ----------
+if (want('grip')) {
+  let worst = 0;
+  const rows = [];
+  for (const [v, steer] of [[12, 1], [15, 0.6], [20, 0.4], [25, 0.3], [30, 0.25], [35, 0.2]]) {
+    const S = open();
+    set(S, v);
+    let maxB = 0;
+    let latG = 0;
+    for (let i = 0; i < 6 * 120; i++) {
+      const th = Math.max(0, Math.min(1, (v - S.car.speed) * 0.6 + 0.25));
+      stepSim(S, { throttle: th, steer }, STEP);
+      if (i > 240) {
+        maxB = Math.max(maxB, Math.abs(S.car.beta));
+        latG = Math.max(latG, (S.car.speed * Math.abs(S.car.w)) / 9.81);
+      }
+    }
+    worst = Math.max(worst, maxB);
+    rows.push(`${v}m/s:${(maxB * DEG).toFixed(1)}°/${latG.toFixed(2)}g`);
+  }
+  ok('grip', worst < 9 / DEG, `slip in steady turns ≤ ${(worst * DEG).toFixed(1)}° (want < 9) ${rows.join(' ')}`);
+  // lane change at speed: no slide, comes back straight
+  const S = open();
+  set(S, 30);
+  let maxB = 0;
+  for (let i = 0; i < 4 * 120; i++) {
+    const t = i / 120;
+    const steer = t < 0.5 ? 0.5 : t < 1.1 ? -0.5 : t < 1.4 ? 0.25 : 0;
+    stepSim(S, { throttle: 0.4, steer }, STEP);
+    maxB = Math.max(maxB, Math.abs(S.car.beta));
+  }
+  ok('lane change', maxB < 15 / DEG && Math.abs(S.car.w) < 0.05, `max slip ${(maxB * DEG).toFixed(1)}°, settles (w ${S.car.w.toFixed(3)})`);
+}
+
+// a bot that holds a drift at `target` angle (rad, + = left drift)
+function holdDrift(c, target) {
+  const s = Math.sign(target);
+  const err = Math.abs(target) - s * c.beta; // + = needs more angle
+  return {
+    throttle: Math.max(0, Math.min(1, 0.65 + err * 2.5)),
+    steer: -s * Math.max(-1, Math.min(1, 0.35 + err * 2.5)),
+  };
+}
+
+// ---------- 4. drift: handbrake entry, hold with countersteer, exit ----------
+if (want('drift')) {
+  let worst = '';
+  let pass = 0;
+  const cases = [];
+  for (const v of [16, 22, 28]) for (const dir of [1, -1]) for (const target of [0.5, 0.7]) cases.push([v, dir, target]);
+  for (const [v, dir, target] of cases) {
+    const S = open();
+    set(S, v);
+    const c = S.car;
+    let held = 0;
+    let spun = false;
+    let maxB = 0;
+    let minV = 99;
+    for (let i = 0; i < 6 * 120; i++) {
+      const t = i / 120;
+      let inp;
+      if (t < 0.35) inp = { throttle: 0.4, steer: -dir, handbrake: true };
+      else inp = holdDrift(c, dir * target);
+      stepSim(S, inp, STEP);
+      const b = dir * c.beta;
+      maxB = Math.max(maxB, b);
+      if (t > 1) minV = Math.min(minV, c.speed);
+      if (b > 20 / DEG && b < 60 / DEG && c.speed > 6) held += STEP;
+      if (Math.abs(c.beta) > 110 / DEG) spun = true;
+    }
+    // let go: straighten up
+    let t = 0;
+    while (Math.abs(c.beta) > 6 / DEG && t < 4) {
+      stepSim(S, { throttle: 0.3 }, STEP);
+      t += STEP;
+      if (Math.abs(c.beta) > 110 / DEG) spun = true;
+    }
+    const good = held >= 3 && !spun && t < 2.5;
+    if (good) pass++;
+    const line = `${v}m/s dir ${dir} → ${(target * DEG).toFixed(0)}°: held ${held.toFixed(1)} s, max ${(maxB * DEG).toFixed(0)}°, min speed ${minV.toFixed(1)}, exit ${t.toFixed(2)} s${spun ? ' SPUN' : ''}`;
+    if (!good) worst = line;
+    if (V) console.log('      ' + line);
+  }
+  ok('drift', pass === cases.length, `${pass}/${cases.length} handbrake drifts held ≥ 3 s, no spins, straighten < 2.5 s ${worst}`);
+}
+
+// ---------- 5. power-over: flooring it in a turn kicks the tail out ----------
+if (want('power')) {
+  let best = 0;
+  for (const dir of [1, -1]) {
+    const S = open();
+    set(S, 14);
+    let maxB = 0;
+    let spun = false;
+    for (let i = 0; i < 3 * 120; i++) {
+      const t = i / 120;
+      stepSim(S, t < 0.6 ? { throttle: 0.3, steer: -dir * 0.7 } : { throttle: 1, steer: -dir * 0.7 }, STEP);
+      maxB = Math.max(maxB, dir * S.car.beta);
+      if (Math.abs(S.car.beta) > 110 / DEG) spun = true;
+    }
+    best = dir === 1 ? maxB : Math.min(best, maxB);
+    if (spun) best = -1;
+  }
+  ok('power', best > 18 / DEG, `full throttle in a turn → ${(best * DEG).toFixed(0)}° slide (want > 18, no spin)`);
+}
+
+// ---------- 6. lap bot round the city ----------
+// follows a closed polyline (pure pursuit: aim at a point a little way ahead on the path)
+function lapBot(S, corners, laps, maxT) {
+  const c = S.car;
+  const P = []; // the path every 2 m
+  for (let i = 0; i < corners.length; i++) {
+    const [ax, az] = corners[i];
+    const [bx, bz] = corners[(i + 1) % corners.length];
+    const n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 2));
+    for (let k = 0; k < n; k++) P.push([ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n]);
+  }
+  const N = P.length;
+  const dirAt = (i) => {
+    const [ax, az] = P[i % N];
+    const [bx, bz] = P[(i + 1) % N];
+    return Math.atan2(bx - ax, bz - az);
+  };
+  let idx = 0;
+  let best = Infinity;
+  for (let i = 0; i < N; i++) {
+    const d = Math.hypot(P[i][0] - c.x, P[i][1] - c.z);
+    if (d < best) (best = d), (idx = i);
+  }
+  let t = 0;
+  let hits = 0;
+  let stuckT = 0;
+  let maxStuck = 0;
+  let travelled = 0; // path points passed
+  while (t < maxT && travelled < laps * N) {
+    // move the index forward to the nearest point (search a window ahead)
+    let bi = idx;
+    let bd = Infinity;
+    for (let k = 0; k < 30; k++) {
+      const i = (idx + k) % N;
+      const d = Math.hypot(P[i][0] - c.x, P[i][1] - c.z);
+      if (d < bd) (bd = d), (bi = k);
+    }
+    travelled += bi;
+    idx = (idx + bi) % N;
+    const look = Math.round((7 + c.speed * 0.35) / 2);
+    const [tx, tz] = P[(idx + look) % N];
+    const want = Math.atan2(tx - c.x, tz - c.z);
+    const travel = c.speed > 3 ? Math.atan2(c.vx, c.vz) : c.h;
+    const err = wrap(want - travel);
+    // corner speed: the sharpest turn within braking distance
+    const span = Math.round((14 + (c.speed * c.speed) / (2 * 7)) / 2);
+    const d0 = dirAt(idx);
+    let turn = 0;
+    for (let k = 1; k < span; k++) turn = Math.max(turn, Math.abs(wrap(dirAt(idx + k) - d0)));
+    const vT = 11 + Math.max(0, 1 - turn / (Math.PI / 2)) * 45;
+    const inp = {
+      steer: Math.max(-1, Math.min(1, -err * 2.4 + c.w * 0.2)),
+      throttle: c.speed < vT ? (Math.abs(c.beta) > 0.25 ? 0.35 : 1) : 0,
+      brake: c.speed > vT + 2 ? 1 : 0,
+    };
+    stepSim(S, inp, STEP);
+    t += STEP;
+    if (c.impact > 3) {
+      hits++;
+      if (V) console.log(`      hit ${c.impact.toFixed(1)} m/s at ${c.x.toFixed(0)},${c.z.toFixed(0)} (speed ${c.speed.toFixed(1)}, slip ${(c.beta * DEG).toFixed(0)}°)`);
+    }
+    if (c.speed < 1) {
+      stuckT += STEP;
+      maxStuck = Math.max(maxStuck, stuckT);
+      if (stuckT > 3) {
+        if (V) console.log(`      stuck at ${c.x.toFixed(0)},${c.z.toFixed(0)} → reset`);
+        resetCar(S);
+        stuckT = 0;
+      }
+    } else stuckT = 0;
+  }
+  return { done: Math.floor(travelled / N), t, hits, maxStuck };
+}
+if (want('lap')) {
+  const L = LINES;
+  const R = L[L.length - 1];
+  const ring = [[0, R], [-R, R], [-R, -R], [R, -R], [R, R]];
+  const S = createSim(TRACK);
+  placeCar(S.car, 0, R, -Math.PI / 2);
+  const r = lapBot(S, ring, 2, 300);
+  ok('lap ring', r.done >= 2 && r.hits <= 2, `outer ring: ${r.done}/2 laps in ${r.t.toFixed(1)} s, ${r.hits} wall hits, longest stop ${r.maxStuck.toFixed(1)} s`);
+  // inner loop through the plaza streets
+  const sq = [[220, 0], [220, -220], [-110, -220], [-110, 110], [220, 110]];
+  const S2 = createSim(TRACK);
+  placeCar(S2.car, 220, 50, Math.PI);
+  const r2 = lapBot(S2, sq, 2, 300);
+  ok('lap inner', r2.done >= 2 && r2.hits <= 2, `inner loop: ${r2.done}/2 laps in ${r2.t.toFixed(1)} s, ${r2.hits} wall hits`);
+}
+
+// ---------- 7. walls: no tunnelling, never left inside ----------
+if (want('walls')) {
+  const shapes = [
+    { type: 'box', x: 0, z: 30, hx: 10, hz: 0.5, rot: 0, kind: 'barrier' }, // thin barrier
+    { type: 'box', x: 0, z: 30, hx: 0.25, hz: 0.25, rot: 0.6, kind: 'post' }, // tiny post (overlaps)
+    { type: 'circle', x: 0, z: -30, r: 3, kind: 'planter' },
+    { type: 'box', x: 30, z: 0, hx: 4, hz: 10, rot: 0.4, kind: 'block' },
+  ];
+  const T = makeTrack(shapes);
+  let worstIn = 0;
+  let through = 0;
+  let n = 0;
+  const targets = [
+    [0, 30, 'z', 30],
+    [0, -30, 'c'],
+    [30, 0, 'b'],
+  ];
+  for (const [tx, tz, kind] of targets) {
+    for (const speed of [3, 10, 25, 45, 70, 89]) {
+      for (let k = 0; k < 16; k++) {
+        const S = createSim(T);
+        const ang = (k / 16) * Math.PI * 2;
+        const sx = tx - Math.sin(ang) * 14;
+        const sz = tz - Math.cos(ang) * 14;
+        placeCar(S.car, sx, sz, ang + (k % 3 - 1) * 0.5);
+        S.car.vx = Math.sin(ang) * speed;
+        S.car.vz = Math.cos(ang) * speed;
+        S.car.w = (k % 5 - 2) * 0.8;
+        const side0 = kind === 'z' ? Math.sign(sz - tz) : 0;
+        for (let i = 0; i < 120; i++) {
+          stepSim(S, { throttle: k % 2 }, STEP);
+          worstIn = Math.max(worstIn, S.left);
+          if (kind === 'z' && Math.abs(S.car.x) < 8 && Math.sign(S.car.z - tz) !== side0 && Math.abs(S.car.z - tz) > 0.5) through++;
+        }
+        if (blocked(T, S.car.x, S.car.z)) through++;
+        n++;
+      }
+    }
+  }
+  ok('walls', through === 0 && worstIn < 0.02, `${n} crashes at up to 89 m/s: ${through} went through, deepest left inside ${(worstIn * 100).toFixed(2)} cm`);
+}
+
+// scraping along a wall at a shallow angle: keeps going, no stick / bounce-fest
+if (want('walls')) {
+  const T = makeTrack([{ type: 'box', x: 0, z: 200, hx: 3, hz: 400, rot: 0, kind: 'wall' }]);
+  let worst = 99;
+  let pops = 0;
+  for (const ang of [4, 8, 15]) {
+    const S = createSim(T);
+    const h = (ang * Math.PI) / 180; // heading a little toward +x, where the wall's face is (x = -3)
+    placeCar(S.car, -6.5, 0, h);
+    S.car.vx = Math.sin(h) * 30;
+    S.car.vz = Math.cos(h) * 30;
+    S.car.speed = 30;
+    S.car.gear = 3;
+    let touched = 0;
+    let lastH = S.car.h;
+    for (let i = 0; i < 360; i++) {
+      stepSim(S, { throttle: 0.6, steer: 0 }, STEP);
+      if (Math.abs(wrap(S.car.h - lastH)) > 0.1) pops++;
+      lastH = S.car.h;
+      if (S.car.scrape > 0 || S.car.impact > 0) touched++;
+    }
+    if (!touched) pops += 100;
+    worst = Math.min(worst, S.car.speed);
+    if (V) console.log(`      ${ang}°: touching ${touched} steps, speed ${S.car.speed.toFixed(1)}, heading ${(S.car.h * DEG).toFixed(1)}°, x ${S.car.x.toFixed(2)}`);
+  }
+  ok('scrape', worst > 15 && pops === 0, `shallow wall hits at 30 m/s: slowest after 3 s ${worst.toFixed(1)} m/s, ${pops} heading pops`);
+}
+
+// ---------- 8. fuzz: random driving round the real city ----------
+if (want('fuzz')) {
+  const probs = {};
+  const add = (k) => (probs[k] = (probs[k] || 0) + 1);
+  let steps = 0;
+  for (let run = 0; run < RUNS; run++) {
+    const r = rng(1000 + run);
+    const S = createSim(TRACK);
+    const c = S.car;
+    let inp = {};
+    let last = { x: c.x, z: c.z, h: c.h };
+    for (let i = 0; i < 120 * 90; i++) {
+      if (i % 30 === 0) {
+        inp = {
+          throttle: r() < 0.75 ? r() : 0,
+          brake: r() < 0.15 ? r() : 0,
+          steer: r() * 2 - 1,
+          handbrake: r() < 0.2,
+        };
+        if (r() < 0.004) resetCar(S);
+      }
+      stepSim(S, inp, STEP);
+      steps++;
+      if (![c.x, c.z, c.h, c.vx, c.vz, c.w, c.rpm].every(Number.isFinite)) {
+        add('nan');
+        break;
+      }
+      if (S.left > 0.02) add('inside');
+      if (blocked(TRACK, c.x, c.z)) add('tunnel');
+      if (c.speed > 92) add('speed');
+      if (Math.abs(c.x) > EDGE || c.z > EDGE || c.z < quayZ(c.x) - 0.5) add('out');
+      const jump = Math.hypot(c.x - last.x, c.z - last.z);
+      if (jump > 1.2 && S.events.at(-1)?.type !== 'reset') add('jump');
+      if (Math.abs(wrap(c.h - last.h)) > 0.2 && S.events.at(-1)?.type !== 'reset') add('spinpop');
+      last = { x: c.x, z: c.z, h: c.h };
+      S.events.length = 0;
+    }
+  }
+  const total = Object.values(probs).reduce((a, b) => a + b, 0);
+  ok('fuzz', total === 0, `${RUNS} × 90 s random driving (${steps} steps): ${total ? JSON.stringify(probs) : '0 problems'}`);
+}
+
+// ---------- 9. speed ----------
+if (want('speed')) {
+  const S = createSim(TRACK);
+  const r = rng(7);
+  const N = 120 * 120;
+  let inp = {};
+  const t0 = performance.now();
+  for (let i = 0; i < N; i++) {
+    if (i % 60 === 0) inp = { throttle: r(), steer: r() * 2 - 1, handbrake: r() < 0.2 };
+    stepSim(S, inp, STEP);
+  }
+  const ms = (performance.now() - t0) / N;
+  ok('speed', ms < 0.05, `stepSim ${(ms * 1000).toFixed(1)} µs (want < 50)`);
+}
+
+console.log(fails ? `\nDRIVE FAIL (${fails})` : '\nDRIVE OK');
+process.exit(fails ? 1 : 0);
