@@ -51,7 +51,7 @@ export function createCarView(env, opts = {}) {
   root.add(body);
 
   const paintMat = new MeshStandardMaterial({ color: paint, metalness: 0.6, roughness: 0.28, envMap: env, envMapIntensity: 1.3 });
-  const glassMat = new MeshStandardMaterial({ color: '#0b0d18', metalness: 0.9, roughness: 0.06, envMap: env, envMapIntensity: 1.6 });
+  const glassMat = new MeshStandardMaterial({ color: '#0b0d18', metalness: 0.9, roughness: 0.12, envMap: env, envMapIntensity: 0.75 });
   const darkMat = new MeshStandardMaterial({ color: '#15151f', metalness: 0.3, roughness: 0.6, envMap: env, envMapIntensity: 0.6 });
   const tyreMat = new MeshStandardMaterial({ color: '#0c0c10', metalness: 0, roughness: 0.9 });
   const rimMat = new MeshStandardMaterial({ color: '#c9cde0', metalness: 1, roughness: 0.25, envMap: env });

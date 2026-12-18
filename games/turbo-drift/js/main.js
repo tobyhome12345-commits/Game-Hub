@@ -8,8 +8,10 @@
 // =============================================================
 
 import {
-  WebGLRenderer, PerspectiveCamera, Scene, Fog, HemisphereLight, DirectionalLight, ACESFilmicToneMapping,
+  WebGLRenderer, PerspectiveCamera, Scene, Fog, HemisphereLight, DirectionalLight, ACESFilmicToneMapping, Vector2,
 } from 'three';
+import { createFx } from './render/fx.js';
+import { createAudio } from './audio.js';
 import { TRACK } from './core/track.js';
 import { createSim, stepSim, resetCar, restart, STEP } from './core/sim.js';
 import { HANDLING } from './core/car.js';
@@ -60,10 +62,14 @@ renderer.toneMappingExposure = 1.05;
 const scene = new Scene();
 scene.fog = new Fog('#1d1038', 160, 760);
 const camera = new PerspectiveCamera(62, 1, 0.15, 1400);
+let composer = null;
+let fx = null;
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
+  composer?.setSize(innerWidth, innerHeight);
+  fx?.setScale(innerHeight * renderer.getPixelRatio());
 }
 addEventListener('resize', resize);
 
@@ -72,10 +78,32 @@ const QUALITY = {
   medium: { ratio: Math.min(devicePixelRatio, 1.25) },
   high: { ratio: Math.min(devicePixelRatio, 1.5) },
 };
-function applyQuality() {
+let bloomLoading = false;
+async function applyQuality() {
   const q = QUALITY[settings.quality] || QUALITY.medium;
   renderer.setPixelRatio(q.ratio);
   resize();
+  // High: neon glow (bloom), loaded only when picked
+  if (settings.quality === 'high' && !composer && !bloomLoading) {
+    bloomLoading = true;
+    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
+      import('three/addons/postprocessing/EffectComposer.js'),
+      import('three/addons/postprocessing/RenderPass.js'),
+      import('three/addons/postprocessing/UnrealBloomPass.js'),
+      import('three/addons/postprocessing/OutputPass.js'),
+    ]);
+    bloomLoading = false;
+    if (settings.quality !== 'high') return;
+    composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    composer.addPass(new UnrealBloomPass(new Vector2(innerWidth / 2, innerHeight / 2), 0.6, 0.5, 0.82));
+    composer.addPass(new OutputPass());
+    composer.setPixelRatio(q.ratio);
+    composer.setSize(innerWidth, innerHeight);
+  } else if (settings.quality !== 'high' && composer) {
+    composer.dispose();
+    composer = null;
+  }
 }
 applyQuality();
 
@@ -94,6 +122,11 @@ const car = sim.car;
 const carView = createCarView(env);
 scene.add(carView.root);
 const cam = createChaseCam(camera, TRACK);
+fx = createFx(scene, settings.quality);
+if (TEST) window.__fx = fx;
+fx.setScale(innerHeight * renderer.getPixelRatio());
+const audio = createAudio();
+audio.setOn(settings.sound);
 const hud = createHud();
 const input = createInput({ onPause: togglePause, onReset: manualReset, onMute: toggleSound });
 
@@ -103,6 +136,7 @@ const bests = store.get('bests', {}); // { free: n, score: n }
 const prev = { x: car.x, z: car.z, h: car.h };
 const pose = { x: car.x, z: car.z, h: car.h };
 let testInput = null;
+const frameHit = { scrape: 0, impact: 0, x: 0, z: 0, nx: 0, nz: 0 };
 
 // ---------- menus ----------
 const screens = ['menu', 'pause', 'results'];
@@ -168,7 +202,12 @@ function renderModes() {
 }
 renderModes();
 
-$('drive-btn').addEventListener('click', () => startDrive());
+$('drive-btn').addEventListener('click', () => {
+  audio.start();
+  startDrive();
+});
+addEventListener('pointerdown', () => audio.start(), { once: true });
+addEventListener('keydown', () => audio.start(), { once: true });
 $('resume-btn').addEventListener('click', () => togglePause());
 $('reset-btn').addEventListener('click', () => {
   manualReset();
@@ -197,6 +236,7 @@ function startDrive() {
   const m = MODES[game.mode];
   restart(sim);
   resetDrift(D);
+  fx.clear();
   syncPose();
   cam.snap();
   input.reset();
@@ -263,6 +303,7 @@ function manualReset() {
 function toggleSound() {
   settings.sound = !settings.sound;
   store.set('sound', settings.sound);
+  audio.setOn(settings.sound);
   soundLabel();
 }
 function syncPose() {
@@ -279,6 +320,15 @@ function step(dt) {
   prev.z = car.z;
   prev.h = car.h;
   stepSim(sim, inp, STEP);
+  // keep the biggest wall contact since the last frame (sparks / scrape sound)
+  const ct = sim.contact;
+  if (ct.impact > frameHit.impact || ct.scrape > frameHit.scrape) Object.assign(frameHit, ct);
+  for (const e of sim.events) {
+    if (e.type === 'impact') {
+      audio.sfx.impact(e.speed);
+      cam.bump(Math.min(0.4, e.speed * 0.015));
+    } else if (e.type === 'cone') audio.sfx.cone();
+  }
   sim.events.length = 0;
   stepDrift(D, car, STEP, car.drifting ? wallGap(car, TRACK) : 9);
   handleDrift();
@@ -296,6 +346,7 @@ function handleDrift() {
   for (const e of D.events) {
     if (e.type === 'bank') {
       hud.popup(`+${fmtPts(e.pts)}`, '#22e5ff');
+      audio.sfx.bank(e.pts);
       game.flash = 1.3;
       game.flashKind = 'banked';
       game.flashPts = e.pts;
@@ -306,12 +357,20 @@ function handleDrift() {
       }
     } else if (e.type === 'fail') {
       hud.popup(e.why, '#ff5a6e');
+      audio.sfx.fail();
       game.flash = 1.3;
       game.flashKind = 'failed';
       game.flashPts = e.pts;
-    } else if (e.type === 'link') hud.popup(`COMBO ×${e.mult}`, '#ffd23f');
-    else if (e.type === 'transition') hud.popup('TRANSITION!', '#a35bff');
-    else if (e.type === 'close') hud.popup('CLOSE!', '#3dff9a');
+    } else if (e.type === 'link') {
+      hud.popup(`COMBO ×${e.mult}`, '#ffd23f');
+      audio.sfx.link(e.mult);
+    } else if (e.type === 'transition') {
+      hud.popup('TRANSITION!', '#a35bff');
+      audio.sfx.transition();
+    } else if (e.type === 'close') {
+      hud.popup('CLOSE!', '#3dff9a');
+      audio.sfx.close();
+    }
     else if (e.type === 'long') hud.popup('LONG DRIFT!', '#ff8a2b');
   }
   D.events.length = 0;
@@ -322,7 +381,7 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (!TEST || !game.testPaused) tick(dt);
-  draw(dt);
+  draw(TEST && game.testPaused ? 0 : dt); // frozen frames for test screenshots
   requestAnimationFrame(frame);
 }
 function tick(dt) {
@@ -347,6 +406,11 @@ function draw(dt) {
   pose.z = prev.z + (car.z - prev.z) * a;
   pose.h = prev.h + wrap(car.h - prev.h) * a;
   carView.update(car, pose, dt);
+  const driving = game.state === 'drive' && !game.paused;
+  fx.update(car, pose, driving ? dt : 0, frameHit);
+  if (driving) audio.update(car, dt, frameHit.scrape);
+  else audio.quiet();
+  frameHit.scrape = frameHit.impact = 0;
   city.updateCones(sim.cones);
   if (game.state === 'menu' || game.state === 'loading') {
     // slow orbit round the car on the menu
@@ -356,7 +420,8 @@ function draw(dt) {
   } else cam.update(car, pose, dt);
   city.sky.position.copy(camera.position);
   if (game.state === 'drive') drawHud(dt);
-  renderer.render(scene, camera);
+  if (composer) composer.render();
+  else renderer.render(scene, camera);
 }
 
 function drawHud(dt) {
@@ -367,7 +432,10 @@ function drawHud(dt) {
   const n = Math.ceil(game.count - 0.4);
   const txt = game.count > 0.4 ? String(n) : game.count > -0.6 && MODES[game.mode].count ? 'GO!' : '';
   if (game.count > -0.6 && game.count <= 0) game.count -= dt; // let "GO!" fade
-  if (cd.textContent !== txt) cd.textContent = txt;
+  if (cd.textContent !== txt) {
+    if (txt) audio.sfx.count(txt === 'GO!');
+    cd.textContent = txt;
+  }
   // timer + total
   if (game.timeLeft > 0 || MODES[game.mode].time) {
     const t = fmtTime(Math.ceil(game.timeLeft));
