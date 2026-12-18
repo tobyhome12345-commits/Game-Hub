@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0a0d" />
+    <meta name="description" content="Nobody Goes Outside: Dad found a photo of the outside, and now he's gone. Sneak up the endless spiral stair of Deep Hold and find out the truth." />
+    <title>Nobody Goes Outside · Game Hub</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌀</text></svg>" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Caveat:wght@500;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <!-- ===== Loading ===== -->
+    <div class="screen loading" id="loading">
+      <div class="logo small">NOBODY GOES OUTSIDE</div>
+      <div class="load-bar"><div id="load-fill"></div></div>
+      <p id="load-text">Digging the Hold…</p>
+    </div>
+
+    <!-- ===== Title ===== -->
+    <div class="screen title" id="title" hidden>
+      <a class="back" href="../../">← Hub</a>
+      <div class="title-box">
+        <div class="logo">NOBODY<br />GOES<br /><span>OUTSIDE</span></div>
+        <p class="sub">A Deep Hold story · Chapter 1 <b>Lights Out</b></p>
+        <p class="blurb">
+          Deep Hold is a city dug down into the ground: hundreds of homes stacked round one giant spiral stair, the <b>Coil</b>.
+          Everybody knows the air outside is poison. Then your dad found a <b>photo</b>.
+        </p>
+        <div class="buttons">
+          <button class="btn primary" id="play-btn" type="button">▶ Begin</button>
+          <button class="btn" id="skip-btn" type="button" hidden>⏭ Skip the intro</button>
+        </div>
+        <div class="keys">
+          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Walk</span></div>
+          <div><kbd>🖱</kbd><span>Look around</span></div>
+          <div><kbd>C</kbd><span>Crouch: quiet and hard to see</span></div>
+          <div><kbd>Shift</kbd><span>Run (loud!)</span></div>
+          <div><kbd>E</kbd><span>Look at / use things</span></div>
+          <div><kbd>Space</kbd><span>Jump</span><kbd>Esc</kbd><span>Pause</span></div>
+        </div>
+        <p class="early">Early build: this is just the very start of the story. More of the Hold is coming!</p>
+      </div>
+    </div>
+
+    <!-- ===== HUD ===== -->
+    <div class="hud" id="hud" hidden>
+      <div class="goal" id="goal" hidden><small>GOAL</small><span id="goal-text"></span></div>
+      <div class="items" id="items" hidden><span class="item">📷 Dad's photo</span></div>
+      <div class="eye" id="eye">
+        <div class="eye-arrow" id="eye-arrow"></div>
+        <div class="eye-shape"><div class="eye-fill" id="eye-fill"></div><b id="eye-mark">?</b></div>
+      </div>
+      <div class="crosshair" id="crosshair"></div>
+      <div class="prompt" id="prompt" hidden><kbd>E</kbd><span id="prompt-text"></span></div>
+      <div class="light" id="light"><div class="gem" id="gem"></div><span id="light-text">Hidden</span><span class="crouch" id="crouch-tag" hidden>CROUCHED</span></div>
+      <div class="toasts" id="toasts"></div>
+    </div>
+
+    <div class="bars" id="bars"><div></div><div></div></div>
+    <div class="lids" id="lids"><div></div><div></div></div>
+    <div class="subs" id="subs" hidden><b id="sub-who"></b><span id="sub-text"></span></div>
+    <div class="card" id="card"></div>
+    <div class="skip-hint" id="skip-hint" hidden>Press <kbd>Enter</kbd> to skip</div>
+
+    <!-- ===== A note to read ===== -->
+    <div class="screen reader" id="reader" hidden>
+      <div class="paper">
+        <small id="reader-kind"></small>
+        <h2 id="reader-title"></h2>
+        <div id="reader-body"></div>
+        <p class="sign" id="reader-sign"></p>
+      </div>
+      <p class="hint"><kbd>E</kbd> or click to put it down</p>
+    </div>
+
+    <!-- ===== The photo ===== -->
+    <div class="screen photo" id="photo" hidden>
+      <div class="photo-wrap">
+        <div class="photo-card" id="photo-card">
+          <div class="face front" id="photo-front"></div>
+          <div class="face back" id="photo-back"></div>
+        </div>
+      </div>
+      <p class="hint" id="photo-hint"><kbd>E</kbd> or click to turn it over</p>
+    </div>
+
+    <!-- ===== Caught ===== -->
+    <div class="screen caught" id="caught" hidden>
+      <div class="caught-box">
+        <div class="caught-big">CAUGHT!</div>
+        <p class="caught-line" id="caught-line"></p>
+        <p class="caught-tip" id="caught-tip"></p>
+      </div>
+    </div>
+
+    <!-- ===== Pause ===== -->
+    <div class="screen pause" id="pause" hidden>
+      <div class="panel">
+        <h2>Paused</h2>
+        <p class="panel-sub" id="pause-goal"></p>
+        <div class="buttons column">
+          <button class="btn primary" id="resume-btn" type="button">▶ Resume</button>
+          <button class="btn" id="sound-btn" type="button">🔊 Sound: on</button>
+          <button class="btn" id="quality-btn" type="button">✨ Graphics: High</button>
+          <button class="btn" id="sens-btn" type="button">🖱 Mouse speed: Normal</button>
+          <button class="btn" id="restart-btn" type="button">↺ Start the chapter again</button>
+          <a class="btn" href="../../">← Back to Hub</a>
+        </div>
+        <div class="keys mini">
+          <div><kbd>WASD</kbd><span>Walk</span><kbd>C</kbd><span>Crouch</span><kbd>Shift</kbd><span>Run</span><kbd>E</kbd><span>Use</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Click to play (mouse not captured) ===== -->
+    <div class="screen click" id="click" hidden>
+      <div class="click-box">🖱 Click to look around</div>
+    </div>
+
+    <!-- ===== The end (for now) ===== -->
+    <div class="screen end" id="end" hidden>
+      <div class="panel wide end-panel">
+        <small class="eyebrow">Chapter 1 · Lights Out</small>
+        <h2>To be continued…</h2>
+        <p>You got past the Keeper and up to the Shift Gate, with Dad's photo safe in your pocket.</p>
+        <p class="next">
+          <b>Coming in the next update:</b> find a way down to the machine floor, kill the power to the gate… and start the long climb
+          to the Greens.
+        </p>
+        <div class="buttons">
+          <button class="btn primary" id="again-btn" type="button">↺ Play again</button>
+          <a class="btn" href="../../">← Back to Hub</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="fade" id="fade"></div>
+
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>

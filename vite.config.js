@@ -18,6 +18,7 @@ export default defineConfig({
         neonStrike: page('./games/neon-strike/index.html'),
         wildreach: page('./games/wildreach/index.html'),
         sheer: page('./games/sheer/index.html'),
+        nobodyGoesOutside: page('./games/nobody-goes-outside/index.html'),
       },
     },
   },
