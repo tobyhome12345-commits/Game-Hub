@@ -25,9 +25,10 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - **DF1 — Feel lab:** `tools/feel.mjs` drives keyboard-style moves (hold, steer into, countersteer taps, feathering, flick, exit, power-over) and measures snap, jerk, wobble, overshoot, speed kept and how tightly the slide carves (g).
 - **DF2 — Arcade:** drifts carve round the corner instead of skating like on ice (more sliding grip, front tyres that bite, a "line" help that bends the path), eased pedals + handbrake, no snap when the rear grabs again, side-to-side flicks flow through the middle, speed stays about the same through a drift, softer camera swing.
 - **DF3 — Sim:** the plain physics, no hidden help: the throttle sets the angle, YOU countersteer (let go of the wheel and the caster turns it into the slide). Drift points ×1.25. Both modes got real brake balance + tyre load sensitivity, so braking mid-turn pushes wide instead of spinning.
+- **DF4 — Handling tab:** Arcade and Sim are presets (like the graphics ones) of 11 feel options; change any one and it becomes Custom. Less help = more drift points (×1.00 → ×1.25).
 
 ## Next ideas (pick any; each is mostly a new table entry or a new file)
-- **Sim extras:** a steering-wheel / analog-stick sensitivity slider, and a separate leaderboard for Sim runs.
+- **Handling extras:** saved custom setups with names, a steering sensitivity slider for sticks / wheels, and separate bests for Sim runs.
 - **Time Trial + ghost:** a new entry in `MODES`, checkpoints in `track.js`, and a recorded ghost car (save inputs at 120 Hz and replay them through `stepCar`).
 - **Drift zones:** marked areas that score ×2, with a judge line to follow (like a drift competition).
 - **Cone challenges:** knock-out or avoid courses in the Drift Lot.

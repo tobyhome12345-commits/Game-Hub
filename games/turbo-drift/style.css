@@ -1392,3 +1392,13 @@ body.touch-mode .obj-stats b {
     height: 132px;
   }
 }
+
+/* narrow phones: five menu tabs still fit on one line */
+@media (max-width: 480px) {
+  .tabs button {
+    letter-spacing: 0.08em;
+    font-size: 10px;
+    padding-left: 2px;
+    padding-right: 2px;
+  }
+}

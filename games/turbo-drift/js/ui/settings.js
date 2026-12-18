@@ -5,9 +5,14 @@
 //  any single option (the preset then reads "Custom").
 //  Display / camera / sound / weather options are separate: presets
 //  never touch them.
-//  `buildPanel(box, opts)` draws the rows (segment buttons + sliders)
-//  into a container; `onChange(key, value)` fires on every change.
+//  Handling works the same way (its own tab): Arcade / Sim are presets
+//  of the feel options in core/handling.js, any tweak = "Custom".
+//  `buildPanel(box, s, onChange, sections)` draws the rows (segment
+//  buttons, sliders, read-outs) into a container; `onChange(key, value)`
+//  fires on every change.
 // =============================================================
+
+import { OPTIONS, OPTION_KEYS, PICKS, PRESET_NAMES, matchPicks, scoreFor } from '../core/handling.js';
 
 export const PRESETS = {
   low: { res: 0.75, far: 420, mirror: 0, drops: 2000, beams: false, bloom: false, lens: false, particles: 'low' },
@@ -59,13 +64,29 @@ export const SECTIONS = [
   {
     title: 'Game',
     rows: [
-      { key: 'handling', label: 'Handling', hint: 'Arcade: the car helps you hold and carve every drift. Sim: no hidden help — steer the angle with the throttle and catch the slide yourself (drift points ×1.25)', choices: [['arcade', 'Arcade'], ['sim', 'Sim']] },
       { key: 'sound', label: 'Sound', hint: 'M toggles it while driving', choices: [[false, 'Off'], [true, 'On']] },
     ],
   },
 ];
 
-export const DEFAULTS = { preset: 'medium', ...PRESETS.medium, rain: 1, lightning: true, fov: 62, shake: true, units: 'kmh', fps: false, handling: 'arcade', sound: true };
+// the Handling tab: a preset row, what drifts are worth, then every feel option
+export const HANDLING_SECTIONS = [
+  {
+    title: 'Handling',
+    rows: [
+      { key: 'handling', label: 'Preset', hint: 'Arcade: the car helps you hold and carve every drift. Sim: no hidden help — the gas sets the angle, you catch the slide', choices: [...PRESET_NAMES, ['custom', 'Custom']] },
+      { key: 'hScore', label: 'Drift points', hint: 'Less help = harder = more points', readout: (s) => '×' + scoreFor(s).toFixed(2) },
+    ],
+  },
+  {
+    title: 'Feel',
+    rows: OPTIONS.map((o) => ({ key: o.key, label: o.label, hint: o.hint, choices: o.choices.map(([v, label]) => [v, label]) })),
+  },
+];
+const isHandling = (key) => key === 'handling' || OPTION_KEYS.includes(key);
+export { isHandling };
+
+export const DEFAULTS = { preset: 'medium', ...PRESETS.medium, rain: 1, lightning: true, fov: 62, shake: true, units: 'kmh', fps: false, handling: 'arcade', ...PICKS.arcade, sound: true };
 
 // which preset matches the current graphics values ('custom' if none)
 export function matchPreset(s) {
@@ -82,11 +103,22 @@ export function loadSettings(saved, legacyQuality, touch) {
   if (saved && saved.v !== GFX_VERSION && PRESETS[saved.preset]) Object.assign(s, PRESETS[saved.preset]);
   s.v = GFX_VERSION;
   s.preset = matchPreset(s);
+  // a save from before the feel options: its preset gives the picks
+  if (PICKS[s.handling] && !(saved && OPTION_KEYS.every((k) => k in saved))) Object.assign(s, PICKS[s.handling]);
+  s.handling = matchPicks(s);
   return s;
 }
 
 // apply one change to the settings object; returns the keys that changed
 export function change(s, key, value) {
+  if (isHandling(key)) {
+    if (key === 'handling') {
+      if (!PICKS[value]) return [];
+      Object.assign(s, PICKS[value]);
+    } else s[key] = value;
+    s.handling = matchPicks(s);
+    return [key, 'handling'];
+  }
   if (key === 'preset') {
     if (!PRESETS[value]) return [];
     Object.assign(s, PRESETS[value]);
@@ -99,10 +131,10 @@ export function change(s, key, value) {
 }
 
 // ---------- the panel ----------
-export function buildPanel(box, s, onChange) {
+export function buildPanel(box, s, onChange, sections = SECTIONS) {
   box.innerHTML = '';
   const rows = {};
-  for (const sec of SECTIONS) {
+  for (const sec of sections) {
     const h = document.createElement('div');
     h.className = 'set-title';
     h.textContent = sec.title;
@@ -113,7 +145,11 @@ export function buildPanel(box, s, onChange) {
       row.innerHTML = `<div class="set-label">${r.label}${r.hint ? `<small>${r.hint}</small>` : ''}</div>`;
       const ctl = document.createElement('div');
       ctl.className = 'set-ctl';
-      if (r.slider) {
+      if (r.readout) {
+        ctl.innerHTML = '<output class="readout"></output>';
+        const out = ctl.querySelector('output');
+        rows[r.key] = () => (out.textContent = r.readout(s));
+      } else if (r.slider) {
         const { min, max, step, unit } = r.slider;
         ctl.innerHTML = `<input type="range" min="${min}" max="${max}" step="${step}"><output></output>`;
         const inp = ctl.querySelector('input');
@@ -134,9 +170,10 @@ export function buildPanel(box, s, onChange) {
           b.type = 'button';
           b.textContent = label;
           b.disabled = !!disabled;
-          if (r.key === 'preset' && v === 'custom') b.classList.add('ghosty');
+          // ("Custom" only lights up: you get there by changing an option)
+          if (v === 'custom') b.classList.add('ghosty');
           b.addEventListener('click', () => {
-            if (r.key === 'preset' && v === 'custom') return;
+            if (v === 'custom') return;
             onChange(r.key, v);
           });
           seg.appendChild(b);

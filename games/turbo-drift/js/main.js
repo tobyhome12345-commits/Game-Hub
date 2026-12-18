@@ -14,7 +14,7 @@ import { createFx } from './render/fx.js';
 import { createAudio } from './audio.js';
 import { TRACK, heightAt, whereIs } from './core/track.js';
 import { createSim, stepSim, resetCar, restart, STEP } from './core/sim.js';
-import { HANDLING } from './core/car.js';
+import { makeHandling } from './core/handling.js';
 import { createWorld } from './render/world.js';
 import { createReflection } from './render/reflect.js';
 import { createCarView, PAINTS, GLOWS } from './render/car.js';
@@ -28,7 +28,7 @@ import { MODES, MODE_LIST } from './core/modes.js';
 import { wallGap } from './core/collide.js';
 import { fmtPts, fmtTime, fmtDist } from './hud.js';
 import { createMaps } from './ui/map.js';
-import { loadSettings, change, buildPanel } from './ui/settings.js';
+import { loadSettings, change, buildPanel, HANDLING_SECTIONS, isHandling } from './ui/settings.js';
 
 const $ = (id) => document.getElementById(id);
 const TEST = new URLSearchParams(location.search).has('test');
@@ -56,7 +56,7 @@ const store = {
 const savedGfx = store.get('gfx', null);
 const settings = loadSettings(savedGfx, store.get('quality', null), matchMedia('(pointer: coarse)').matches);
 if (!savedGfx) {
-  settings.handling = store.get('handling', 'arcade');
+  change(settings, 'handling', store.get('handling', 'arcade'));
   settings.sound = store.get('sound', true);
 }
 const paint = { hex: store.get('paint', PAINTS[0].hex), glow: store.get('glow', GLOWS[0].hex) };
@@ -216,8 +216,8 @@ const screens = ['menu', 'pause', 'results'];
 function show(id) {
   for (const sc of screens) $(sc).hidden = sc !== id;
   // the settings panel lives in whichever screen is open
-  if (id === 'menu') $('menu-settings').appendChild(setBox);
-  if (id === 'pause') $('pause-settings').appendChild(setBox);
+  if (id === 'menu') $('menu-settings').appendChild(setBox), $('menu-handling').appendChild(handBox);
+  if (id === 'pause') $('pause-settings').appendChild(setBox), $('pause-handling').appendChild(handBox);
   $('hud').hidden = id !== null && id !== 'pause' ? true : game.state !== 'drive';
   updateTouch();
 }
@@ -242,28 +242,32 @@ function tabs(navId, onTab) {
 const menuTab = tabs('menu-tabs', (id) => (game.menuTab = id));
 const pauseTab = tabs('pause-tabs');
 
-// the settings panel (built once, moved between the menu and pause screens)
+// the settings + handling panels (built once, moved between the menu and pause screens)
 const setBox = document.createElement('div');
-// arcade / sim: swaps the car's help layers on the fly (same physics underneath)
-function setHandling(value) {
-  if (!HANDLING[value]) return false;
-  car.handling = value;
-  car.H = HANDLING[value];
+const handBox = document.createElement('div');
+// handling: builds the car's help layers from the preset / feel picks, live (same physics underneath)
+function setHandling() {
+  car.handling = settings.handling;
+  car.H = makeHandling(settings);
   modeLabel();
-  return true;
 }
-// the HUD's mode name (+ a SIM tag, so you always know which handling you're on)
+// the HUD's mode name (+ a SIM / CUSTOM tag, so you always know which handling you're on)
 function modeLabel() {
-  hud.el.mode.textContent = MODES[game.mode].name.toUpperCase() + (car.handling === 'sim' ? ' · SIM' : '');
+  const tag = { sim: ' · SIM', custom: ' · CUSTOM' }[settings.handling] || '';
+  hud.el.mode.textContent = MODES[game.mode].name.toUpperCase() + tag;
 }
-const setPanel = buildPanel(setBox, settings, (key, value) => {
-  if (key === 'handling' && !setHandling(value)) return;
-  change(settings, key, value);
+function onSetting(key, value) {
+  if (!change(settings, key, value).length) return;
   if (key === 'sound') audio.setOn(value);
   saveSettings();
   setPanel.refresh();
-  if (key !== 'handling' && key !== 'sound') applyGraphics();
-});
+  handPanel.refresh();
+  if (isHandling(key)) setHandling();
+  else if (key !== 'sound') applyGraphics();
+}
+const setPanel = buildPanel(setBox, settings, onSetting);
+const handPanel = buildPanel(handBox, settings, onSetting, HANDLING_SECTIONS);
+setHandling(); // (a saved Custom setup)
 
 // garage: paint + underglow
 function swatches(boxId, list, current, onPick) {
@@ -732,12 +736,7 @@ if (TEST) {
       setPanel.refresh();
       applyGraphics();
     },
-    set(key, value) {
-      if (key === 'handling' && !setHandling(value)) return;
-      change(settings, key, value);
-      setPanel.refresh();
-      applyGraphics();
-    },
+    set: onSetting,
     settings,
     maps,
     map: (on = true) => (on ? openMap() : closeMap()),

@@ -1,7 +1,7 @@
 // =============================================================
 //  DRIVE TEST — bots check the car feels right and never glitches
 // =============================================================
-//  node games/turbo-drift/tools/drivetest.mjs [--only=accel,brake,grip,drift,power,sim,lap,walls,fuzz,speed] [--runs=N] [--verbose]
+//  node games/turbo-drift/tools/drivetest.mjs [--only=accel,brake,grip,drift,power,sim,lap,walls,fuzz,tune,score,speed] [--runs=N] [--verbose]
 //  (the smoothness of the drifting itself is checked by tools/feel.mjs)
 //  Prints DRIVE OK when every check passes.
 // =============================================================
@@ -12,6 +12,8 @@ import { TRACK, makeTrack, blocked, inBounds } from '../js/core/track.js';
 import { createDrift, stepDrift } from '../js/core/drift.js';
 import { wallGap } from '../js/core/collide.js';
 import { drifter } from './drifter.mjs';
+import { OPTIONS, PICKS, makeHandling, matchPicks } from '../js/core/handling.js';
+import { HANDLING } from '../js/core/car.js';
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -403,45 +405,82 @@ if (want('walls')) {
 }
 
 // ---------- 8. fuzz: random driving round the real city ----------
+// one random drive; adds every problem it sees to `add`, returns the steps done
+function fuzzDrive(S, r, secs, add) {
+  const c = S.car;
+  let inp = {};
+  let last = { x: c.x, z: c.z, h: c.h };
+  let i = 0;
+  for (; i < 120 * secs; i++) {
+    if (i % 30 === 0) {
+      inp = {
+        throttle: r() < 0.75 ? r() : 0,
+        brake: r() < 0.15 ? r() : 0,
+        steer: r() * 2 - 1,
+        handbrake: r() < 0.2,
+      };
+      if (r() < 0.004) resetCar(S);
+    }
+    stepSim(S, inp, STEP);
+    if (![c.x, c.z, c.h, c.vx, c.vz, c.w, c.rpm].every(Number.isFinite)) {
+      add('nan');
+      break;
+    }
+    if (S.left > 0.02) add('inside');
+    if (blocked(TRACK, c.x, c.z)) add('tunnel');
+    if (c.speed > 92) add('speed');
+    if (!inBounds(c.x, c.z, -0.5)) add('out');
+    const jump = Math.hypot(c.x - last.x, c.z - last.z);
+    if (jump > 1.2 && S.events.at(-1)?.type !== 'reset') add('jump');
+    if (Math.abs(wrap(c.h - last.h)) > 0.2 && S.events.at(-1)?.type !== 'reset') add('spinpop');
+    last = { x: c.x, z: c.z, h: c.h };
+    S.events.length = 0;
+  }
+  return i;
+}
 if (want('fuzz')) {
   const probs = {};
   const add = (k) => (probs[k] = (probs[k] || 0) + 1);
   let steps = 0;
-  for (let run = 0; run < RUNS; run++) {
-    const r = rng(1000 + run);
-    const S = createSim(TRACK, { handling: run % 2 ? 'sim' : 'arcade' });
-    const c = S.car;
-    let inp = {};
-    let last = { x: c.x, z: c.z, h: c.h };
-    for (let i = 0; i < 120 * 90; i++) {
-      if (i % 30 === 0) {
-        inp = {
-          throttle: r() < 0.75 ? r() : 0,
-          brake: r() < 0.15 ? r() : 0,
-          steer: r() * 2 - 1,
-          handbrake: r() < 0.2,
-        };
-        if (r() < 0.004) resetCar(S);
-      }
-      stepSim(S, inp, STEP);
-      steps++;
-      if (![c.x, c.z, c.h, c.vx, c.vz, c.w, c.rpm].every(Number.isFinite)) {
-        add('nan');
-        break;
-      }
-      if (S.left > 0.02) add('inside');
-      if (blocked(TRACK, c.x, c.z)) add('tunnel');
-      if (c.speed > 92) add('speed');
-      if (!inBounds(c.x, c.z, -0.5)) add('out');
-      const jump = Math.hypot(c.x - last.x, c.z - last.z);
-      if (jump > 1.2 && S.events.at(-1)?.type !== 'reset') add('jump');
-      if (Math.abs(wrap(c.h - last.h)) > 0.2 && S.events.at(-1)?.type !== 'reset') add('spinpop');
-      last = { x: c.x, z: c.z, h: c.h };
-      S.events.length = 0;
-    }
-  }
+  for (let run = 0; run < RUNS; run++) steps += fuzzDrive(createSim(TRACK, { handling: run % 2 ? 'sim' : 'arcade' }), rng(1000 + run), 90, add);
   const total = Object.values(probs).reduce((a, b) => a + b, 0);
   ok('fuzz', total === 0, `${RUNS} × 90 s random driving, arcade + sim (${steps} steps): ${total ? JSON.stringify(probs) : '0 problems'}`);
+}
+
+// ---------- 8b. handling options: presets rebuilt from picks drive the same; any custom mix is safe ----------
+if (want('tune')) {
+  // (1) Arcade / Sim built through the options = the hand-written presets, to the last bit
+  const diffs = [];
+  for (const id of ['arcade', 'sim']) {
+    const H = makeHandling(PICKS[id], true);
+    for (const k of Object.keys(HANDLING[id])) if (H[k] !== HANDLING[id][k]) diffs.push(`${id}.${k}: ${H[k]} vs ${HANDLING[id][k]}`);
+    if (H.score !== (HANDLING[id].score ?? 1)) diffs.push(`${id}.score`);
+    if (matchPicks(PICKS[id]) !== id) diffs.push(`${id} picks not matched`);
+    const a = createSim(TRACK, { handling: id });
+    const b = createSim(TRACK, { handling: id });
+    b.car.H = H;
+    const ra = rng(77);
+    const rb = rng(77);
+    fuzzDrive(a, ra, 40, () => {});
+    fuzzDrive(b, rb, 40, () => {});
+    if (['x', 'z', 'h', 'vx', 'vz', 'w'].some((k) => a.car[k] !== b.car[k])) diffs.push(`${id}: the drive went differently`);
+  }
+  ok('tune same', diffs.length === 0, diffs.length ? diffs.join('; ') : 'Arcade + Sim rebuilt from their option picks drive exactly like the presets');
+  // (2) random custom mixes: no glitches
+  const probs = {};
+  const add = (k) => (probs[k] = (probs[k] || 0) + 1);
+  let steps = 0;
+  const N = RUNS + 4;
+  for (let run = 0; run < N; run++) {
+    const r = rng(5000 + run);
+    const picks = Object.fromEntries(OPTIONS.map((o) => [o.key, o.choices[Math.floor(r() * o.choices.length)][0]]));
+    const S = createSim(TRACK, { handling: 'arcade' });
+    S.car.H = makeHandling(picks);
+    if (V) console.log('      ' + JSON.stringify(picks));
+    steps += fuzzDrive(S, r, 60, add);
+  }
+  const total = Object.values(probs).reduce((a, b) => a + b, 0);
+  ok('tune fuzz', total === 0, `${N} random custom setups × 60 s (${steps} steps): ${total ? JSON.stringify(probs) : '0 problems'}`);
 }
 
 // ---------- 9. drift score ----------
