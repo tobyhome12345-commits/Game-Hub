@@ -34,11 +34,11 @@ export function sharedUniforms() {
     uBrake: { value: 0 },
     uAmb: { value: new Color('#2c2a4a') },
     uFlash: { value: 0 },
-    uFogCol: { value: new Color('#241a3e') },
+    uFogCol: { value: new Color('#14132a') },
     uFog: { value: new Vector2(120, 800) },
     uWet: { value: 1 },
-    uSkyTop: { value: new Color('#07061a') },
-    uSkyHor: { value: new Color('#5a2a6e') },
+    uSkyTop: { value: new Color('#04040b') },
+    uSkyHor: { value: new Color('#2a1a48') },
     uSigns: { value: null },
     uRefl: { value: null },
     uReflOn: { value: 0 },
@@ -47,6 +47,7 @@ export function sharedUniforms() {
     uRain: { value: 1 },
     uClip: { value: -1e9 }, // the mirror pass cuts away everything below the road
     uMirror: { value: 1 }, // how strong the mirror pass shows (vs. light-map streaks)
+    uSkyK: { value: 1 }, // sky brightness (dimmer while drawing the mirror: the road shows neon, not clouds)
   };
 }
 
@@ -58,6 +59,13 @@ float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 4; i++){ s += a * n
 // 1 inside [a, b] (b > a, both in 0..1), filtered by w
 float sbox(float x, float a, float b, float w){ w = max(w, 1e-4); return clamp((x - a) / w + .5, 0., 1.) - clamp((x - b) / w + .5, 0., 1.); }
 vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }
+// standing water on the road: big irregular puddles (0 dry … 1 deep)
+float puddleAt(vec2 p){
+  float m = fbm(p * .13 + 11.) + (noise(p * 1.1) - .5) * .06 + (noise(p * .03 + 4.) - .5) * .14;
+  return smoothstep(.585, .615, m);
+}
+// interleaved gradient noise: a per-pixel jitter (turns stepped blur taps into a smooth streak)
+float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
 `;
 
 const VERT = /* glsl */ `
@@ -130,7 +138,7 @@ vec3 lmAt(vec2 xz){
 }
 // a light-source spot (alpha), tinted by the light colour there
 vec3 srcAt(vec2 xz){
-  vec4 t = texture2D(uLm, (xz - uLmRect.xy) * uLmRect.z, 1.6); // a blurrier level: smooth streaks
+  vec4 t = texture2D(uLm, (xz - uLmRect.xy) * uLmRect.z, .7); // a slightly blurrier level: smooth streaks
   vec3 c = t.rgb * t.rgb;
   return c / max(max(c.r, max(c.g, c.b)), .02) * t.a * t.a;
 }
@@ -155,7 +163,7 @@ vec3 carLight(vec3 P, vec3 N){
   // tail lights: a red glow behind the car
   vec2 tp = vec2(uCar.x, uCar.y) - F * 2.5;
   float td = length(P.xz - tp);
-  vec3 tail = vec3(1., .05, .08) * (.25 + uBrake * .9) * (1. - smoothstep(0., 6., td)) * smoothstep(1.4, .2, P.y) ;
+  vec3 tail = vec3(1., .05, .08) * (.13 + uBrake * .8) * (1. - smoothstep(0., 4.5, td)) * smoothstep(1.4, .2, P.y);
   return head + tail * max(N.y, .3);
 }
 
@@ -187,6 +195,88 @@ vec3 rainRings(vec2 p, float t){
   return g;
 }
 
+// ---- interior mapping: a fake 3D room behind a window ----
+//  f = spot on the room's front face (0..1), cs = room width / height (m),
+//  D = depth (m), v = the view ray in (along the wall, up, into the building).
+//  kind 0 = home, 1 = office, 2 = shop. Returns the room lit by its own lamps
+//  (multiply by the light colour).
+// shelves of goods: rows of small boxes / bottles with gaps, a board under each row
+vec3 goods(vec2 q, float rnd){
+  float row = floor(q.y / .46);
+  float y = fract(q.y / .46);
+  float x = q.x / (.16 + .1 * h21(vec2(row, rnd)));
+  float item = floor(x);
+  float ix = fract(x);
+  float hgt = .45 + .45 * h21(vec2(item, row) + rnd);
+  vec3 g = vec3(h21(vec2(item, row) + rnd + .3), h21(vec2(item, row) + rnd + 3.1), h21(vec2(item, row) + rnd + 7.7));
+  g = mix(vec3(.75), g * g, .65);
+  float body = step(.12, ix) * step(ix, .9) * step(.14, y) * step(y, .14 + hgt * .8);
+  vec3 back = vec3(.32, .3, .3);
+  vec3 c = mix(back, g, body);
+  return mix(c, vec3(.85, .85, .82), step(y, .1)); // the shelf board
+}
+vec3 room(vec2 f, vec2 cs, float D, vec3 v, float rnd, int kind){
+  vec3 p = vec3(f * cs, 0.);
+  v.x = abs(v.x) < 1e-3 ? 1e-3 : v.x;
+  v.y = abs(v.y) < 1e-3 ? 1e-3 : v.y;
+  v.z = max(v.z, .05);
+  float tx = ((v.x > 0. ? cs.x : 0.) - p.x) / v.x;
+  float ty = ((v.y > 0. ? cs.y : 0.) - p.y) / v.y;
+  float tz = D / v.z;
+  float t = min(tx, min(ty, tz));
+  vec3 h = p + v * t;
+  float r1 = fract(rnd * 7.31), r2 = fract(rnd * 13.7), r3 = fract(rnd * 29.3);
+  vec3 paint = kind == 1 ? vec3(.6, .64, .7) : mix(vec3(.8, .72, .6), mix(vec3(.5, .62, .75), vec3(.78, .55, .62), r2), step(.55, r1));
+  vec3 c;
+  if (t == tz) {
+    // the back wall
+    float xr = h.x / cs.x;
+    c = paint;
+    if (kind == 0) {
+      float sofa = sbox(xr, .1 + .2 * r2, .6 + .3 * r3, .02) * step(h.y, .5 + .45 * r1);
+      c = mix(c, mix(vec3(.22, .16, .3), vec3(.55, .22, .18), r3) * .7, sofa);
+      float pic = sbox(xr, .32, .58, .01) * sbox(h.y, 1.45, 2.05, .02) * step(.4, r3);
+      c = mix(c, mix(vec3(.15, .45, .95), vec3(1., .45, .25), r1), pic);
+      float shelf = sbox(xr, .66, .92, .01) * sbox(h.y, .3, 2.1, .02) * step(.6, r2);
+      c = mix(c, goods(h.xy * 1.3, rnd) * .6, shelf);
+    } else if (kind == 1) {
+      float cell = fract(h.x / 1.9 + r1);
+      float desk = step(h.y, .76) * step(.5, cell);
+      c *= 1. - desk * .75;
+      float scr = sbox(cell, .58, .9, .03) * sbox(h.y, .8, 1.18, .02);
+      c = mix(c, vec3(.35, .75, 1.) * 1.8, scr);
+      c *= 1. - .4 * sbox(h.y, 1.25, 1.35, .02); // partition top
+    } else {
+      c = h.y < 1.95 ? goods(h.xy, rnd) : paint * (.8 + .4 * step(.5, fract(h.x * .3 + r1)));
+    }
+  } else if (t == ty) {
+    if (v.y > 0.) {
+      // the ceiling + its lamps
+      if (kind == 1) c = paint * .45 + vec3(1.5) * step(.86, fract(h.z / 2.4)) * sbox(fract(h.x / 2.4), .15, .85, .05);
+      else if (kind == 2) c = paint * .8 + vec3(2.8) * step(.78, fract(h.z / 1.5)) * sbox(fract(h.x / 2.), .1, .9, .05);
+      else { vec2 q = h.xz - vec2(cs.x * .5, D * .42); c = paint * .7 + vec3(3.) * exp(-dot(q, q) * 5.); }
+    } else {
+      // the floor
+      c = kind == 0 ? vec3(.42, .27, .16) * (.8 + .2 * step(.5, fract(h.x * 2.2 + floor(h.z * .8) * .5)))
+                    : vec3(.55, .56, .6) * (.8 + .2 * step(.5, fract(floor(h.x) * .5 + floor(h.z) * .5)));
+    }
+  } else {
+    // side walls
+    c = kind == 2 && h.y < 1.95 ? goods(h.zy, rnd + 5.) * .85 : paint * .75;
+  }
+  // a room is brightest near its lamp, darker deep inside
+  return c * (1.2 - .65 * clamp(h.z / D, 0., 1.));
+}
+// warm lamps mostly, some cool white, now and then a colourful one
+vec3 roomLight(float r){
+  if (r < .42) return vec3(1., .6, .3);
+  if (r < .66) return vec3(1., .82, .6);
+  if (r < .8) return vec3(.72, .84, 1.);
+  if (r < .88) return vec3(1., .32, .68);
+  if (r < .94) return vec3(.28, .8, 1.);
+  return vec3(.62, .38, 1.);
+}
+
 void main(){
   if (vW.y < uClip) discard;
   int st = int(vS.x + .5);
@@ -196,32 +286,45 @@ void main(){
   vec3 N = normalize(vN);
   if (!gl_FrontFacing) N = -N;
   vec3 V = normalize(cameraPosition - vW);
+  // the view ray in a wall's own frame: (along the wall = +u, up, into the building)
+  vec3 Tw = normalize(cross(vec3(0., 1., 0.), N) + vec3(1e-5, 0., 0.));
+  vec3 vin = vec3(dot(-V, Tw), -V.y, dot(V, N));
   vec3 alb = vCol.rgb;
   vec3 emis = vec3(0.);
   float glassK = 0.;   // sky / city reflection on glass
   float wetK = 0.;     // up-facing wet sheen
+  float pud = 0.;      // standing water (mirror-flat)
+  float rough = .5;    // how blurry its reflection is (0 mirror … 1 matte)
   vec2 uv = vUv;
   vec2 fw = fwidth(uv);
 
   if (st == 1) {
-    // ---- glass tower: mullions + floor slabs, office lights by floor ----
+    // ---- glass tower: mullions + floor slabs; offices behind (3 panes = 1 room) ----
     vec2 cs = vec2(1.6, 3.8);
     vec2 c = floor(uv / cs);
     vec2 f = fract(uv / cs);
     vec2 w = fw / cs;
     float far = smoothstep(.18, .5, max(w.x, w.y));
-    float fr = h21(vec2(c.y, seed * 91.7));
-    float chance = .1 + .72 * step(.62, fr);
-    float lit = step(h21(c + seed * 17.3), chance);
-    vec3 lc = mix(vec3(.72, .86, 1.), vec3(1., .8, .55), step(.68, h21(vec2(c.y * 3.1, seed * 5.))));
-    float frame = 1. - sbox(f.x, .07, .97, w.x) * sbox(f.y, .14, .98, w.y);
-    vec3 e = lit * lc * (.45 + .7 * f.y) * (1. - frame);
-    vec3 eAvg = chance * lc * .6 * .88;
-    emis = mix(e, eAvg, far) * .8;
-    alb = mix(mix(vCol.rgb * .06, vCol.rgb * .3, frame), vCol.rgb * .1, far);
-    glassK = mix(1. - frame, .85, far) * (1. - mix(lit, chance, far) * .7);
+    vec2 rc = vec2(4.8, 3.8);
+    vec2 ri = floor(uv / rc);
+    float fr = h21(vec2(ri.y, seed * 91.7));
+    float chance = .12 + .7 * step(.6, fr);
+    float rnd = h21(ri + seed * 17.3);
+    float lit = step(rnd, chance);
+    vec3 lc = mix(vec3(.72, .86, 1.), vec3(1., .82, .58), step(.66, h21(vec2(ri.y * 3.1, seed * 5.))));
+    lc = mix(lc, roomLight(fract(rnd * 31.)), step(.86, fract(rnd * 53.)));
+    float frame = 1. - sbox(f.x, .06, .97, w.x) * sbox(f.y, .14, .98, w.y);
+    vec3 e = vec3(0.);
+    if (far < .99) {
+      vec3 rm = room(fract(uv / rc), rc, 9., vin, rnd, 1);
+      e = mix(rm * vec3(.006, .008, .016), rm * lc * .55, lit) * (1. - frame);
+    }
+    vec3 eAvg = chance * lc * .38 * .85;
+    emis = mix(e, eAvg, far);
+    alb = mix(mix(vCol.rgb * .05, vCol.rgb * .3, frame), vCol.rgb * .1, far);
+    glassK = mix(1. - frame, .85, far) * (1. - mix(lit, chance, far) * .6);
   } else if (st == 2) {
-    // ---- apartments: punched windows, warm lights, blinds, AC units ----
+    // ---- apartments: punched windows into little rooms, sills, grime, AC units ----
     vec2 cs = vec2(3.4, 3.2);
     vec2 c = floor(uv / cs);
     vec2 f = fract(uv / cs);
@@ -230,20 +333,37 @@ void main(){
     float win = sbox(f.x, .24, .72, w.x) * sbox(f.y, .3, .82, w.y);
     float r = h21(c + seed * 13.1);
     float r2 = h21(c * 1.7 + seed * 3.3);
-    float lit = step(.6, r);
-    vec3 lc = r2 < .1 ? vec3(.35, .55, 1.) : r2 < .18 ? vec3(1., .4, .75) : mix(vec3(1., .66, .36), vec3(1., .84, .62), r2);
-    float blinds = (r2 > .7) ? .55 + .45 * step(.5, fract(f.y * 9.)) : 1.;
-    vec3 e = win * lit * lc * blinds * (.6 + .5 * f.y);
+    float lit = step(.58, r);
+    vec3 lc = roomLight(r2);
+    vec3 e = vec3(0.);
+    if (far < .99 && win > 0.) {
+      vec3 rm = room(f, cs, 4.2, vin, r + r2, 0);
+      vec3 inside = rm * lc * .75;
+      // curtains / blinds glowing in front of some rooms
+      float cur = step(.72, fract(r2 * 7.7));
+      float blinds = .55 + .45 * step(.45, fract(f.y * 11.));
+      float side = max(sbox(f.x, .2, .34 + .1 * fract(r * 9.), w.x), sbox(f.x, .62 - .1 * fract(r * 5.), .76, w.x));
+      inside = mix(inside, lc * mix(vec3(.5), vCol.rgb * 1.2, .3) * blinds * .45, cur * .8);
+      inside = mix(inside, lc * vec3(.6, .35, .3) * .35, side * (1. - cur) * step(.4, r2));
+      vec3 dark = rm * vec3(.008, .01, .02);
+      float tv = step(.84, fract(r * 11.3)) * (.55 + .45 * sin(uTime * (5. + r2 * 4.) + r * 30.) * sin(uTime * 2.3 + r2 * 9.));
+      dark += tv * vec3(.1, .2, .55) * rm * 1.4;
+      e = win * mix(dark, inside, lit);
+    }
     float ac = (h21(c + 7.7 + seed) < .18) ? sbox(f.x, .76, .93, w.x) * sbox(f.y, .07, .24, w.y) : 0.;
+    float sill = sbox(f.x, .21, .75, w.x) * sbox(f.y, .25, .3, w.y);
     float slab = 1. - sbox(f.y, .05, 1.1, w.y) * .35;
-    vec3 wall = vCol.rgb * .55 * slab;
+    // rain grime: streaks running down from the sills
+    float grime = smoothstep(.3, .8, noise(vec2(uv.x * 2.2, uv.y * .12 + seed))) * sbox(f.x, .22, .74, w.x) * step(f.y, .3);
+    vec3 wall = vCol.rgb * .55 * slab * (1. - grime * .35) * (.9 + .2 * noise(uv * .7 + seed * 9.));
     vec3 a = mix(wall, vec3(.012, .014, .02), win);
+    a = mix(a, vec3(.6), sill * .5);
     a = mix(a, vec3(.09), ac);
-    emis = mix(e, .4 * .55 * lc * .25, far) * .7;
+    emis = mix(e, .42 * .25 * .55 * lc, far);
     alb = mix(a, vCol.rgb * .4, far);
     glassK = win * (1. - lit) * .5 * (1. - far);
   } else if (st == 3) {
-    // ---- office: ribbon windows + fins ----
+    // ---- office: ribbon windows + fins, open-plan floors behind ----
     vec2 cs = vec2(4., 3.6);
     vec2 c = floor(uv / cs);
     vec2 f = fract(uv / cs);
@@ -251,11 +371,18 @@ void main(){
     float far = smoothstep(.18, .5, max(w.x, w.y));
     float win = sbox(f.y, .3, .88, w.y);
     float fin = 1. - sbox(f.x, .04, 1.1, w.x);
-    float seg = floor(uv.x / 12.);
-    float lit = step(.55, h21(vec2(seg, c.y) + seed * 31.));
-    vec3 lc = mix(vec3(.75, .9, 1.), vec3(1., .9, .7), h21(vec2(c.y, seed)));
-    float pane = .55 + .45 * h21(vec2(floor(uv.x / 1.5), c.y) + seed * 7.);
-    emis = mix(win * (1. - fin) * lit * lc * pane * .9, .45 * lc * .45, far) * .62;
+    vec2 rc = vec2(12., 3.6);
+    vec2 ri = floor(uv / rc);
+    float rnd = h21(ri + seed * 31.);
+    float lit = step(.6, rnd);
+    vec3 lc = mix(vec3(.62, .82, 1.), vec3(1., .78, .52), step(.5, h21(vec2(ri.y, seed))));
+    lc = mix(lc, roomLight(fract(rnd * 31.)), step(.85, fract(rnd * 53.)));
+    vec3 e = vec3(0.);
+    if (far < .99 && win > 0.) {
+      vec3 rm = room(fract(uv / rc), rc, 10., vin, rnd, 1);
+      e = win * (1. - fin) * mix(rm * vec3(.006, .008, .016), rm * lc * .5, lit);
+    }
+    emis = mix(e, .4 * lc * .58 * .22, far);
     alb = mix(mix(vCol.rgb * .5, vec3(.015, .02, .03), win * (1. - fin)), vCol.rgb * .25, far);
     glassK = win * (1. - fin) * (1. - lit) * .7 * (1. - far);
   } else if (st == 4) {
@@ -270,16 +397,22 @@ void main(){
       alb = mix(wall, vec3(.18, .19, .22) * rib, glassA);
       emis = strip * vCol.rgb * .4;
     } else {
-      // inside: shelves, a bright ceiling, the odd silhouette
-      float shelf = 1. - .5 * step(.8, fract(uv.y * 2.1)) * step(uv.y, 2.4);
-      float dots = .7 + .3 * noise(uv * vec2(6., 3.) + seed * 40.);
-      float grad = .55 + .45 * smoothstep(.4, 3.1, uv.y);
-      vec3 inside = vCol.rgb * shelf * dots * grad;
+      // inside: a real-looking shop (shelves of colourful goods, ceiling lights)
+      float bw = max(vCol.a * 255. / 16., 2.);
+      vec3 inside = vec3(0.);
+      if (glassA > 0.) {
+        vec3 rm = room(vec2(uv.x / bw, (uv.y - .45) / 2.7), vec2(bw, 2.7), 6., vin, seed * 3.7 + floor(vW.x * .1 + vW.z * .1) * .13, 2);
+        inside = rm * mix(vec3(1., .92, .8), vCol.rgb, .55);
+      }
       float person = step(h21(vec2(floor(uv.x / 1.3), seed)), .12) * sbox(fract(uv.x / 1.3), .4, .6, w) * sbox(uv.y, .45, 2.1, fw.y * 2.);
       inside *= 1. - person * .85;
-      emis = (glassA * inside * .8 + strip * vCol.rgb * 2.) * em;
-      alb = mix(wall, vec3(.01), glassA);
-      glassK = glassA * .35;
+      // window frame: a mullion in wide bays + the door frame
+      float mul = bw > 5. ? sbox(uv.x, bw * .5 - .05, bw * .5 + .05, w) : 0.;
+      float door = sbox(uv.x, .5, .58, w) + sbox(uv.x, 1.6, 1.68, w) + sbox(uv.y, 2.35, 2.42, fw.y * 2.) * sbox(uv.x, .5, 1.68, w);
+      float fr = clamp(mul + door * step(uv.y, 2.42), 0., 1.) * glassA;
+      emis = (glassA * (1. - fr) * inside * .7 + strip * vCol.rgb * 2.4) * em;
+      alb = mix(mix(wall, vec3(.01), glassA), vec3(.05), fr);
+      glassK = glassA * (1. - fr) * .35;
     }
   } else if (st == 5) {
     // ---- warehouse: ribbed panels, roller doors, high windows ----
@@ -305,7 +438,9 @@ void main(){
     float gap = 1. - sbox(f.x, .04, .96, w.x) * sbox(f.y, .04, .96, w.y);
     float t = .8 + .25 * h21(floor(q));
     alb = vCol.rgb * t * (1. - gap * .45) * (.85 + .3 * noise(vW.xz * .6));
-    wetK = .55 + .3 * gap;
+    pud = smoothstep(.6, .66, fbm(vW.xz * .09 + 5.)) * .9;
+    rough = .42 - gap * .2;
+    wetK = .6 + .3 * gap;
   } else if (st == 8) {
     // ---- asphalt ----
     float n1 = noise(vW.xz * 5.3);
@@ -313,9 +448,9 @@ void main(){
     alb = vec3(.07, .07, .085) * (.6 + .5 * n1) * (.75 + .5 * n2);
     float patch2 = smoothstep(.62, .66, fbm(vW.xz * .045 + 3.));
     alb = mix(alb, vec3(.04, .04, .05), patch2);
-    float puddle = smoothstep(.56, .64, fbm(vW.xz * .06 + 11.));
-    wetK = .55 + .45 * puddle;
-    alb *= 1. - puddle * .35;
+    pud = puddleAt(vW.xz);
+    rough = .3 + .16 * n2 - .08 * patch2;
+    wetK = .75 + .25 * pud;
   } else if (st == 9) {
     // ---- road paint: pat 0 solid, 1 dashed, 2 zebra, 3 double line ----
     float m = 1.;
@@ -324,8 +459,10 @@ void main(){
     if (pat == 3) { float v = uv.y; m = sbox(v, 0., .16, fw.y * 2.) + sbox(v, .34, .5, fw.y * 2.); }
     float worn = .65 + .35 * noise(vW.xz * 3.);
     if (m < .02) discard;
-    alb = vCol.rgb * worn * m;
-    wetK = .6;
+    alb = vCol.rgb * .75 * worn * m;
+    pud = puddleAt(vW.xz);
+    rough = .4;
+    wetK = .7;
   } else if (st == 10) {
     // ---- neon tube / light (pat 1 = flicker) ----
     float fl = 1.;
@@ -343,10 +480,13 @@ void main(){
   } else if (st == 12) {
     // ---- grass ----
     alb = vec3(.05, .11, .06) * (.6 + .6 * fbm(vW.xz * .4)) * (.8 + .4 * noise(vW.xz * 6.));
+    rough = .85;
     wetK = .25;
   } else if (st == 13) {
     // ---- sea ----
     alb = vec3(.004, .01, .02);
+    pud = 1.;
+    rough = .1;
     wetK = 1.;
   } else if (st == 14) {
     // ---- shipping container: ribs, rust, door bars on the ends ----
@@ -359,7 +499,8 @@ void main(){
   } else if (st == 15) {
     // ---- kerb / concrete ----
     alb = vCol.rgb * (.75 + .25 * noise(vW.xz * 4. + vW.y * 3.));
-    wetK = .4;
+    rough = .55;
+    wetK = .45;
   } else if (st == 16) {
     // ---- awning: stripes along u ----
     float s2 = step(.5, fract(uv.x / 1.1));
@@ -371,6 +512,7 @@ void main(){
   } else if (st == 18) {
     // ---- painted metal (poles, bins…) ----
     alb = vCol.rgb * .6;
+    rough = .5;
     wetK = .2;
   }
 
@@ -390,38 +532,69 @@ void main(){
     col += (sky * .6 + street) * glassK * (.35 + fres);
   }
 
-  // ---- wet ground: sky sheen + long light streaks towards the camera + mirror pass ----
+  // ---- wet ground: puddles + glossy streaky reflections ----
+  //  The road is a dark mirror: what it reflects (the mirror pass, or —
+  //  without it — the light map's light SOURCES) is smeared into long
+  //  vertical streaks the rougher the surface is. Puddles are nearly
+  //  sharp; rain rings and ripples wobble everything.
   if (N.y > .7 && wetK > 0.) {
     float wk = wetK * uWet;
+    float pd = pud * min(1., uWet * 1.4);
+    float r = mix(rough, .06, pd);
     float ndv = max(dot(N, V), 0.);
-    float fres = .04 + .96 * pow(1. - ndv, 5.);
-    col *= 1. - wk * .45;
-    // rain ripples wobble everything that reflects
+    float F = .04 + .96 * pow(1. - ndv, 5.);
+    col *= 1. - wk * .5 - pd * .3; // water fills the pores: darker
+    // ripples: fine noise everywhere, rain rings close to the camera
     vec2 rip = vec2(noise(vW.xz * 2.3 + uTime * 1.7), noise(vW.xz * 2.3 - uTime * 1.3)) - .5;
     vec2 toCam = cameraPosition.xz - vW.xz;
     float dc = length(toCam);
     vec3 rings = vec3(0.);
-    if (dc < 40. && uRain > .01) rings = rainRings(vW.xz, uTime) * (1. - smoothstep(18., 40., dc)) * uRain;
-    rip = (rip * .6 + rings.xy * .5) * uRain;
+    if (dc < 45. && uRain > .01) rings = rainRings(vW.xz, uTime) * (1. - smoothstep(20., 45., dc)) * uRain;
+    rip *= max(uRain, .15) * (1. - smoothstep(25., 90., dc)); // far away it melts into the gloss
+    vec2 tilt = rip * (.3 + .7 * r) + rings.xy * (.45 + .55 * pd);
+    // how strongly it mirrors (stylised: rainy-night photos look like this)
+    float refK = wk * mix(.18 + .72 * F, .3 + .62 * F, pd);
+    vec3 refl = skyCol(reflect(-V, N)) * .3;
+    // the light map's light sources, seen in the road (the cheap reflection)
     vec2 dir = toCam / max(dc, .01);
     vec3 streak = vec3(0.);
-    // a lamp's mirror image lands on the road BETWEEN you and the lamp: this
-    // spot reflects what stands ~1–4× its distance further away (camera
-    // height vs lamp height); a rough wet road smears that into a streak
     for (int k = 0; k < 8; k++) {
       float t = dc * (.35 + float(k) * .44) + 1.;
-      streak += srcAt(vW.xz - dir * t + rip * (.4 + t * .012)) * (1. - float(k) * .1);
+      streak += srcAt(vW.xz - dir * t + tilt * (.2 + t * .006)) * (1. - float(k) * .1);
     }
-    streak *= .75 * (.3 + fres) * wk;
-    vec3 refl = skyCol(reflect(-V, N)) * .16 * fres;
+    streak *= (.4 + .8 * F) * wk;
     if (uReflOn > .5) {
       vec4 rp = uReflMat * vec4(vW, 1.);
-      vec2 ruv = clamp(rp.xy / rp.w + rip * .03 * wk, .001, .999);
-      vec3 m = texture2D(uRefl, ruv, 1.2 - wk).rgb; // dry-ish ground = blurrier
-      refl = mix(refl, m * (.12 + fres * .62), uMirror);
-      streak *= 1. - .45 * uMirror;
+      vec2 ruv = rp.xy / rp.w + rip * (.002 + .006 * r) + rings.xy * (.006 + .02 * pd);
+      // rough → longer streaks (more so at low angles) + softer. Bright
+      // lights stretch furthest (part max, part average of the taps)
+      float len = r * .07 / max(ndv, .18);
+      // blur enough that the taps overlap (no "beads"), but not much more
+      float gap = len / 3. * float(textureSize(uRefl, 0).y);
+      float lod = max(r * 2.5, log2(max(gap, 1.)) - .6);
+      vec3 m;
+      if (len < .004) m = texture2D(uRefl, clamp(ruv, .001, .999), lod).rgb;
+      else {
+        vec3 sum = vec3(0.), mx = vec3(0.);
+        float ws = 0.;
+        float j = ign(gl_FragCoord.xy) - .5;
+        for (int k = -3; k <= 3; k++) {
+          float o = (float(k) + j) / 3.;
+          float w = exp(-o * o * 1.6);
+          vec3 c = texture2D(uRefl, clamp(ruv + vec2(0., o * len), .001, .999), lod).rgb;
+          sum += c * w;
+          mx = max(mx, c * (.35 + .65 * w));
+          ws += w;
+        }
+        m = mix(sum / ws, mx, .45);
+      }
+      // neon and lamps punch through the reflection a little more
+      float ml = dot(m, vec3(.2126, .7152, .0722));
+      m *= 1. + .6 * smoothstep(.25, 1.5, ml);
+      refl = mix(refl, m, uMirror);
+      streak *= 1. - .85 * uMirror;
     }
-    col += refl * wk + streak + rings.z * (skyCol(vec3(0., 1., 0.)) * .25 + lmAt(vW.xz) * .06) * wk;
+    col += refl * refK + streak + rings.z * (skyCol(vec3(0., 1., 0.)) * .3 + lmAt(vW.xz) * .12) * wk * (.4 + .6 * pd);
   }
 
   // ---- fog ----
@@ -430,8 +603,8 @@ void main(){
   d *= .38;
 #endif
   float fogK = smoothstep(uFog.x, uFog.y, d);
-  fogK = 1. - (1. - fogK) * (1. - fogK);
-  vec3 fogC = uFogCol + lmAt(vW.xz) * .02 + uFlash * vec3(.2, .22, .35);
+  fogK = (1. - (1. - fogK) * (1. - fogK)) * .94;
+  vec3 fogC = uFogCol + lmAt(vW.xz) * .045 + uFlash * vec3(.2, .22, .35);
   col = mix(col, fogC, fogK);
   gl_FragColor = vec4(col, 1.);
   #include <tonemapping_fragment>

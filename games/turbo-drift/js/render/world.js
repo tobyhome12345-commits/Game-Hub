@@ -14,6 +14,7 @@ import { makeLightMap, lightAtFactory, LM } from './lightmap.js';
 import { createProps, createLampGlow } from './props.js';
 import { makeSky } from './sky.js';
 import { createRain } from './rain.js';
+import { createSplashes } from './splash.js';
 import { createBeams } from './beams.js';
 
 export function createWorld(scene, track, simProps) {
@@ -28,8 +29,9 @@ export function createWorld(scene, track, simProps) {
   const glow = createLampGlow(city.lampHeads, U);
   const sky = makeSky(U);
   const rain = createRain(U);
+  const splash = createSplashes(U);
   const beams = createBeams(simProps, U);
-  scene.add(city.group, ...props.meshes, glow, sky, rain.mesh, beams.mesh);
+  scene.add(city.group, ...props.meshes, glow, sky, rain.mesh, splash.mesh, beams.mesh);
   const lightAt = lightAtFactory(lm);
   const stats = { buildMs: Math.round(performance.now() - t0), tris: city.tris, chunks: city.chunks.length, lights: city.lights.length, signs: city.signs };
 
@@ -40,7 +42,7 @@ export function createWorld(scene, track, simProps) {
   let rainCount = 5500;
   function fog() {
     // rain thickens the haze a little
-    U.uFog.value.set(Math.min(90, far * 0.12) * (1 - rainK * 0.35), far * (1 - rainK * 0.12));
+    U.uFog.value.set(Math.min(110, far * 0.15) * (1 - rainK * 0.3), far * (1 - rainK * 0.08));
   }
   function setFar(f) {
     far = f;
@@ -52,6 +54,7 @@ export function createWorld(scene, track, simProps) {
     U.uRain.value = k;
     U.uWet.value = 0.45 + 0.55 * Math.min(1, k * 1.6);
     rain.setAmount(k, rainCount);
+    splash.setAmount(k, rainCount * 0.25);
     fog();
   }
   // how many drops / whether lamp beams show (graphics quality)
@@ -61,6 +64,28 @@ export function createWorld(scene, track, simProps) {
     setRain(rainK);
   }
   setRain(1);
+
+  // the mirror pass draws less: no far chunks (their reflections land in the
+  // fogged distance) and no small street clutter
+  const MIRROR_SKIP = ['bin', 'bench', 'hydrant', 'cone', 'sign'].map((k) => props.byKind[k]).filter(Boolean);
+  const saved = [];
+  function mirrorPass(on, pos, dist) {
+    if (on) {
+      saved.length = 0;
+      for (const c of city.chunks) {
+        saved.push(c.mesh.visible);
+        if (c.mesh.visible && Math.hypot(c.x - pos.x, c.z - pos.z) > dist) c.mesh.visible = false;
+      }
+      for (const m of MIRROR_SKIP) {
+        saved.push(m.visible);
+        m.visible = false;
+      }
+    } else {
+      let i = 0;
+      for (const c of city.chunks) c.mesh.visible = saved[i++];
+      for (const m of MIRROR_SKIP) m.visible = saved[i++];
+    }
+  }
 
   function update(dt, camera, car, pose) {
     U.uTime.value += dt;
@@ -89,10 +114,11 @@ export function createWorld(scene, track, simProps) {
     }
     city.update(camera.position, far);
     rain.update(camera, dt);
+    if (splash.mesh.visible) splash.update(camera);
     if (beams.mesh.visible) beams.update(camera.position, dt);
     props.update(camera.position, dt);
     sky.position.copy(camera.position);
     glow.material.uniforms.uScale.value = camera.userData.pxScale || 400;
   }
-  return { U, update, lightAt, setFar, setRain, setEffects, get fogNear() { return U.uFog.value.x; }, get fogFar() { return U.uFog.value.y; }, stats, storm, props, city, sky, glow, rain, beams };
+  return { U, update, mirrorPass, lightAt, setFar, setRain, setEffects, get fogNear() { return U.uFog.value.x; }, get fogFar() { return U.uFog.value.y; }, stats, storm, props, city, sky, glow, rain, splash, beams };
 }

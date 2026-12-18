@@ -105,7 +105,7 @@ export function createRain(U) {
         float fd = dot(rr, F);
         float lat = abs(dot(rr, vec2(F.y, -F.x)));
         float head = step(0., fd) * (1. - smoothstep(.3, .75, lat / max(fd, .1))) / (1. + fd * fd * .004) * step(p.y, 3.5) * uHead.w;
-        vec3 c = vec3(.16, .17, .25) + lm * .7 + uHead.rgb * head * 3. + uFlash * vec3(.6, .65, 1.);
+        vec3 c = vec3(.13, .14, .22) + lm * 1.15 + uHead.rgb * head * 3.4 + uFlash * vec3(.6, .65, 1.);
         float fade = smoothstep(.8, 3., d) * (1. - smoothstep(BOX * .3, BOX * .5, d));
         fade *= step(0., p.y); // nothing below the road
         fade *= 1. - smoothstep(uFog.x * 1.5, uFog.y, d);

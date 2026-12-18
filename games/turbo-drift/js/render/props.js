@@ -292,7 +292,7 @@ export function createProps(track, simProps, U) {
   function force() {
     timer = 0;
   }
-  return { meshes: group, update, force };
+  return { meshes: group, byKind: meshes, update, force };
 }
 
 // ---------- far-away lamp heads: soft glowing dots (one draw call) ----------

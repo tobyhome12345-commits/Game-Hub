@@ -1,5 +1,5 @@
 // =============================================================
-//  WET-ROAD MIRROR — a planar reflection of the city (High/Ultra)
+//  WET-ROAD MIRROR — a planar reflection of the city (Medium and up)
 // =============================================================
 //  A second camera sits mirrored under the road (y → -y) looking up
 //  and draws the scene into a small HDR texture. The world shader
@@ -21,7 +21,9 @@ export function createReflection(renderer, U) {
   const bias = new Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
   let scale = 0.5;
   let on = false;
+  let onPass = null; // (true | false, mirror camera) → the world can draw less while mirrored
   const hidden = [];
+  const sized = []; // point-size uniforms: points must shrink with the smaller mirror image
 
   function setSize(w, h) {
     rt.setSize(Math.max(16, Math.round(w * scale)), Math.max(16, Math.round(h * scale)));
@@ -35,6 +37,9 @@ export function createReflection(renderer, U) {
   // things not worth drawing twice (rain, beams, particles)
   function skip(...objs) {
     hidden.push(...objs);
+  }
+  function pointSize(...uniforms) {
+    sized.push(...uniforms);
   }
 
   function render(scene, camera) {
@@ -62,19 +67,25 @@ export function createReflection(renderer, U) {
     cam.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
     U.uReflMat.value.copy(bias).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
 
+    onPass?.(true, cam);
     const vis = hidden.map((o) => o.visible);
     for (const o of hidden) o.visible = false;
     U.uReflOn.value = 0;
     U.uClip.value = -0.03;
+    U.uSkyK.value = 0.4;
+    for (const u of sized) u.value *= scale;
     const prevRT = renderer.getRenderTarget();
     renderer.setRenderTarget(rt);
     renderer.clear();
     renderer.render(scene, cam);
     renderer.setRenderTarget(prevRT);
     U.uClip.value = -1e9;
+    U.uSkyK.value = 1;
+    for (const u of sized) u.value /= scale;
     hidden.forEach((o, i) => (o.visible = vis[i]));
+    onPass?.(false, cam);
     U.uRefl.value = rt.texture;
     U.uReflOn.value = 1;
   }
-  return { render, setOn, setSize, skip, get on() { return on; }, rt };
+  return { render, setOn, setSize, skip, pointSize, set onPass(f) { onPass = f; }, get on() { return on; }, rt };
 }

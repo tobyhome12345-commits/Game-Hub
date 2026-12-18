@@ -8,7 +8,7 @@
 // =============================================================
 
 import {
-  WebGLRenderer, PerspectiveCamera, Scene, Fog, HemisphereLight, DirectionalLight, PointLight, Color, ACESFilmicToneMapping, Vector2,
+  WebGLRenderer, PerspectiveCamera, Scene, Fog, HemisphereLight, DirectionalLight, PointLight, Color, NeutralToneMapping, Vector2,
 } from 'three';
 import { createFx } from './render/fx.js';
 import { createAudio } from './audio.js';
@@ -67,10 +67,12 @@ function saveSettings() {
 // ---------- renderer / scene ----------
 const canvas = $('game');
 const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.toneMapping = ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMapping = NeutralToneMapping;
+renderer.toneMappingExposure = 1;
+renderer.info.autoReset = false; // count every pass of a frame (mirror + scene + post)
+const frameInfo = { calls: 0, tris: 0 };
 const scene = new Scene();
-scene.fog = new Fog('#241a3e', 80, 700);
+scene.fog = new Fog('#14132a', 80, 700);
 const camera = new PerspectiveCamera(62, 1, 0.15, 2200);
 let composer = null;
 let fx = null;
@@ -170,13 +172,15 @@ const sim = createSim(TRACK, { handling: settings.handling });
 const car = sim.car;
 world = createWorld(scene, TRACK, sim.props);
 refl = createReflection(renderer, world.U);
-refl.skip(world.rain.mesh, world.beams.mesh);
+refl.skip(world.rain.mesh, world.splash.mesh, world.beams.mesh);
+refl.pointSize(world.glow.material.uniforms.uScale);
+refl.onPass = (on) => world.mirrorPass(on, camera.position, settings.mirror < 0.5 ? 300 : settings.mirror < 0.7 ? 420 : 560);
 const carView = createCarView(env, { U: world.U, paint: paint.hex });
 carView.setGlow(paint.glow);
 scene.add(carView.root);
 const marker = createMarker();
 scene.add(marker.mesh);
-refl.skip(...carView.beams);
+refl.skip(...carView.beams, ...carView.flares);
 // the car is lit by the 2 nearest street lamps (2 pooled lights, always in the scene → no shader rebuilds)
 const lampLights = [0, 1].map(() => {
   const L = new PointLight('#ffffff', 0, 0, 2);
@@ -187,6 +191,8 @@ const skyBase = new Color('#bdbbe6');
 const tint = new Color();
 const cam = createChaseCam(camera, TRACK);
 fx = createFx(scene, settings.particles);
+refl.skip(...fx.noMirror);
+refl.pointSize(...fx.pointSizes);
 if (TEST) window.__fx = fx;
 fx.setScale(innerHeight * renderer.getPixelRatio());
 audio = createAudio();
@@ -549,6 +555,7 @@ const carLight = [0, 0, 0];
 const menuCam = { d: 8.6, y: 2.6 };
 let whereT = 0;
 function draw(dt) {
+  renderer.info.reset();
   const a = game.state === 'drive' ? Math.min(1, game.acc / STEP) : 1;
   pose.x = prev.x + (car.x - prev.x) * a;
   pose.z = prev.z + (car.z - prev.z) * a;
@@ -607,9 +614,12 @@ function draw(dt) {
   fx.setLight(carLight, world.U.uWet.value);
   if (game.state === 'drive') drawHud(dt);
   refl.render(scene, camera);
+  frameInfo.mirror = renderer.info.render.calls;
   if (lensPass) lensPass.uniforms.uTime.value = world.U.uTime.value;
   if (composer) composer.render();
   else renderer.render(scene, camera);
+  frameInfo.calls = renderer.info.render.calls;
+  frameInfo.tris = renderer.info.render.triangles;
 }
 
 function drawHud(dt) {
@@ -701,7 +711,7 @@ if (TEST) {
       game.acc = 0;
       draw(sec);
     },
-    draw: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }),
+    draw: () => ({ ...frameInfo }),
     view(yaw, dist = 6, h = 1.6) {
       game.view = yaw == null ? null : [yaw, dist, h];
     },

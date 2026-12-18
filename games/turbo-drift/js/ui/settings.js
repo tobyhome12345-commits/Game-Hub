@@ -11,7 +11,7 @@
 
 export const PRESETS = {
   low: { res: 0.75, far: 420, mirror: 0, drops: 2000, beams: false, bloom: false, lens: false, particles: 'low' },
-  medium: { res: 1.25, far: 650, mirror: 0, drops: 5000, beams: true, bloom: false, lens: false, particles: 'medium' },
+  medium: { res: 1.25, far: 650, mirror: 0.35, drops: 6000, beams: true, bloom: true, lens: false, particles: 'medium' },
   high: { res: 1.5, far: 850, mirror: 0.5, drops: 9000, beams: true, bloom: true, lens: true, particles: 'high' },
   ultra: { res: 2, far: 1100, mirror: 0.75, drops: 14000, beams: true, bloom: true, lens: true, particles: 'high' },
 };
@@ -22,6 +22,7 @@ export const PRESET_LIST = [
   ['ultra', 'Ultra'],
 ];
 const GFX_KEYS = Object.keys(PRESETS.low);
+const GFX_VERSION = 2; // bump when PRESETS change so saved presets update
 
 // every option: key, label, hint, choices [value, label] (or a slider)
 export const SECTIONS = [
@@ -31,8 +32,8 @@ export const SECTIONS = [
       { key: 'preset', label: 'Preset', hint: 'Sets everything below at once', choices: [...PRESET_LIST, ['custom', 'Custom']] },
       { key: 'res', label: 'Resolution', hint: 'Pixels drawn (capped at your screen). Lower = faster', choices: [[0.5, '50%'], [0.75, '75%'], [1, '100%'], [1.25, '125%'], [1.5, '150%'], [2, '200%']] },
       { key: 'far', label: 'Draw distance', hint: 'How far the city goes before the haze', choices: [[420, 'Near'], [650, 'Medium'], [850, 'Far'], [1100, 'Max']] },
-      { key: 'mirror', label: 'Reflections', hint: 'Mirror-sharp wet streets (heavy!)', choices: [[0, 'Off'], [0.35, 'Low'], [0.5, 'High'], [0.75, 'Ultra']] },
-      { key: 'drops', label: 'Rain detail', hint: 'Number of raindrops', choices: [[2000, 'Low'], [5000, 'Medium'], [9000, 'High'], [14000, 'Ultra']] },
+      { key: 'mirror', label: 'Reflections', hint: 'Neon + lamps shine in the wet streets. Off = cheap light streaks only', choices: [[0, 'Off'], [0.35, 'Low'], [0.5, 'High'], [0.75, 'Ultra']] },
+      { key: 'drops', label: 'Rain detail', hint: 'Number of raindrops', choices: [[2000, 'Low'], [6000, 'Medium'], [9000, 'High'], [14000, 'Ultra']] },
       { key: 'particles', label: 'Smoke & spray', hint: 'Tyre smoke and road spray', choices: [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']] },
       { key: 'beams', label: 'Light beams', hint: 'Light cones under the street lamps', choices: [[false, 'Off'], [true, 'On']] },
       { key: 'bloom', label: 'Neon glow', hint: 'Bloom: bright lights glow', choices: [[false, 'Off'], [true, 'On']] },
@@ -77,6 +78,9 @@ export function loadSettings(saved, legacyQuality, touch) {
   const base = { ...DEFAULTS, ...PRESETS[touch ? 'low' : 'medium'], preset: touch ? 'low' : 'medium' };
   if (!saved && legacyQuality && PRESETS[legacyQuality]) Object.assign(base, PRESETS[legacyQuality], { preset: legacyQuality });
   const s = { ...base, ...(saved || {}) };
+  // a save from before the presets changed: a named preset gets its new values
+  if (saved && saved.v !== GFX_VERSION && PRESETS[saved.preset]) Object.assign(s, PRESETS[saved.preset]);
+  s.v = GFX_VERSION;
   s.preset = matchPreset(s);
   return s;
 }

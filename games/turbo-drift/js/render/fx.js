@@ -327,5 +327,5 @@ export function createFx(scene, startQuality = 'medium') {
     spray.setLimit(q === 'low' ? 120 : q === 'high' ? 420 : 260);
   }
   setQuality(quality);
-  return { update, clear, setScale, setLight, setQuality, stats: () => ({ smoke: smoke.alive(), spray: spray.alive(), sparks: sparks.alive() }) };
+  return { update, clear, setScale, setLight, setQuality, noMirror: [smoke.pts, spray.pts, skids], pointSizes: [sparks.pts.material.uniforms.uScale], stats: () => ({ smoke: smoke.alive(), spray: spray.alive(), sparks: sparks.alive() }) };
 }

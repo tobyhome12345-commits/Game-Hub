@@ -17,7 +17,7 @@ import { KERB, SIDEWALK, WALL, quayZ } from '../core/track.js';
 
 export const CH = 320; // chunk size (m)
 const NEONS = ['#22e5ff', '#ff3d9a', '#a35bff', '#ffd23f', '#3dff9a', '#ff8a2b'];
-const SHOP_IN = ['#fff1d6', '#ffd9a8', '#ff9fd0', '#9ff0ff', '#c8b0ff', '#b6ffcf', '#ffe08a', '#ffb38a'];
+const SHOP_IN = ['#ffe6c0', '#ffc27a', '#ff6ab8', '#5ae8ff', '#a88aff', '#7dffb0', '#ffd84a', '#ff8a5a', '#fff4e0'];
 const PAL = {
   glass: ['#5b7da8', '#6a5ea8', '#4f8fa0', '#7a6aa0', '#5a6a8a', '#8a6a9a'],
   apart: ['#8a7f88', '#7d8790', '#9a8270', '#6f7488', '#8f8a96', '#a08a8a'],
@@ -174,7 +174,7 @@ export function buildCity(track, U) {
           const shutter = r() < (s.district === 'market' ? 0.12 : 0.25);
           const ic = SHOP_IN[Math.floor(r() * SHOP_IN.length)];
           const bright = 0.7 + r() * 0.6;
-          g.quad(P(t0, y0), P(t1, y0), P(t1, shopTop), P(t0, shopTop), O(ST.shop, ic, { seed: Math.floor(r() * 255), pat: shutter ? 1 : 0, em: bright }), [[0, 0], [bw, 0], [bw, shopTop - y0], [0, shopTop - y0]]);
+          g.quad(P(t0, y0), P(t1, y0), P(t1, shopTop), P(t0, shopTop), O(ST.shop, ic, { seed: Math.floor(r() * 255), pat: shutter ? 1 : 0, em: bright, a: Math.min(255, Math.round(bw * 16)) }), [[0, 0], [bw, 0], [bw, shopTop - y0], [0, shopTop - y0]]);
           const mx = f.ax + f.dx * (t0 + bw / 2);
           const mz = f.az + f.dz * (t0 + bw / 2);
           if (!shutter) light(mx + f.nx * 2.5, mz + f.nz * 2.5, 7.5, ic, 0.42 * bright, 2.5, 0.25 * bright);
