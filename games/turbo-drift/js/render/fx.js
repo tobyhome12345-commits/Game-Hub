@@ -64,11 +64,16 @@ function pool(n, material) {
   pts.frustumCulled = false;
   const P = Array.from({ length: n }, () => ({ life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, s0: 0, s1: 0, a: 0 }));
   let next = 0;
+  let lim = n; // how many of the pool are used (particle quality)
   return {
     pts,
+    setLimit(m) {
+      lim = Math.max(1, Math.min(n, m));
+      if (next >= lim) next = 0;
+    },
     spawn(o) {
       const p = P[next];
-      next = (next + 1) % n;
+      next = (next + 1) % lim;
       Object.assign(p, o);
       p.life = p.max;
     },
@@ -97,12 +102,12 @@ function pool(n, material) {
   };
 }
 
-export function createFx(scene, quality = 'medium') {
-  const nSmoke = quality === 'low' ? 160 : quality === 'high' ? 520 : 340;
-  const smoke = pool(nSmoke, pointsMaterial({ additive: false, color: '#cbc4ea' }));
+export function createFx(scene, startQuality = 'medium') {
+  let quality = startQuality;
+  const smoke = pool(520, pointsMaterial({ additive: false, color: '#cbc4ea' }));
   const sparks = pool(220, pointsMaterial({ additive: true, color: '#ffc46b' }));
   // wet-road spray: a fine mist kicked up behind the tyres
-  const spray = pool(quality === 'low' ? 120 : quality === 'high' ? 420 : 260, pointsMaterial({ additive: false, color: '#aab2cc' }));
+  const spray = pool(420, pointsMaterial({ additive: false, color: '#aab2cc' }));
   smoke.pts.renderOrder = 2;
   spray.pts.renderOrder = 2;
   sparks.pts.renderOrder = 3;
@@ -112,7 +117,7 @@ export function createFx(scene, quality = 'medium') {
   const baseSpray = new Color('#aab2cc');
 
   // ---- skid marks ----
-  const QUADS = quality === 'low' ? 900 : 2400;
+  const QUADS = 2400;
   const skPos = new Float32Array(QUADS * 6 * 3);
   const skA = new BufferAttribute(skPos, 3).setUsage(DynamicDrawUsage);
   const skGeo = new BufferGeometry();
@@ -315,5 +320,12 @@ export function createFx(scene, quality = 'medium') {
     spray.pts.material.uniforms.uColor.value.copy(baseSpray).multiplyScalar(L);
   }
 
-  return { update, clear, setScale, setLight, stats: () => ({ smoke: smoke.alive(), spray: spray.alive(), sparks: sparks.alive() }) };
+  // particle quality: how much of each pool is used + how fast smoke spawns
+  function setQuality(q) {
+    quality = q;
+    smoke.setLimit(q === 'low' ? 160 : q === 'high' ? 520 : 340);
+    spray.setLimit(q === 'low' ? 120 : q === 'high' ? 420 : 260);
+  }
+  setQuality(quality);
+  return { update, clear, setScale, setLight, setQuality, stats: () => ({ smoke: smoke.alive(), spray: spray.alive(), sparks: sparks.alive() }) };
 }

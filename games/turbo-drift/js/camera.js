@@ -23,6 +23,7 @@ export const CAM = {
   fov: 62,
   fovFast: 80, // at top speed
   fovSpeed: 60, // m/s for full fovFast
+  shake: 1, // 0 = no camera shake (setting)
 };
 
 export function createChaseCam(camera, track) {
@@ -97,7 +98,7 @@ export function createChaseCam(camera, track) {
     pos.set(pose.x - fx * dist, CAM.height + sp * 0.3 + (want - dist) * 0.15, pose.z - fz * dist);
     if (c.impact > 3) shake = Math.min(0.5, shake + c.impact * 0.02);
     shake *= Math.exp(-dt * 7);
-    if (shake > 0.002) pos.add(new Vector3((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake * 0.6, (Math.random() - 0.5) * shake));
+    if (shake > 0.002 && CAM.shake) pos.add(new Vector3((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake * 0.6, (Math.random() - 0.5) * shake));
     camera.position.copy(pos);
     look.set(pose.x + Math.sin(pose.h) * CAM.lookAhead * 0.5 + fx * CAM.lookAhead * 0.5, CAM.lookUp, pose.z + Math.cos(pose.h) * CAM.lookAhead * 0.5 + fz * CAM.lookAhead * 0.5);
     camera.lookAt(look);

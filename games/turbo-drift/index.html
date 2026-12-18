@@ -9,7 +9,7 @@
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏎️</text></svg>" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
@@ -17,28 +17,63 @@
 
     <!-- ===== HUD ===== -->
     <div id="hud" class="hud" hidden>
-      <div class="hud-top">
-        <div class="chip" id="mode-chip">FREE ROAM</div>
-        <div class="chip timer" id="timer" hidden>2:00</div>
-        <div class="chip total" id="total-chip" hidden><small>SCORE</small><span id="total">0</span></div>
+      <div class="hud-tl">
+        <button class="pause-btn" id="pause-btn" type="button" aria-label="Pause"><i></i><i></i></button>
+        <div class="glass objective">
+          <div class="obj-head">
+            <span class="obj-dot"></span><span id="mode-chip">FREE ROAM</span>
+            <span class="obj-timer" id="timer" hidden>2:00</span>
+          </div>
+          <div class="obj-text" id="obj-text">Cruise Neon Bay · chain drifts for points</div>
+          <div class="obj-stats">
+            <div><small>SCORE</small><b id="total">0</b></div>
+            <div><small id="best-label">BEST DRIFT</small><b id="best">—</b></div>
+            <div id="wp-stat" hidden><small>WAYPOINT</small><b id="wp-dist">0 m</b></div>
+          </div>
+        </div>
+        <div class="fps" id="fps" hidden>— FPS</div>
+      </div>
+
+      <div class="hud-tr">
+        <button class="mini-wrap" id="mini-wrap" type="button" aria-label="Open the map">
+          <canvas id="minimap"></canvas>
+          <span class="mini-ring"></span>
+          <span class="mini-n" id="mini-north">N</span>
+        </button>
+        <div class="where" id="where">
+          <div class="where-d" id="where-d">DOWNTOWN</div>
+          <div class="where-s" id="where-s"></div>
+        </div>
+        <div class="map-hint keys"><kbd>TAB</kbd> MAP</div>
       </div>
 
       <div class="drift" id="drift" hidden>
+        <div class="drift-label">DRIFT</div>
         <div class="drift-pts" id="drift-pts">0</div>
         <div class="drift-row"><span class="drift-mult" id="drift-mult">×1</span><span class="drift-angle" id="drift-angle">0°</span></div>
         <div class="drift-bar"><div id="drift-bar-fill"></div></div>
       </div>
 
       <div class="popups" id="popups"></div>
+      <div class="gauge" id="gauge"></div>
+    </div>
 
-      <div class="dash">
-        <div class="rpm"><div class="rpm-fill" id="rpm-fill"></div></div>
-        <div class="dash-row">
-          <div class="gear" id="gear">1</div>
-          <div class="speed"><span id="speed">0</span><small>km/h</small></div>
-        </div>
+    <!-- ===== Full map ===== -->
+    <div class="bigmap" id="bigmap" hidden>
+      <canvas id="bigmap-canvas"></canvas>
+      <div class="bigmap-head glass">
+        <b>NEON BAY</b>
+        <span class="keys">Click to set a waypoint · drag to move · scroll to zoom · <kbd>TAB</kbd> close</span>
+        <span class="touches">Tap to set a waypoint · drag to move · + / − to zoom</span>
       </div>
-      <button class="pause-btn" id="pause-btn" type="button" aria-label="Pause">❚❚</button>
+      <div class="bigmap-tools">
+        <button id="map-zoom-in" type="button" aria-label="Zoom in">+</button>
+        <button id="map-zoom-out" type="button" aria-label="Zoom out">−</button>
+        <button id="map-center" type="button" aria-label="Find my car">◎</button>
+        <button id="map-clear" type="button" aria-label="Clear waypoint">⌫</button>
+        <button id="map-close" type="button" aria-label="Close map">✕</button>
+      </div>
+      <div class="bigmap-legend glass" id="map-legend"></div>
     </div>
 
     <!-- ===== Touch controls ===== -->
@@ -57,52 +92,94 @@
     </div>
 
     <!-- ===== Start menu ===== -->
-    <div class="screen" id="menu">
-      <div class="panel">
-        <a class="back" href="../../">← Hub</a>
-        <h1 class="title">TURBO<span>DRIFT</span></h1>
-        <p class="sub">Neon Bay · 6 districts</p>
-        <div class="modes" id="modes"></div>
-        <div class="bests" id="bests"></div>
-        <div class="buttons">
-          <button class="btn primary" id="drive-btn" type="button">▶ Drive</button>
+    <div class="screen menu" id="menu">
+      <div class="side">
+        <a class="back" href="../../">← GAME HUB</a>
+        <div class="logo"><i>TURBO</i><b>DRIFT</b></div>
+        <div class="tagline">NEON BAY · 6 DISTRICTS · NIGHT RAIN</div>
+        <nav class="tabs" id="menu-tabs">
+          <button type="button" data-tab="drive" class="on">DRIVE</button>
+          <button type="button" data-tab="garage">GARAGE</button>
+          <button type="button" data-tab="settings">SETTINGS</button>
+          <button type="button" data-tab="controls">CONTROLS</button>
+        </nav>
+        <div class="tab-body">
+          <section class="tab" data-tab="drive">
+            <div class="set-title">Mode</div>
+            <div class="modes" id="modes"></div>
+            <div class="bests" id="bests"></div>
+            <button class="btn primary big" id="drive-btn" type="button">DRIVE <span>▸</span></button>
+            <p class="tip">Tip: tap the handbrake going into a corner, then steer and feather the gas to hold the slide.</p>
+          </section>
+          <section class="tab" data-tab="garage" hidden>
+            <div class="car-name"><small>YOUR CAR</small><b>AURORA GT</b><span>Rear-wheel drive · 6-speed · 224 km/h</span></div>
+            <div class="set-title">Paint</div>
+            <div class="swatches" id="paints"></div>
+            <div class="set-title">Underglow</div>
+            <div class="swatches" id="glows"></div>
+          </section>
+          <section class="tab" data-tab="settings" hidden>
+            <div class="settings-home" id="menu-settings"></div>
+          </section>
+          <section class="tab" data-tab="controls" hidden>
+            <div class="controls keys">
+              <div><kbd>W</kbd><kbd>↑</kbd><span>Gas</span></div>
+              <div><kbd>S</kbd><kbd>↓</kbd><span>Brake · hold to reverse</span></div>
+              <div><kbd>A</kbd><kbd>D</kbd><kbd>←</kbd><kbd>→</kbd><span>Steer</span></div>
+              <div><kbd class="wide">Space</kbd><span>Handbrake — kick the tail out!</span></div>
+              <div><kbd>Tab</kbd><span>City map + waypoints</span></div>
+              <div><kbd>R</kbd><span>Back on the road</span></div>
+              <div><kbd>Esc</kbd><span>Pause</span><kbd>M</kbd><span>Sound on / off</span></div>
+              <div class="pad-line"><span>🎮 Gamepad works too: triggers = gas / brake, A = handbrake, Start = pause.</span></div>
+            </div>
+            <div class="controls touches">
+              <div><span class="dot">◀ ▶</span><span>Steer with the left buttons.</span></div>
+              <div><span class="dot">⛽</span><span><b>GAS</b>, <b>BRAKE</b> (hold to reverse) and <b>DRIFT</b> (handbrake) on the right.</span></div>
+              <div><span class="dot">🗺</span><span>Tap the minimap for the city map.</span></div>
+            </div>
+          </section>
         </div>
-        <div class="controls keys">
-          <div><kbd>W</kbd><kbd>↑</kbd><span>Gas</span><kbd>S</kbd><kbd>↓</kbd><span>Brake · hold to reverse</span></div>
-          <div><kbd>A</kbd><kbd>D</kbd><span>Steer</span><kbd class="wide">Space</kbd><span>Handbrake — kick the tail out!</span></div>
-          <div><kbd>R</kbd><span>Back on the road</span><kbd>Esc</kbd><span>Pause</span><kbd>M</kbd><span>Sound</span></div>
-        </div>
-        <div class="controls touches">
-          <div><span class="dot">◀ ▶</span><span>Steer with the left buttons.</span></div>
-          <div><span class="dot">⛽</span><span><b>GAS</b>, <b>BRAKE</b> (hold to reverse) and <b>DRIFT</b> (handbrake) on the right.</span></div>
-        </div>
-        <p class="tip">To drift: tap the handbrake going into a corner, then steer and use the gas to hold the slide.</p>
+      </div>
+      <div class="showcase" id="showcase">
+        <small>AURORA GT</small>
+        <b id="showcase-paint">Pearl White</b>
       </div>
     </div>
 
     <!-- ===== Pause ===== -->
-    <div class="screen" id="pause" hidden>
-      <div class="panel small">
-        <h2>Paused</h2>
-        <div class="buttons column">
-          <button class="btn primary" id="resume-btn" type="button">▶ Resume</button>
-          <button class="btn ghost" id="reset-btn" type="button">↺ Back on the road</button>
-          <button class="btn ghost" id="menu-btn" type="button">☰ Change mode</button>
-          <div class="setting"><span>Handling</span><div class="seg" id="handling-seg"></div></div>
-          <div class="setting"><span>Graphics</span><div class="seg" id="quality-seg"></div></div>
-          <button class="btn ghost" id="sound-btn" type="button">🔊 Sound: on</button>
-          <a class="btn ghost" href="../../">← Back to Hub</a>
+    <div class="screen pause" id="pause" hidden>
+      <div class="panel">
+        <div class="ptitle">PAUSED</div>
+        <nav class="tabs" id="pause-tabs">
+          <button type="button" data-tab="game" class="on">GAME</button>
+          <button type="button" data-tab="settings">SETTINGS</button>
+        </nav>
+        <div class="tab-body">
+          <section class="tab" data-tab="game">
+            <div class="buttons column">
+              <button class="btn primary" id="resume-btn" type="button">RESUME <span>▸</span></button>
+              <button class="btn ghost" id="map-btn" type="button">🗺 City map</button>
+              <button class="btn ghost" id="reset-btn" type="button">↺ Back on the road</button>
+              <button class="btn ghost" id="menu-btn" type="button">☰ Modes &amp; garage</button>
+              <a class="btn ghost" href="../../">← Game Hub</a>
+            </div>
+          </section>
+          <section class="tab" data-tab="settings" hidden>
+            <div class="settings-home" id="pause-settings"></div>
+          </section>
         </div>
       </div>
     </div>
 
     <!-- ===== Results ===== -->
-    <div class="screen" id="results" hidden>
+    <div class="screen results" id="results" hidden>
       <div class="panel">
-        <h2 class="finish-title">⏱ TIME!</h2>
+        <div class="ptitle">TIME UP</div>
+        <div class="r-big" id="r-big">0</div>
+        <div class="r-sub" id="r-sub">TOTAL SCORE</div>
         <div class="stats" id="r-stats"></div>
         <div class="buttons">
-          <button class="btn primary" id="again-btn" type="button">↺ Go again</button>
+          <button class="btn primary" id="again-btn" type="button">GO AGAIN <span>↺</span></button>
           <button class="btn ghost" id="results-menu-btn" type="button">☰ Modes</button>
           <a class="btn ghost" href="../../">← Hub</a>
         </div>
@@ -112,7 +189,7 @@
     <div class="countdown" id="countdown"></div>
     <div class="toast" id="toast"></div>
     <div class="rotate-hint" id="rotate-hint">📱↻ Turn your phone sideways for the best view</div>
-    <div class="loading" id="loading">Warming up the tyres…</div>
+    <div class="loading" id="loading"><div class="logo"><i>TURBO</i><b>DRIFT</b></div><span>Warming up the tyres…</span></div>
 
     <script type="module" src="./js/main.js"></script>
   </body>

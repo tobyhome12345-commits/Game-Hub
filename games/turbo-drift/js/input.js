@@ -8,12 +8,12 @@
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
-export function createInput({ onPause, onReset, onMute } = {}) {
+export function createInput({ onPause, onReset, onMute, onMap } = {}) {
   const keys = new Set();
   const touch = { left: false, right: false, gas: false, brake: false, hb: false };
   const state = { throttle: 0, brake: 0, steer: 0, handbrake: false };
   let kSteer = 0;
-  const GAME_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+  const GAME_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab']);
 
   addEventListener('keydown', (e) => {
     if (GAME_KEYS.has(e.code)) e.preventDefault();
@@ -22,6 +22,7 @@ export function createInput({ onPause, onReset, onMute } = {}) {
     if (e.code === 'Escape' || e.code === 'KeyP') onPause?.();
     if (e.code === 'KeyR') onReset?.();
     if (e.code === 'KeyM') onMute?.();
+    if (e.code === 'Tab') onMap?.();
   });
   addEventListener('keyup', (e) => keys.delete(e.code));
   addEventListener('blur', () => keys.clear());
@@ -48,6 +49,7 @@ export function createInput({ onPause, onReset, onMute } = {}) {
   // ---------- gamepad ----------
   let padPause = false;
   let padReset = false;
+  let padMap = false;
   function pad() {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const p of pads) {
@@ -61,6 +63,9 @@ export function createInput({ onPause, onReset, onMute } = {}) {
       const y = b(3) > 0.5; // Y / triangle = reset
       if (y && !padReset) onReset?.();
       padReset = y;
+      const back = b(8) > 0.5; // Back / select = map
+      if (back && !padMap) onMap?.();
+      padMap = back;
       return { throttle: b(7), brake: b(6), steer, handbrake: b(0) > 0.5 || b(5) > 0.5 || b(1) > 0.5 };
     }
     return null;

@@ -28,6 +28,17 @@ import { TUNING } from '../core/car.js';
 
 const T = TUNING;
 
+export const GLOWS = [
+  { id: 'cyan', name: 'Cyan', hex: '#22e5ff' },
+  { id: 'pink', name: 'Pink', hex: '#ff3d9a' },
+  { id: 'violet', name: 'Violet', hex: '#a35bff' },
+  { id: 'lime', name: 'Lime', hex: '#7dff3d' },
+  { id: 'amber', name: 'Amber', hex: '#ffaa2b' },
+  { id: 'white', name: 'Ice', hex: '#dfe8ff' },
+  { id: 'red', name: 'Red', hex: '#ff2840' },
+  { id: 'off', name: 'Off', hex: null },
+];
+
 export const PAINTS = [
   { id: 'pearl', name: 'Pearl White', hex: '#e8ebf2' },
   { id: 'black', name: 'Midnight', hex: '#121318' },
@@ -523,11 +534,16 @@ export function createCarView(env, opts = {}) {
   function setPaint(hex) {
     paintMat.color.set(hex);
   }
+  // underglow colour (null = off)
+  function setGlow(hex) {
+    under.visible = !!hex;
+    if (hex) under.material.color.set(hex).multiplyScalar(0.55);
+  }
   function setLights(on) {
     beamMat.uniforms.uOn.value = on ? 1 : 0;
     for (const b of beams) b.visible = on;
     for (const f of headFlares) f.visible = on;
   }
 
-  return { root, body, update, paintMat, setPaint, setLights, beams, flares: [...headFlares, ...tailFlares] };
+  return { root, body, update, paintMat, setPaint, setGlow, setLights, beams, flares: [...headFlares, ...tailFlares] };
 }

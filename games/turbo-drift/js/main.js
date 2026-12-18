@@ -12,20 +12,23 @@ import {
 } from 'three';
 import { createFx } from './render/fx.js';
 import { createAudio } from './audio.js';
-import { TRACK, heightAt } from './core/track.js';
+import { TRACK, heightAt, whereIs } from './core/track.js';
 import { createSim, stepSim, resetCar, restart, STEP } from './core/sim.js';
 import { HANDLING } from './core/car.js';
 import { createWorld } from './render/world.js';
 import { createReflection } from './render/reflect.js';
-import { createCarView, PAINTS } from './render/car.js';
-import { createChaseCam } from './camera.js';
+import { createCarView, PAINTS, GLOWS } from './render/car.js';
+import { createMarker } from './render/marker.js';
+import { createChaseCam, CAM } from './camera.js';
 import { createInput } from './input.js';
 import { createHud } from './hud.js';
 import { createCityEnv } from './render/env.js';
 import { createDrift, stepDrift, resetDrift, bank, bankProgress } from './core/drift.js';
 import { MODES, MODE_LIST } from './core/modes.js';
 import { wallGap } from './core/collide.js';
-import { fmtPts, fmtTime } from './hud.js';
+import { fmtPts, fmtTime, fmtDist } from './hud.js';
+import { createMaps } from './ui/map.js';
+import { loadSettings, change, buildPanel } from './ui/settings.js';
 
 const $ = (id) => document.getElementById(id);
 const TEST = new URLSearchParams(location.search).has('test');
@@ -49,12 +52,17 @@ const store = {
     }
   },
 };
-const settings = {
-  quality: store.get('quality', matchMedia('(pointer: coarse)').matches ? 'low' : 'medium'),
-  handling: store.get('handling', 'arcade'),
-  sound: store.get('sound', true),
-  paint: store.get('paint', PAINTS[0].hex),
-};
+// graphics + display + game options (see ui/settings.js); paint + underglow are saved on their own
+const savedGfx = store.get('gfx', null);
+const settings = loadSettings(savedGfx, store.get('quality', null), matchMedia('(pointer: coarse)').matches);
+if (!savedGfx) {
+  settings.handling = store.get('handling', 'arcade');
+  settings.sound = store.get('sound', true);
+}
+const paint = { hex: store.get('paint', PAINTS[0].hex), glow: store.get('glow', GLOWS[0].hex) };
+function saveSettings() {
+  store.set('gfx', settings);
+}
 
 // ---------- renderer / scene ----------
 const canvas = $('game');
@@ -72,55 +80,83 @@ function resize() {
   camera.updateProjectionMatrix();
   composer?.setSize(innerWidth, innerHeight);
   fx?.setScale(innerHeight * renderer.getPixelRatio());
+  viewOffset = null;
 }
+let viewOffset = null;
 addEventListener('resize', resize);
 
-const QUALITY = {
-  // drops = rain streaks, beams = lamp light cones, mirror = wet-road reflection resolution (0 = off)
-  low: { ratio: Math.min(devicePixelRatio, 1) * 0.75, far: 420, drops: 2000, beams: false, mirror: 0 },
-  medium: { ratio: Math.min(devicePixelRatio, 1.25), far: 650, drops: 5000, beams: true, mirror: 0 },
-  high: { ratio: Math.min(devicePixelRatio, 1.5), far: 850, drops: 9000, beams: true, mirror: 0.5 },
-};
-let bloomLoading = false;
 let world = null;
 let refl = null;
 let lensPass = null;
-async function applyQuality() {
-  const q = QUALITY[settings.quality] || QUALITY.medium;
-  renderer.setPixelRatio(q.ratio);
+let postKey = '';
+let postMods = null;
+let hud = null;
+let audio = null;
+// render scale: values ≥ 1 are capped at the screen's own pixel density
+function pixelRatio() {
+  const dpr = devicePixelRatio || 1;
+  return settings.res >= 1 ? Math.min(dpr, settings.res) : settings.res * Math.min(dpr, 1);
+}
+function applyGraphics() {
+  renderer.setPixelRatio(pixelRatio());
   resize();
-  world.setFar(q.far);
-  world.setEffects({ drops: q.drops, beams: q.beams });
-  refl.setOn(q.mirror > 0, q.mirror);
+  world.setFar(settings.far);
+  world.setEffects({ drops: settings.drops, beams: settings.beams });
+  world.setRain(settings.rain);
+  world.storm.on = settings.lightning && settings.rain > 0;
+  audio?.setRain(settings.rain);
+  refl.setOn(settings.mirror > 0, settings.mirror);
   // the car + particles use three's fog: keep it matched to the city's
   scene.fog.near = world.fogNear;
   scene.fog.far = world.fogFar;
-  // High: neon glow (bloom), loaded only when picked
-  if (settings.quality === 'high' && !composer && !bloomLoading) {
-    bloomLoading = true;
-    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { ShaderPass }, { LensShader }] = await Promise.all([
-      import('three/addons/postprocessing/EffectComposer.js'),
-      import('three/addons/postprocessing/RenderPass.js'),
-      import('three/addons/postprocessing/UnrealBloomPass.js'),
-      import('three/addons/postprocessing/OutputPass.js'),
-      import('three/addons/postprocessing/ShaderPass.js'),
-      import('./render/post.js'),
-    ]);
-    bloomLoading = false;
-    if (settings.quality !== 'high') return;
-    composer = new EffectComposer(renderer);
-    composer.addPass(new RenderPass(scene, camera));
-    composer.addPass(new UnrealBloomPass(new Vector2(innerWidth / 2, innerHeight / 2), 0.6, 0.5, 0.82));
-    lensPass = new ShaderPass(LensShader);
-    composer.addPass(lensPass);
-    composer.addPass(new OutputPass());
-    composer.setPixelRatio(q.ratio);
-    composer.setSize(innerWidth, innerHeight);
-  } else if (settings.quality !== 'high' && composer) {
-    composer.dispose();
+  fx?.setQuality(settings.particles);
+  CAM.fov = settings.fov;
+  CAM.fovFast = settings.fov + 18;
+  CAM.shake = settings.shake ? 1 : 0;
+  if (hud) {
+    hud.setUnits(settings.units);
+    hud.el.fps.hidden = !settings.fps;
+  }
+  setupPost();
+}
+// bloom (neon glow) and/or lens effects → post-processing, loaded only when picked
+async function setupPost() {
+  const key = `${settings.bloom}|${settings.lens}`;
+  if (!settings.bloom && !settings.lens) {
+    composer?.dispose();
     composer = null;
     lensPass = null;
+    postKey = '';
+    return;
   }
+  if (composer && postKey === key) {
+    composer.setPixelRatio(pixelRatio());
+    composer.setSize(innerWidth, innerHeight);
+    return;
+  }
+  postMods ||= Promise.all([
+    import('three/addons/postprocessing/EffectComposer.js'),
+    import('three/addons/postprocessing/RenderPass.js'),
+    import('three/addons/postprocessing/UnrealBloomPass.js'),
+    import('three/addons/postprocessing/OutputPass.js'),
+    import('three/addons/postprocessing/ShaderPass.js'),
+    import('./render/post.js'),
+  ]);
+  const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { ShaderPass }, { LensShader }] = await postMods;
+  if (`${settings.bloom}|${settings.lens}` !== key || (composer && postKey === key)) return; // changed while loading
+  composer?.dispose();
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  if (settings.bloom) composer.addPass(new UnrealBloomPass(new Vector2(innerWidth / 2, innerHeight / 2), 0.6, 0.5, 0.82));
+  lensPass = null;
+  if (settings.lens) {
+    lensPass = new ShaderPass(LensShader);
+    composer.addPass(lensPass);
+  }
+  composer.addPass(new OutputPass());
+  composer.setPixelRatio(pixelRatio());
+  composer.setSize(innerWidth, innerHeight);
+  postKey = key;
 }
 const env = createCityEnv(renderer);
 const hemi = new HemisphereLight('#bdbbe6', '#1a1030', 1.1);
@@ -135,9 +171,11 @@ const car = sim.car;
 world = createWorld(scene, TRACK, sim.props);
 refl = createReflection(renderer, world.U);
 refl.skip(world.rain.mesh, world.beams.mesh);
-applyQuality();
-const carView = createCarView(env, { U: world.U, paint: settings.paint });
+const carView = createCarView(env, { U: world.U, paint: paint.hex });
+carView.setGlow(paint.glow);
 scene.add(carView.root);
+const marker = createMarker();
+scene.add(marker.mesh);
 refl.skip(...carView.beams);
 // the car is lit by the 2 nearest street lamps (2 pooled lights, always in the scene → no shader rebuilds)
 const lampLights = [0, 1].map(() => {
@@ -148,14 +186,16 @@ const lampLights = [0, 1].map(() => {
 const skyBase = new Color('#bdbbe6');
 const tint = new Color();
 const cam = createChaseCam(camera, TRACK);
-fx = createFx(scene, settings.quality);
+fx = createFx(scene, settings.particles);
 if (TEST) window.__fx = fx;
 fx.setScale(innerHeight * renderer.getPixelRatio());
-const audio = createAudio();
+audio = createAudio();
 audio.setOn(settings.sound);
 world.storm.thunder = (delay) => audio.thunder(delay);
-const hud = createHud();
-const input = createInput({ onPause: togglePause, onReset: manualReset, onMute: toggleSound });
+hud = createHud();
+const maps = createMaps(TRACK);
+const input = createInput({ onPause: togglePause, onReset: manualReset, onMute: toggleSound, onMap: toggleMap });
+applyGraphics();
 
 const game = { state: 'loading', paused: false, acc: 0, mode: MODES[store.get('mode', 'free')] ? store.get('mode', 'free') : 'free', count: 0, timeLeft: 0, flash: 0, flashKind: '' };
 const D = createDrift();
@@ -168,7 +208,10 @@ const frameHit = { scrape: 0, impact: 0, x: 0, z: 0, nx: 0, nz: 0 };
 // ---------- menus ----------
 const screens = ['menu', 'pause', 'results'];
 function show(id) {
-  for (const s of screens) $(s).hidden = s !== id;
+  for (const sc of screens) $(sc).hidden = sc !== id;
+  // the settings panel lives in whichever screen is open
+  if (id === 'menu') $('menu-settings').appendChild(setBox);
+  if (id === 'pause') $('pause-settings').appendChild(setBox);
   $('hud').hidden = id !== null && id !== 'pause' ? true : game.state !== 'drive';
   updateTouch();
 }
@@ -178,35 +221,65 @@ function updateTouch() {
 }
 input.onModeChange = updateTouch;
 
-function seg(id, options, current, onPick) {
-  const box = $(id);
+// tabs: <nav data-tab> buttons switch the <section data-tab> next to them
+function tabs(navId, onTab) {
+  const nav = $(navId);
+  const root = nav.parentElement;
+  const pick = (id) => {
+    for (const b of nav.children) b.classList.toggle('on', b.dataset.tab === id);
+    for (const sec of root.querySelectorAll('section.tab')) sec.hidden = sec.dataset.tab !== id;
+    onTab?.(id);
+  };
+  for (const b of nav.children) b.addEventListener('click', () => pick(b.dataset.tab));
+  return pick;
+}
+const menuTab = tabs('menu-tabs', (id) => (game.menuTab = id));
+const pauseTab = tabs('pause-tabs');
+
+// the settings panel (built once, moved between the menu and pause screens)
+const setBox = document.createElement('div');
+const setPanel = buildPanel(setBox, settings, (key, value) => {
+  if (key === 'handling') {
+    if (!HANDLING[value]) return;
+    car.handling = value;
+    car.H = HANDLING[value];
+  }
+  change(settings, key, value);
+  if (key === 'sound') audio.setOn(value);
+  saveSettings();
+  setPanel.refresh();
+  if (key !== 'handling' && key !== 'sound') applyGraphics();
+});
+
+// garage: paint + underglow
+function swatches(boxId, list, current, onPick) {
+  const box = $(boxId);
   box.innerHTML = '';
-  for (const o of options) {
+  for (const p of list) {
     const b = document.createElement('button');
     b.type = 'button';
-    b.textContent = o.label;
-    b.disabled = !!o.disabled;
-    if (o.title) b.title = o.title;
-    b.classList.toggle('on', o.id === current());
+    b.className = 'swatch' + (p.hex === current() ? ' on' : '');
+    b.innerHTML = `<i style="background:${p.hex || 'repeating-linear-gradient(45deg,#222 0 4px,#333 4px 8px)'}"></i>${p.name}`;
     b.addEventListener('click', () => {
-      onPick(o.id);
+      onPick(p);
       for (const c of box.children) c.classList.toggle('on', c === b);
     });
     box.appendChild(b);
   }
 }
-seg('quality-seg', [{ id: 'low', label: 'Low' }, { id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' }], () => settings.quality, (q) => {
-  settings.quality = q;
-  store.set('quality', q);
-  applyQuality();
+const paintName = () => (PAINTS.find((p) => p.hex === paint.hex) || PAINTS[0]).name;
+swatches('paints', PAINTS, () => paint.hex, (p) => {
+  paint.hex = p.hex;
+  carView.setPaint(p.hex);
+  store.set('paint', p.hex);
+  $('showcase-paint').textContent = p.name;
 });
-seg('handling-seg', [{ id: 'arcade', label: 'Arcade' }, { id: 'sim', label: 'Sim (soon)', disabled: true, title: 'Coming in a later update' }], () => settings.handling, (h) => {
-  if (!HANDLING[h]) return;
-  settings.handling = h;
-  store.set('handling', h);
-  car.handling = h;
-  car.H = HANDLING[h];
+swatches('glows', GLOWS, () => paint.glow, (g) => {
+  paint.glow = g.hex;
+  carView.setGlow(g.hex);
+  store.set('glow', g.hex);
 });
+$('showcase-paint').textContent = paintName();
 
 function renderModes() {
   const box = $('modes');
@@ -215,7 +288,7 @@ function renderModes() {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'mode' + (m.id === game.mode ? ' on' : '');
-    b.innerHTML = `<b>${m.icon} ${m.name}</b><small>${m.blurb}</small>`;
+    b.innerHTML = `<b>${m.name.toUpperCase()}</b><small>${m.blurb}</small>`;
     b.addEventListener('click', () => {
       game.mode = m.id;
       store.set('mode', m.id);
@@ -228,6 +301,46 @@ function renderModes() {
   $('bests').innerHTML = `<div><small>${m.bestLabel}</small><strong>${best ? fmtPts(best) : '—'}</strong></div>`;
 }
 renderModes();
+
+// ---------- the city map ----------
+const legend = $('map-legend');
+legend.innerHTML = maps.info.districts.map((d) => `<span><i style="background:${d.color};box-shadow:0 0 6px ${d.color}"></i>${d.name.toUpperCase()}</span>`).join('') + '<span><i style="background:#ffd23f;transform:rotate(45deg)"></i>WAYPOINT</span>';
+maps.state.onWaypoint = (w) => {
+  marker.set(w);
+  hud.el.wp.hidden = !w;
+};
+function toggleMap() {
+  if (maps.isOpen) closeMap();
+  else openMap();
+}
+function openMap() {
+  if (game.state !== 'drive' || maps.isOpen) return;
+  game.mapFromPause = game.paused;
+  game.paused = true;
+  input.reset();
+  for (const sc of screens) $(sc).hidden = true;
+  maps.open(pose);
+  updateTouch();
+}
+function closeMap() {
+  if (!maps.isOpen) return;
+  maps.close();
+  if (game.mapFromPause) show('pause');
+  else {
+    game.paused = false;
+    input.reset();
+    show(null);
+    $('hud').hidden = false;
+  }
+  updateTouch();
+}
+$('mini-wrap').addEventListener('click', () => openMap());
+$('map-btn').addEventListener('click', () => openMap());
+$('map-close').addEventListener('click', () => closeMap());
+$('map-clear').addEventListener('click', () => {
+  maps.setWaypoint(null);
+  maps.open(pose);
+});
 
 $('drive-btn').addEventListener('click', () => {
   audio.start();
@@ -244,11 +357,6 @@ $('menu-btn').addEventListener('click', () => toMenu());
 $('again-btn').addEventListener('click', () => startDrive());
 $('results-menu-btn').addEventListener('click', () => toMenu());
 $('pause-btn').addEventListener('click', () => togglePause());
-$('sound-btn').addEventListener('click', () => toggleSound());
-function soundLabel() {
-  $('sound-btn').textContent = settings.sound ? '🔊 Sound: on' : '🔇 Sound: off';
-}
-soundLabel();
 
 let toastT = 0;
 function toast(text, secs = 2) {
@@ -274,16 +382,20 @@ function startDrive() {
   game.timeLeft = m.time;
   game.flash = 0;
   hud.el.mode.textContent = m.name.toUpperCase();
+  hud.el.objText.textContent = m.time ? 'Bank as many drift points as you can before time runs out' : 'Cruise Neon Bay · chain drifts for points';
+  hud.el.bestLabel.textContent = m.bestLabel.toUpperCase();
+  hud.el.best.textContent = bests[m.id] ? fmtPts(bests[m.id]) : '—';
   hud.el.timer.hidden = !m.time;
-  hud.el.totalChip.hidden = false;
   show(null);
   $('hud').hidden = false;
   updateTouch();
 }
 function toMenu() {
+  maps.close();
   game.state = 'menu';
   game.paused = false;
   renderModes();
+  menuTab('drive');
   show('menu');
 }
 function finish() {
@@ -297,18 +409,21 @@ function finish() {
     bests[m.id] = score;
     store.set('bests', bests);
   }
-  const best = (k) => (k === m.best && isNew ? '<em class="new">NEW BEST!</em>' : '');
+  const best = (k) => (k === m.best && isNew ? '<em class="new">NEW BEST</em>' : '');
+  $('r-big').textContent = fmtPts(D.total);
+  $('r-sub').innerHTML = m.best === 'total' && isNew ? 'TOTAL SCORE · <em>NEW BEST!</em>' : `TOTAL SCORE · BEST ${fmtPts(bests[m.id] || 0)}`;
   $('r-stats').innerHTML = `
-    <div><small>Score</small><strong>${fmtPts(D.total)}</strong>${best('total')}</div>
     <div><small>Best drift</small><strong>${fmtPts(D.best)}</strong>${best('best')}</div>
-    <div><small>Longest slide</small><strong>${D.longest.toFixed(1)} s</strong></div>
+    <div><small>Longest</small><strong>${D.longest.toFixed(1)}s</strong></div>
     <div><small>Top combo</small><strong>×${D.maxMult}</strong></div>`;
   show('results');
 }
 function togglePause() {
   if (game.state !== 'drive') return;
+  if (maps.isOpen) return closeMap();
   game.paused = !game.paused;
   input.reset();
+  if (game.paused) pauseTab('game');
   show(game.paused ? 'pause' : null);
   $('hud').hidden = false;
   updateTouch();
@@ -331,7 +446,9 @@ function toggleSound() {
   settings.sound = !settings.sound;
   store.set('sound', settings.sound);
   audio.setOn(settings.sound);
-  soundLabel();
+  saveSettings();
+  setPanel.refresh();
+  toast(settings.sound ? 'Sound on' : 'Sound off', 1.2);
 }
 function syncPose() {
   prev.x = pose.x = car.x;
@@ -380,6 +497,7 @@ function handleDrift() {
       if (game.mode === 'free' && e.pts > (bests.free || 0)) {
         bests.free = e.pts;
         store.set('bests', bests);
+        hud.el.best.textContent = fmtPts(e.pts);
         hud.popup('NEW BEST DRIFT!', '#ffd23f');
       }
     } else if (e.type === 'fail') {
@@ -428,6 +546,8 @@ function tick(dt) {
   }
 }
 const carLight = [0, 0, 0];
+const menuCam = { d: 8.6, y: 2.6 };
+let whereT = 0;
 function draw(dt) {
   const a = game.state === 'drive' ? Math.min(1, game.acc / STEP) : 1;
   pose.x = prev.x + (car.x - prev.x) * a;
@@ -439,12 +559,23 @@ function draw(dt) {
   if (driving) audio.update(car, dt, frameHit.scrape);
   else audio.quiet();
   frameHit.scrape = frameHit.impact = 0;
-  if (game.state === 'menu' || game.state === 'loading') {
-    // slow orbit round the car on the menu
+  const onMenu = game.state === 'menu' || game.state === 'loading';
+  if (onMenu) {
+    // slow orbit round the car on the menu (closer in the garage)
     const t = performance.now() / 1000;
-    camera.position.set(pose.x + Math.sin(t * 0.15) * 9, 3.2, pose.z + Math.cos(t * 0.15) * 9);
-    camera.lookAt(pose.x, 0.8, pose.z);
+    const garage = game.menuTab === 'garage';
+    menuCam.d += ((garage ? 6.2 : 8.6) - menuCam.d) * Math.min(1, dt * 2.5);
+    menuCam.y += ((garage ? 1.5 : 2.6) - menuCam.y) * Math.min(1, dt * 2.5);
+    camera.position.set(pose.x + Math.sin(t * 0.15) * menuCam.d, menuCam.y, pose.z + Math.cos(t * 0.15) * menuCam.d);
+    camera.lookAt(pose.x, 0.7, pose.z);
   } else cam.update(car, pose, dt);
+  // on wide screens the menu sits on the left, so shift the picture right
+  const shift = onMenu && innerWidth > 760 ? Math.round(-innerWidth * 0.17) : 0;
+  if (shift !== viewOffset) {
+    viewOffset = shift;
+    if (shift) camera.setViewOffset(innerWidth, innerHeight, shift, 0, innerWidth, innerHeight);
+    else camera.clearViewOffset();
+  }
   if (TEST && game.view) {
     // test hook: look at the car from any angle
     const [yaw, dist, hgt] = game.view;
@@ -472,6 +603,7 @@ function draw(dt) {
     } else L.intensity = 0;
   }
   moon.intensity = 0.8 + world.U.uFlash.value * 6;
+  marker.update(dt, camera.position);
   fx.setLight(carLight, world.U.uWet.value);
   if (game.state === 'drive') drawHud(dt);
   refl.render(scene, camera);
@@ -482,7 +614,24 @@ function draw(dt) {
 
 function drawHud(dt) {
   hud.dash(car);
+  hud.fps(dt);
   const el = hud.el;
+  maps.drawMini(pose, car.speed, dt);
+  whereT -= dt;
+  if (whereT <= 0) {
+    whereT = 0.25;
+    hud.where(whereIs(TRACK, pose.x, pose.z));
+  }
+  const wp = maps.state.waypoint;
+  if (wp) {
+    const d = Math.hypot(wp.x - pose.x, wp.z - pose.z);
+    el.wpDist.textContent = fmtDist(d, settings.units);
+    if (d < 18) {
+      maps.setWaypoint(null);
+      toast('Waypoint reached');
+      audio.sfx.close();
+    }
+  }
   // countdown
   const cd = $('countdown');
   const n = Math.ceil(game.count - 0.4);
@@ -560,9 +709,22 @@ if (TEST) {
       carView.setPaint(hex);
     },
     quality(q) {
-      settings.quality = q;
-      applyQuality();
+      change(settings, 'preset', q);
+      setPanel.refresh();
+      applyGraphics();
     },
+    set(key, value) {
+      change(settings, key, value);
+      setPanel.refresh();
+      applyGraphics();
+    },
+    settings,
+    maps,
+    map: (on = true) => (on ? openMap() : closeMap()),
+    waypoint: (x, z) => maps.setWaypoint(x == null ? null : { x, z }),
+    menuTab: (id) => menuTab(id),
+    pauseTab: (id) => pauseTab(id),
+    togglePause: () => togglePause(),
     ready: () => game.state !== 'loading',
     drift: D,
     mode: (m) => {
