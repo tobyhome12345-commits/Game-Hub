@@ -33,6 +33,15 @@ export function createAudio() {
     return s;
   }
   let noise = null;
+  let rain = null;
+  let rainK = 1;
+  function setRain(k) {
+    rainK = k;
+    if (!rain) return;
+    const t = ctx.currentTime;
+    rain.r1g.gain.setTargetAtTime(0.045 * k, t, 0.5);
+    rain.r2g.gain.setTargetAtTime(0.05 * k, t, 0.5);
+  }
 
   function start() {
     if (ctx) {
@@ -104,6 +113,31 @@ export function createAudio() {
     scg.gain.value = 0;
     sc.connect(scf).connect(scg).connect(master);
     eng = { filt, g, o1, o2, o3, tw, twg, sqg, bp1, bp2, scg };
+
+    // ---- rain: a hiss (drops) + a soft roar (on roofs and cars) ----
+    const r1 = ctx.createBiquadFilter();
+    r1.type = 'bandpass';
+    r1.frequency.value = 3600;
+    r1.Q.value = 0.4;
+    const r1g = ctx.createGain();
+    r1g.gain.value = 0;
+    loopNoise().connect(r1).connect(r1g).connect(master);
+    const r2 = ctx.createBiquadFilter();
+    r2.type = 'lowpass';
+    r2.frequency.value = 700;
+    const r2g = ctx.createGain();
+    r2g.gain.value = 0;
+    loopNoise().connect(r2).connect(r2g).connect(master);
+    // tyres on a wet road: a hiss that grows with speed
+    const wf = ctx.createBiquadFilter();
+    wf.type = 'bandpass';
+    wf.frequency.value = 1800;
+    wf.Q.value = 0.6;
+    const wg = ctx.createGain();
+    wg.gain.value = 0;
+    loopNoise().connect(wf).connect(wg).connect(master);
+    rain = { r1g, r2g, wf, wg };
+    setRain(rainK);
   }
 
   function update(c, dt, scrape = 0) {
@@ -134,6 +168,20 @@ export function createAudio() {
     eng.bp1.frequency.setTargetAtTime(1300 + sk * 500 + Math.sin(t * 13) * 60, t, 0.05);
     eng.bp2.frequency.setTargetAtTime(2300 + sk * 700, t, 0.05);
     eng.scg.gain.setTargetAtTime(clamp(scrape / 15, 0, 1) * 0.18, t, 0.04);
+    if (rain) {
+      const v = clamp(c.speed / 45, 0, 1);
+      rain.wg.gain.setTargetAtTime(v * v * 0.07 * (0.3 + 0.7 * rainK), t, 0.1);
+      rain.wf.frequency.setTargetAtTime(1200 + v * 1600, t, 0.1);
+    }
+  }
+  // a lightning strike `delay` s ago (sound travels slower than light): crack + long rumble
+  function thunder(delay = 2) {
+    if (!ctx || !on) return;
+    const near = clamp(1.4 - delay / 3, 0.3, 1);
+    burst({ freq: 2200, q: 0.5, type: 'highpass', gain: 0.12 * near * near, len: 0.35, at: delay });
+    burst({ freq: 140, q: 0.7, gain: 0.55 * near, len: 3.6 + Math.random() * 1.5, at: delay + 0.05 });
+    burst({ freq: 320, q: 0.9, gain: 0.25 * near, len: 1.6, at: delay + 0.35 + Math.random() * 0.4 });
+    burst({ freq: 90, q: 0.6, gain: 0.4 * near, len: 4.5, at: delay + 0.9 + Math.random() * 0.6 });
   }
 
   function burst({ freq = 200, q = 1, type = 'lowpass', gain = 0.3, len = 0.25, at = 0 }) {
@@ -141,6 +189,7 @@ export function createAudio() {
     const t = ctx.currentTime + at;
     const s = ctx.createBufferSource();
     s.buffer = noise;
+    s.loop = true; // long rumbles outlast the 2 s noise buffer
     const f = ctx.createBiquadFilter();
     f.type = type;
     f.frequency.value = freq;
@@ -215,6 +264,7 @@ export function createAudio() {
     eng.sqg.gain.setTargetAtTime(0, t, 0.05);
     eng.scg.gain.setTargetAtTime(0, t, 0.05);
     eng.twg.gain.setTargetAtTime(0, t, 0.05);
+    rain?.wg.gain.setTargetAtTime(0, t, 0.1);
   }
-  return { start, update, sfx, setOn, quiet };
+  return { start, update, sfx, setOn, quiet, setRain, thunder };
 }

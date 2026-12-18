@@ -8,6 +8,7 @@
 //  Trees, lamps, bins… are NOT here: they're instanced (props.js).
 // =============================================================
 
+import { lampColor } from './beams.js';
 import { Group, Mesh, PlaneGeometry, BufferAttribute, IcosahedronGeometry } from 'three';
 import { makeBuilder, O, ST, rgb } from './geo.js';
 import { worldMaterial } from './worldMat.js';
@@ -457,8 +458,7 @@ export function buildCity(track, U) {
         lampHeads.push(p.x, 15, p.z, 0.9, 0.95, 1);
       } else {
         // a bright pool under the head + a wide soft fill across the road
-        const warm = ((Math.floor(p.x / 140) * 7 + Math.floor(p.z / 140) * 13) & 3) === 0; // some streets have sodium lamps
-        const lc = warm ? '#ffcf94' : '#eef0ff';
+        const lc = lampColor(p); // some streets have warm sodium lamps
         light(p.x + ox * 2.2, p.z + oz * 2.2, 13, lc, 2.2, 2.2, 1);
         light(p.x + ox * 5, p.z + oz * 5, 24, lc, 0.14);
         lampHeads.push(p.x + ox * 2.2, 7.7, p.z + oz * 2.2, 0.95, 0.95, 1);

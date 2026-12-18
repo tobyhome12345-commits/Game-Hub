@@ -16,6 +16,7 @@ import { TRACK, heightAt } from './core/track.js';
 import { createSim, stepSim, resetCar, restart, STEP } from './core/sim.js';
 import { HANDLING } from './core/car.js';
 import { createWorld } from './render/world.js';
+import { createReflection } from './render/reflect.js';
 import { createCarView } from './render/car.js';
 import { createChaseCam } from './camera.js';
 import { createInput } from './input.js';
@@ -74,39 +75,50 @@ function resize() {
 addEventListener('resize', resize);
 
 const QUALITY = {
-  low: { ratio: Math.min(devicePixelRatio, 1) * 0.75, far: 420 },
-  medium: { ratio: Math.min(devicePixelRatio, 1.25), far: 650 },
-  high: { ratio: Math.min(devicePixelRatio, 1.5), far: 850 },
+  // drops = rain streaks, beams = lamp light cones, mirror = wet-road reflection resolution (0 = off)
+  low: { ratio: Math.min(devicePixelRatio, 1) * 0.75, far: 420, drops: 2000, beams: false, mirror: 0 },
+  medium: { ratio: Math.min(devicePixelRatio, 1.25), far: 650, drops: 5000, beams: true, mirror: 0 },
+  high: { ratio: Math.min(devicePixelRatio, 1.5), far: 850, drops: 9000, beams: true, mirror: 0.5 },
 };
 let bloomLoading = false;
 let world = null;
+let refl = null;
+let lensPass = null;
 async function applyQuality() {
   const q = QUALITY[settings.quality] || QUALITY.medium;
   renderer.setPixelRatio(q.ratio);
   resize();
-  world?.setFar(q.far);
-  scene.fog.near = Math.min(90, q.far * 0.12);
-  scene.fog.far = q.far;
+  world.setFar(q.far);
+  world.setEffects({ drops: q.drops, beams: q.beams });
+  refl.setOn(q.mirror > 0, q.mirror);
+  // the car + particles use three's fog: keep it matched to the city's
+  scene.fog.near = world.fogNear;
+  scene.fog.far = world.fogFar;
   // High: neon glow (bloom), loaded only when picked
   if (settings.quality === 'high' && !composer && !bloomLoading) {
     bloomLoading = true;
-    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
+    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { ShaderPass }, { LensShader }] = await Promise.all([
       import('three/addons/postprocessing/EffectComposer.js'),
       import('three/addons/postprocessing/RenderPass.js'),
       import('three/addons/postprocessing/UnrealBloomPass.js'),
       import('three/addons/postprocessing/OutputPass.js'),
+      import('three/addons/postprocessing/ShaderPass.js'),
+      import('./render/post.js'),
     ]);
     bloomLoading = false;
     if (settings.quality !== 'high') return;
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
     composer.addPass(new UnrealBloomPass(new Vector2(innerWidth / 2, innerHeight / 2), 0.6, 0.5, 0.82));
+    lensPass = new ShaderPass(LensShader);
+    composer.addPass(lensPass);
     composer.addPass(new OutputPass());
     composer.setPixelRatio(q.ratio);
     composer.setSize(innerWidth, innerHeight);
   } else if (settings.quality !== 'high' && composer) {
     composer.dispose();
     composer = null;
+    lensPass = null;
   }
 }
 const env = createNeonEnv(renderer);
@@ -120,6 +132,8 @@ scene.add(moon);
 const sim = createSim(TRACK, { handling: settings.handling });
 const car = sim.car;
 world = createWorld(scene, TRACK, sim.props);
+refl = createReflection(renderer, world.U);
+refl.skip(world.rain.mesh, world.beams.mesh);
 applyQuality();
 const carView = createCarView(env);
 scene.add(carView.root);
@@ -129,6 +143,7 @@ if (TEST) window.__fx = fx;
 fx.setScale(innerHeight * renderer.getPixelRatio());
 const audio = createAudio();
 audio.setOn(settings.sound);
+world.storm.thunder = (delay) => audio.thunder(delay);
 const hud = createHud();
 const input = createInput({ onPause: togglePause, onReset: manualReset, onMute: toggleSound });
 
@@ -427,7 +442,10 @@ function draw(dt) {
   world.lightAt(pose.x, pose.z, carLight);
   hemi.intensity = 0.55 + Math.min(1.6, (carLight[0] + carLight[1] + carLight[2]) * 0.35) + world.U.uFlash.value * 2;
   moon.intensity = 0.8 + world.U.uFlash.value * 6;
+  fx.setLight(carLight, world.U.uWet.value);
   if (game.state === 'drive') drawHud(dt);
+  refl.render(scene, camera);
+  if (lensPass) lensPass.uniforms.uTime.value = world.U.uTime.value;
   if (composer) composer.render();
   else renderer.render(scene, camera);
 }

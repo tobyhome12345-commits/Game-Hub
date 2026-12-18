@@ -45,6 +45,8 @@ export function sharedUniforms() {
     uReflMat: { value: new Matrix4() },
     uRes: { value: new Vector2(1, 1) },
     uRain: { value: 1 },
+    uClip: { value: -1e9 }, // the mirror pass cuts away everything below the road
+    uMirror: { value: 1 }, // how strong the mirror pass shows (vs. light-map streaks)
   };
 }
 
@@ -113,6 +115,8 @@ uniform sampler2D uRefl;
 uniform float uReflOn;
 uniform mat4 uReflMat;
 uniform float uRain;
+uniform float uClip;
+uniform float uMirror;
 varying vec3 vW;
 varying vec3 vN;
 varying vec4 vCol;
@@ -161,7 +165,30 @@ vec3 cityLight(vec3 P, vec3 N){
   return lm * hf * mix(.55, 1., max(N.y, 0.));
 }
 
+// rain landing in puddles: little rings that spread and fade.
+// Returns a tilt for the surface (pushes reflections around) + .z = ring brightness
+vec3 rainRings(vec2 p, float t){
+  vec3 g = vec3(0.);
+  for (int L = 0; L < 2; L++){
+    float sc = L == 0 ? 1.6 : 2.5;
+    vec2 q = p * sc + float(L) * 7.31;
+    vec2 c = floor(q);
+    vec2 f = fract(q) - .5;
+    float h = h21(c + float(L) * 3.1);
+    vec2 o = (vec2(h21(c + 1.7), h21(c + 4.1)) - .5) * .36;
+    float ph = fract(t * (.9 + h * .7) + h);
+    vec2 d = f - o;
+    float r = length(d);
+    float x = (r - ph * .4) * 26.;
+    float e = exp(-x * x) * (1. - ph) * (1. - ph);
+    g.xy += d / max(r, 1e-3) * (-x) * e;
+    g.z += e;
+  }
+  return g;
+}
+
 void main(){
+  if (vW.y < uClip) discard;
   int st = int(vS.x + .5);
   float seed = floor(vS.y + .5) / 255.;
   float em = floor(vS.z + .5) / 16.;
@@ -371,9 +398,11 @@ void main(){
     col *= 1. - wk * .45;
     // rain ripples wobble everything that reflects
     vec2 rip = vec2(noise(vW.xz * 2.3 + uTime * 1.7), noise(vW.xz * 2.3 - uTime * 1.3)) - .5;
-    rip *= uRain;
     vec2 toCam = cameraPosition.xz - vW.xz;
     float dc = length(toCam);
+    vec3 rings = vec3(0.);
+    if (dc < 40. && uRain > .01) rings = rainRings(vW.xz, uTime) * (1. - smoothstep(18., 40., dc)) * uRain;
+    rip = (rip * .6 + rings.xy * .5) * uRain;
     vec2 dir = toCam / max(dc, .01);
     vec3 streak = vec3(0.);
     // a lamp's mirror image lands on the road BETWEEN you and the lamp: this
@@ -387,11 +416,12 @@ void main(){
     vec3 refl = skyCol(reflect(-V, N)) * .16 * fres;
     if (uReflOn > .5) {
       vec4 rp = uReflMat * vec4(vW, 1.);
-      vec2 ruv = rp.xy / rp.w + rip * .035 * wk;
-      vec3 m = texture2D(uRefl, ruv).rgb;
-      refl = m * (.22 + fres * .8);
+      vec2 ruv = clamp(rp.xy / rp.w + rip * .03 * wk, .001, .999);
+      vec3 m = texture2D(uRefl, ruv, 1.2 - wk).rgb; // dry-ish ground = blurrier
+      refl = mix(refl, m * (.12 + fres * .62), uMirror);
+      streak *= 1. - .45 * uMirror;
     }
-    col += refl * wk + streak;
+    col += refl * wk + streak + rings.z * (skyCol(vec3(0., 1., 0.)) * .25 + lmAt(vW.xz) * .06) * wk;
   }
 
   // ---- fog ----

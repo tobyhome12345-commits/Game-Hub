@@ -101,9 +101,15 @@ export function createFx(scene, quality = 'medium') {
   const nSmoke = quality === 'low' ? 160 : quality === 'high' ? 520 : 340;
   const smoke = pool(nSmoke, pointsMaterial({ additive: false, color: '#cbc4ea' }));
   const sparks = pool(220, pointsMaterial({ additive: true, color: '#ffc46b' }));
+  // wet-road spray: a fine mist kicked up behind the tyres
+  const spray = pool(quality === 'low' ? 120 : quality === 'high' ? 420 : 260, pointsMaterial({ additive: false, color: '#aab2cc' }));
   smoke.pts.renderOrder = 2;
+  spray.pts.renderOrder = 2;
   sparks.pts.renderOrder = 3;
-  scene.add(smoke.pts, sparks.pts);
+  scene.add(smoke.pts, spray.pts, sparks.pts);
+  let wet = 1;
+  const baseSmoke = new Color('#cbc4ea');
+  const baseSpray = new Color('#aab2cc');
 
   // ---- skid marks ----
   const QUADS = quality === 'low' ? 900 : 2400;
@@ -147,6 +153,7 @@ export function createFx(scene, quality = 'medium') {
   ];
   const last = WHEELS.map(() => ({ on: false, x: 0, z: 0 }));
   let smokeAcc = 0;
+  let sprayAcc = 0;
 
   function update(c, pose, dt, contact) {
     const sh = Math.sin(pose.h);
@@ -206,6 +213,28 @@ export function createFx(scene, quality = 'medium') {
         a: 0.22 + smokeK * 0.25,
       });
     }
+    // spray: more the faster you go (and the wetter the road)
+    sprayAcc += dt * wet * Math.max(0, c.speed - 4) * (quality === 'low' ? 1.2 : 2.6);
+    while (sprayAcc >= 1) {
+      sprayAcc -= 1;
+      const k = Math.floor(Math.random() * 4);
+      const [lx, lz, isRear] = WHEELS[k];
+      if (!isRear && Math.random() < 0.5) continue;
+      const [wx, wz] = W2(lx * 1.08, lz - 0.45);
+      const sp = Math.min(1, c.speed / 40);
+      spray.spawn({
+        x: wx,
+        y: 0.15,
+        z: wz,
+        vx: c.vx * 0.45 + (Math.random() - 0.5) * 2 + Math.sign(lx) * chh * 0.8,
+        vy: 0.6 + Math.random() * 1.4 * sp,
+        vz: c.vz * 0.45 + (Math.random() - 0.5) * 2 - Math.sign(lx) * sh * 0.8,
+        max: 0.45 + Math.random() * 0.5,
+        s0: 0.35,
+        s1: 1.6 + sp * 1.8,
+        a: 0.1 + sp * 0.12,
+      });
+    }
     // sparks from wall scrapes / hits
     // a scrape sprays a steady stream; a crash throws one big burst
     const stream = contact.scrape > 2.5 ? Math.min(10, contact.scrape * 0.35 * (dt * 60)) : 0;
@@ -238,6 +267,15 @@ export function createFx(scene, quality = 'medium') {
       p.vz *= k;
       p.vy *= Math.exp(-d * 0.6);
     });
+    spray.update(dt, (p, d) => {
+      p.x += p.vx * d;
+      p.y = Math.max(0.05, p.y + p.vy * d);
+      p.z += p.vz * d;
+      const k = Math.exp(-d * 3);
+      p.vx *= k;
+      p.vz *= k;
+      p.vy -= 3 * d;
+    });
     sparks.update(dt, (p, d) => {
       p.vy -= 18 * d;
       p.x += p.vx * d;
@@ -254,6 +292,7 @@ export function createFx(scene, quality = 'medium') {
 
   function clear() {
     smoke.clear();
+    spray.clear();
     sparks.clear();
     skPos.fill(0);
     skA.clearUpdateRanges();
@@ -264,8 +303,17 @@ export function createFx(scene, quality = 'medium') {
   function setScale(h) {
     // point sizes are in "pixels at 1 m" → follow the canvas height
     smoke.pts.material.uniforms.uScale.value = h * 0.5;
+    spray.pts.material.uniforms.uScale.value = h * 0.5;
     sparks.pts.material.uniforms.uScale.value = h * 0.5;
   }
 
-  return { update, clear, setScale, stats: () => ({ smoke: smoke.alive(), sparks: sparks.alive() }) };
+  // the street light around the car tints the smoke + spray; w = how wet the road is
+  function setLight(rgb, w = 1) {
+    wet = w;
+    const L = Math.min(1.6, 0.35 + (rgb[0] + rgb[1] + rgb[2]) * 0.25);
+    smoke.pts.material.uniforms.uColor.value.copy(baseSmoke).multiplyScalar(L);
+    spray.pts.material.uniforms.uColor.value.copy(baseSpray).multiplyScalar(L);
+  }
+
+  return { update, clear, setScale, setLight, stats: () => ({ smoke: smoke.alive(), spray: spray.alive(), sparks: sparks.alive() }) };
 }

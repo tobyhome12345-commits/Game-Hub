@@ -13,6 +13,8 @@ import { buildCity } from './city.js';
 import { makeLightMap, lightAtFactory, LM } from './lightmap.js';
 import { createProps, createLampGlow } from './props.js';
 import { makeSky } from './sky.js';
+import { createRain } from './rain.js';
+import { createBeams } from './beams.js';
 
 export function createWorld(scene, track, simProps) {
   const t0 = performance.now();
@@ -25,18 +27,40 @@ export function createWorld(scene, track, simProps) {
   const props = createProps(track, simProps, U);
   const glow = createLampGlow(city.lampHeads, U);
   const sky = makeSky(U);
-  scene.add(city.group, ...props.meshes, glow, sky);
+  const rain = createRain(U);
+  const beams = createBeams(simProps, U);
+  scene.add(city.group, ...props.meshes, glow, sky, rain.mesh, beams.mesh);
   const lightAt = lightAtFactory(lm);
   const stats = { buildMs: Math.round(performance.now() - t0), tris: city.tris, chunks: city.chunks.length, lights: city.lights.length, signs: city.signs };
 
   // lightning: a random flash every so often (double flicker)
   const storm = { next: 8 + Math.random() * 14, t: -1, on: true, thunder: null };
   let far = 700;
+  let rainK = 1;
+  let rainCount = 5500;
+  function fog() {
+    // rain thickens the haze a little
+    U.uFog.value.set(Math.min(90, far * 0.12) * (1 - rainK * 0.35), far * (1 - rainK * 0.12));
+  }
   function setFar(f) {
     far = f;
-    U.uFog.value.set(Math.min(90, f * 0.12), f);
+    fog();
   }
-  setFar(far);
+  // k: 0 = dry night … 1 = downpour (roads stay damp even when it stops)
+  function setRain(k) {
+    rainK = k;
+    U.uRain.value = k;
+    U.uWet.value = 0.45 + 0.55 * Math.min(1, k * 1.6);
+    rain.setAmount(k, rainCount);
+    fog();
+  }
+  // how many drops / whether lamp beams show (graphics quality)
+  function setEffects({ drops = 5500, beams: b = true } = {}) {
+    rainCount = drops;
+    beams.mesh.visible = b;
+    setRain(rainK);
+  }
+  setRain(1);
 
   function update(dt, camera, car, pose) {
     U.uTime.value += dt;
@@ -64,9 +88,11 @@ export function createWorld(scene, track, simProps) {
       }
     }
     city.update(camera.position, far);
+    rain.update(camera, dt);
+    if (beams.mesh.visible) beams.update(camera.position, dt);
     props.update(camera.position, dt);
     sky.position.copy(camera.position);
     glow.material.uniforms.uScale.value = camera.userData.pxScale || 400;
   }
-  return { U, update, lightAt, setFar, stats, storm, props, city, sky, glow };
+  return { U, update, lightAt, setFar, setRain, setEffects, get fogNear() { return U.uFog.value.x; }, get fogFar() { return U.uFog.value.y; }, stats, storm, props, city, sky, glow, rain, beams };
 }
