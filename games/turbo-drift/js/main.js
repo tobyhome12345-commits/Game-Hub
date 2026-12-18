@@ -103,7 +103,7 @@ function applyGraphics() {
   renderer.setPixelRatio(pixelRatio());
   resize();
   world.setFar(settings.far);
-  world.setEffects({ drops: settings.drops, beams: settings.beams });
+  world.setEffects({ drops: settings.drops, beams: settings.beams, steam: settings.particles !== 'low' });
   world.setRain(settings.rain);
   world.storm.on = settings.lightning && settings.rain > 0;
   audio?.setRain(settings.rain);
@@ -172,7 +172,7 @@ const sim = createSim(TRACK, { handling: settings.handling });
 const car = sim.car;
 world = createWorld(scene, TRACK, sim.props);
 refl = createReflection(renderer, world.U);
-refl.skip(world.rain.mesh, world.splash.mesh, world.beams.mesh);
+refl.skip(world.rain.mesh, world.splash.mesh, world.beams.mesh, world.steam.pts);
 refl.pointSize(world.glow.material.uniforms.uScale);
 refl.onPass = (on) => world.mirrorPass(on, camera.position, settings.mirror < 0.5 ? 300 : settings.mirror < 0.7 ? 420 : 560);
 const carView = createCarView(env, { U: world.U, paint: paint.hex });
@@ -585,10 +585,11 @@ function draw(dt) {
   }
   if (TEST && game.view) {
     // test hook: look at the car from any angle
-    const [yaw, dist, hgt] = game.view;
+    const [yaw, dist, hgt, at] = game.view;
     const a = pose.h + yaw;
     camera.position.set(pose.x + Math.sin(a) * dist, hgt, pose.z + Math.cos(a) * dist);
-    camera.lookAt(pose.x, 0.6, pose.z);
+    if (at) camera.lookAt(at[0], at[1], at[2]);
+    else camera.lookAt(pose.x, 0.6, pose.z);
   }
   carView.root.position.y = heightAt(TRACK, pose.x, pose.z);
   camera.userData.pxScale = innerHeight * renderer.getPixelRatio() * 0.5 / Math.tan((camera.fov * Math.PI) / 360);
@@ -712,8 +713,8 @@ if (TEST) {
       draw(sec);
     },
     draw: () => ({ ...frameInfo }),
-    view(yaw, dist = 6, h = 1.6) {
-      game.view = yaw == null ? null : [yaw, dist, h];
+    view(yaw, dist = 6, h = 1.6, at = null) {
+      game.view = yaw == null ? null : [yaw, dist, h, at];
     },
     paint(hex) {
       carView.setPaint(hex);

@@ -12,6 +12,7 @@ import { lampColor } from './beams.js';
 import { Group, Mesh, PlaneGeometry, BufferAttribute, IcosahedronGeometry } from 'three';
 import { makeBuilder, O, ST, rgb } from './geo.js';
 import { worldMaterial } from './worldMat.js';
+import { vents } from './steam.js';
 import { hSignUv, vSignUv, billboardUv, signColor } from './signs.js';
 import { KERB, SIDEWALK, WALL, quayZ } from '../core/track.js';
 
@@ -179,7 +180,7 @@ export function buildCity(track, U) {
           const mz = f.az + f.dz * (t0 + bw / 2);
           if (!shutter) light(mx + f.nx * 2.5, mz + f.nz * 2.5, 7.5, ic, 0.42 * bright, 2.5, 0.25 * bright);
           // a sign over the window, or an awning
-          const signChance = s.district === 'market' ? 0.6 : 0.32;
+          const signChance = s.district === 'market' ? 0.75 : 0.5;
           if (r() < signChance && bw > 3) {
             const sw = Math.min(bw - 0.8, 3.8);
             const c0 = t0 + (bw - sw) / 2;
@@ -196,6 +197,16 @@ export function buildCity(track, U) {
         }
       });
     }
+    // 1b. a neon trim line above the shop row: street-level colour (and its glow on the pavement)
+    const trimChance = { market: 0.8, downtown: 0.65, midtown: 0.5 }[s.district] || 0;
+    if (s.shops && r() < trimChance) {
+      const tc = NEONS[Math.floor(r() * NEONS.length)];
+      g.box(s.x, s.z, s.hx + 0.07, s.hz + 0.07, shopTop + 0.08, shopTop + 0.24, 0, (i) => (typeof i === 'number' && faceOut(i) ? O(ST.neon, tc, { em: 3.4 }) : null));
+      faces.forEach((f, i) => {
+        if (!faceOut(i)) return;
+        for (let t = 5; t < f.len; t += 12) light(f.ax + f.dx * t + f.nx * 2.2, f.az + f.dz * t + f.nz * 2.2, 8, tc, 0.2, 1.6, 0.3);
+      });
+    }
     // 2. the main body (podium or whole building), roof with a parapet
     const body = (cx, cz, hx, hz, ya, yb, style) => {
       g.box(cx, cz, hx, hz, ya, yb, 0, (i) => (i === 'top' || i === 'bottom' ? null : O(style, tint, { seed })));
@@ -210,6 +221,24 @@ export function buildCity(track, U) {
       g.box(cx, cz, hx + 0.05, hz + 0.05, yb, yb + 0.12, 0, (i) => (i === 'bottom' ? null : O(ST.curb, '#5a5866')));
     };
     body(s.x, s.z, s.hx, s.hz, shopTop, top, s.podium ? ST.office : st);
+    if (st === ST.ware) {
+      // a warm lamp over every loading door (the shader draws a door every 16 m of u, centred at 8)
+      let u0 = 0;
+      faces.forEach((f) => {
+        for (let k = Math.ceil((u0 - 8) / 16); 16 * k + 8 - u0 < f.len; k++) {
+          const t = 16 * k + 8 - u0;
+          if (t < 1 || t > f.len - 1) continue;
+          const P = (tt, y, out) => [f.ax + f.dx * tt + f.nx * out, y, f.az + f.dz * tt + f.nz * out];
+          g.quad(P(t - 0.35, 5.35, 0.12), P(t + 0.35, 5.35, 0.12), P(t + 0.35, 5.6, 0.12), P(t - 0.35, 5.6, 0.12), O(ST.neon, '#ffb060', { em: 5 }));
+          light(f.ax + f.dx * t + f.nx * 3, f.az + f.dz * t + f.nz * 3, 9, '#ffa050', 0.55, 1.2, 0.6);
+        }
+        u0 += f.len;
+      });
+      if (r() < 0.45) {
+        const wc = NEONS[Math.floor(r() * NEONS.length)];
+        g.box(s.x, s.z, s.hx + 0.06, s.hz + 0.06, H - 0.5, H - 0.25, 0, (i) => (typeof i === 'number' ? O(ST.neon, wc, { em: 3 }) : null));
+      }
+    }
     let tx = s.x, tz = s.z, thx = s.hx, thz = s.hz;
     if (s.podium) {
       thx = s.hx - s.podium.inset;
@@ -224,7 +253,7 @@ export function buildCity(track, U) {
     } else if (r() < 0.35) {
       g.box(tx, tz, thx + 0.06, thz + 0.06, H - 0.4, H - 0.15, 0, (i) => (typeof i === 'number' ? O(ST.neon, nc, { em: 2.8 }) : null));
     }
-    if ((s.district === 'market' || s.district === 'downtown') && r() < 0.25) {
+    if (r() < ({ market: 0.35, downtown: 0.55, midtown: 0.2 }[s.district] || 0)) {
       const cc = NEONS[Math.floor(r() * NEONS.length)];
       for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) g.box(tx + sx * thx, tz + sz * thz, 0.14, 0.14, 5.4, H - 0.6, 0, (i) => (typeof i === 'number' ? O(ST.neon, cc, { em: 2.6 }) : null));
     }
@@ -243,6 +272,10 @@ export function buildCity(track, U) {
       g.disc(wx, wz, 1.75, ry + 5, O(ST.roof, '#5a4a40'), 12);
       for (const [lx, lz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) g.box(wx + lx * 1.1, wz + lz * 1.1, 0.08, 0.08, ry, ry + 2.2, 0, (i) => (i === 'bottom' ? null : O(ST.metal, '#4a4a50')));
     }
+    if (H > 40) {
+      // blinking red lights on the roof corners
+      for (const [sx, sz] of [[-1, -1], [1, 1]]) g.box(tx + sx * (thx - 0.4), tz + sz * (thz - 0.4), 0.22, 0.22, H + 0.1, H + 0.5, 0, (i) => (i === 'bottom' ? null : O(ST.neon, '#ff2a3a', { em: 7, pat: 2, seed: Math.floor(r() * 255) })));
+    }
     if (H > 80) {
       const ah = 8 + r() * 18;
       g.box(tx, tz, 0.2, 0.2, H, H + ah, 0, (i) => (i === 'bottom' ? null : O(ST.metal, '#9a9aa8')));
@@ -260,7 +293,7 @@ export function buildCity(track, U) {
       const by1 = by0 + w * 0.5;
       const k = bbN++ % 8;
       const [u0, v0, u1, v1] = billboardUv(k);
-      g.quad(P(t0, by0, -1), P(t0 + w, by0, -1), P(t0 + w, by1, -1), P(t0, by1, -1), O(ST.sign, '#ffffff', { em: 1.8 }), [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
+      g.quad(P(t0, by0, -1), P(t0 + w, by0, -1), P(t0 + w, by1, -1), P(t0, by1, -1), O(ST.sign, '#ffffff', { em: 1.8, pat: 3, seed: Math.floor(r() * 255) }), [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
       g.quad(P(t0 + w, by0, -1.2), P(t0, by0, -1.2), P(t0, by1, -1.2), P(t0 + w, by1, -1.2), O(ST.metal, '#303038'));
       for (const tt of [t0 + w * 0.2, t0 + w * 0.8]) {
         const [px, , pz] = P(tt, 0, -1.6);
@@ -280,14 +313,20 @@ export function buildCity(track, U) {
         const P = (t, y, out) => [f.ax + f.dx * t + f.nx * out, y, f.az + f.dz * t + f.nz * out];
         const k = bbN++ % 8;
         const [u0, v0, u1, v1] = billboardUv(k);
-        g.quad(P(t0, by0, 0.35), P(t0 + w, by0, 0.35), P(t0 + w, by1, 0.35), P(t0, by1, 0.35), O(ST.sign, '#ffffff', { em: 1.6 }), [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
+        g.quad(P(t0, by0, 0.35), P(t0 + w, by0, 0.35), P(t0 + w, by1, 0.35), P(t0, by1, 0.35), O(ST.sign, '#ffffff', { em: 1.6, pat: 3, seed: Math.floor(r() * 255) }), [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
       }
     }
     // 6. vertical blade signs (market / downtown)
-    if ((s.district === 'market' || (s.district === 'downtown' && r() < 0.4) || (s.district === 'midtown' && r() < 0.15)) && H > 14 && outFaces.length && r() < 0.6) {
-      const fi = outFaces[Math.floor(r() * outFaces.length)];
+    const blades = (s.district === 'market' || (s.district === 'downtown' && r() < 0.75) || (s.district === 'midtown' && r() < 0.45)) && H > 12 && outFaces.length && r() < 0.85 ? (r() < 0.35 ? 2 : 1) : 0;
+    let firstEnd = false;
+    let firstFace = 0;
+    for (let bl = 0; bl < blades; bl++) {
+      const fi = bl ? firstFace : outFaces[Math.floor(r() * outFaces.length)];
       const f = faces[fi];
-      const t = r() < 0.5 ? 0.9 : f.len - 0.9;
+      const end = bl ? !firstEnd : r() < 0.5; // a second sign goes on the other end of the same face
+      firstEnd = end;
+      firstFace = fi;
+      const t = end ? 0.9 : f.len - 0.9;
       const by0 = 6 + r() * 2;
       const hh = Math.min(H - by0 - 1, 7 + r() * 6);
       if (hh > 4) {
@@ -296,7 +335,7 @@ export function buildCity(track, U) {
         const bx = f.ax + f.dx * t + f.nx * 1.0;
         const bz = f.az + f.dz * t + f.nz * 1.0;
         // a thin box sticking out of the wall: both big faces show the sign
-        const hw = 0.75;
+        const hw = 0.9;
         const d = 0.18;
         const A = (a, b, y) => [bx + f.nx * a * hw + f.dx * b * d, y, bz + f.nz * a * hw + f.dz * b * d];
         const so = O(ST.sign, '#ffffff', { em: 2.4, seed: Math.floor(r() * 255), pat: r() < 0.1 ? 1 : 0 });
@@ -442,6 +481,14 @@ export function buildCity(track, U) {
         g.strip(p.x + Math.sin(a0) * rr, p.z + Math.cos(a0) * rr, p.x + Math.sin(a1) * rr, p.z + Math.cos(a1) * rr, 0.35, 0.075, O(ST.neon, c, { em: 2.2 }));
       }
     }
+  }
+
+  // ---------------- manhole covers (some steam: render/steam.js) ----------------
+  const pz = track.plaza;
+  for (const v of vents(track)) {
+    if (pz && Math.hypot(v.x - pz.x, v.z - pz.z) < pz.r + 4) continue;
+    const g = B(v.x, v.z);
+    g.disc(v.x, v.z, 0.42, 0.012, O(ST.metal, '#3a3a42'), 12);
   }
 
   // ---------------- props that give light (lamps etc.) → light map ----------------

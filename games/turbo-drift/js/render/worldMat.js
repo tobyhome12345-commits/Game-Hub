@@ -308,7 +308,7 @@ void main(){
     vec2 rc = vec2(4.8, 3.8);
     vec2 ri = floor(uv / rc);
     float fr = h21(vec2(ri.y, seed * 91.7));
-    float chance = .12 + .7 * step(.6, fr);
+    float chance = .18 + .66 * step(.48, fr);
     float rnd = h21(ri + seed * 17.3);
     float lit = step(rnd, chance);
     vec3 lc = mix(vec3(.72, .86, 1.), vec3(1., .82, .58), step(.66, h21(vec2(ri.y * 3.1, seed * 5.))));
@@ -333,7 +333,7 @@ void main(){
     float win = sbox(f.x, .24, .72, w.x) * sbox(f.y, .3, .82, w.y);
     float r = h21(c + seed * 13.1);
     float r2 = h21(c * 1.7 + seed * 3.3);
-    float lit = step(.58, r);
+    float lit = step(.5, r);
     vec3 lc = roomLight(r2);
     vec3 e = vec3(0.);
     if (far < .99 && win > 0.) {
@@ -359,7 +359,7 @@ void main(){
     vec3 a = mix(wall, vec3(.012, .014, .02), win);
     a = mix(a, vec3(.6), sill * .5);
     a = mix(a, vec3(.09), ac);
-    emis = mix(e, .42 * .25 * .55 * lc, far);
+    emis = mix(e, .5 * .25 * .55 * lc, far);
     alb = mix(a, vCol.rgb * .4, far);
     glassK = win * (1. - lit) * .5 * (1. - far);
   } else if (st == 3) {
@@ -374,7 +374,7 @@ void main(){
     vec2 rc = vec2(12., 3.6);
     vec2 ri = floor(uv / rc);
     float rnd = h21(ri + seed * 31.);
-    float lit = step(.6, rnd);
+    float lit = step(.5, rnd);
     vec3 lc = mix(vec3(.62, .82, 1.), vec3(1., .78, .52), step(.5, h21(vec2(ri.y, seed))));
     lc = mix(lc, roomLight(fract(rnd * 31.)), step(.85, fract(rnd * 53.)));
     vec3 e = vec3(0.);
@@ -382,7 +382,7 @@ void main(){
       vec3 rm = room(fract(uv / rc), rc, 10., vin, rnd, 1);
       e = win * (1. - fin) * mix(rm * vec3(.006, .008, .016), rm * lc * .5, lit);
     }
-    emis = mix(e, .4 * lc * .58 * .22, far);
+    emis = mix(e, .5 * lc * .58 * .22, far);
     alb = mix(mix(vCol.rgb * .5, vec3(.015, .02, .03), win * (1. - fin)), vCol.rgb * .25, far);
     glassK = win * (1. - fin) * (1. - lit) * .7 * (1. - far);
   } else if (st == 4) {
@@ -475,6 +475,27 @@ void main(){
     vec4 t = texture2D(uSigns, uv);
     float fl = 1.;
     if (pat == 1) fl = step(.08, h21(vec2(floor(uTime * 12.), seed * 7.))) * .85 + .15;
+    if (pat == 3) {
+      // ---- LED billboard: the 4 ads of its atlas row take turns (a wipe every 7 s) ----
+      float cyc = uTime / 7. + seed * 9.;
+      float k = floor(cyc);
+      float lx = fract(uv.x * 4.);
+      float ly = fract(uv.y * 8.);
+      float front = clamp(fract(cyc) / .09, 0., 1.);
+      vec3 cur = texture2D(uSigns, vec2(fract(uv.x + .25 * k), uv.y)).rgb;
+      vec3 prev = texture2D(uSigns, vec2(fract(uv.x + .25 * (k - 1.)), uv.y)).rgb;
+      vec3 c = lx < front ? cur : prev;
+      c = min(c, vec3(.6)) + max(c - .6, 0.) * .3; // soft knee: white headlines stay readable under bloom
+      c += vec3(.8, .9, 1.) * exp(-abs(lx - front) * 90.) * step(front, .999);
+      // a light sweep + a slow rolling scan line + LED dots up close
+      c *= .8 + .3 * exp(-pow((lx - fract(uTime * .17 + seed)) * 5., 2.));
+      c *= .9 + .1 * sin(ly * 40. - uTime * 5.);
+      vec2 lp = vec2(lx * 200., ly * 100.);
+      vec2 lw = fwidth(lp);
+      float dots = sbox(fract(lp.x), .12, .88, lw.x) * sbox(fract(lp.y), .12, .88, lw.y);
+      c *= mix(dots * 1.15, 1., smoothstep(.25, .7, max(lw.x, lw.y)));
+      t.rgb = c;
+    }
     emis = t.rgb * em * fl * vCol.rgb;
     alb = vec3(.02);
   } else if (st == 12) {

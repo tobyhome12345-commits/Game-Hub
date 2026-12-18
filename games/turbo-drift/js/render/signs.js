@@ -170,7 +170,7 @@ export function makeSignAtlas() {
     }
     g.restore();
     frame(x, y, 512, 256, a);
-    neonText(t, x + 256, y + 96, t.length > 9 ? 58 : 72, '#ffffff', 470);
+    neonText(t, x + 256, y + 96, t.length > 9 ? 58 : 72, b, 470);
     g.save();
     g.font = font(26, 600);
     g.fillStyle = a;

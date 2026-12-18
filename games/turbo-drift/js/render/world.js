@@ -15,6 +15,8 @@ import { createProps, createLampGlow } from './props.js';
 import { makeSky } from './sky.js';
 import { createRain } from './rain.js';
 import { createSplashes } from './splash.js';
+import { createHolograms } from './holo.js';
+import { createSteam } from './steam.js';
 import { createBeams } from './beams.js';
 
 export function createWorld(scene, track, simProps) {
@@ -30,8 +32,10 @@ export function createWorld(scene, track, simProps) {
   const sky = makeSky(U);
   const rain = createRain(U);
   const splash = createSplashes(U);
+  const holo = createHolograms(track, U);
+  const steam = createSteam(track, U);
   const beams = createBeams(simProps, U);
-  scene.add(city.group, ...props.meshes, glow, sky, rain.mesh, splash.mesh, beams.mesh);
+  scene.add(city.group, ...props.meshes, glow, sky, rain.mesh, splash.mesh, beams.mesh, holo.mesh, steam.pts);
   const lightAt = lightAtFactory(lm);
   const stats = { buildMs: Math.round(performance.now() - t0), tris: city.tris, chunks: city.chunks.length, lights: city.lights.length, signs: city.signs };
 
@@ -58,9 +62,10 @@ export function createWorld(scene, track, simProps) {
     fog();
   }
   // how many drops / whether lamp beams show (graphics quality)
-  function setEffects({ drops = 5500, beams: b = true } = {}) {
+  function setEffects({ drops = 5500, beams: b = true, steam: st = true } = {}) {
     rainCount = drops;
     beams.mesh.visible = b;
+    steam.pts.visible = st;
     setRain(rainK);
   }
   setRain(1);
@@ -119,6 +124,7 @@ export function createWorld(scene, track, simProps) {
     props.update(camera.position, dt);
     sky.position.copy(camera.position);
     glow.material.uniforms.uScale.value = camera.userData.pxScale || 400;
+    steam.uniforms.uScale.value = camera.userData.pxScale || 400;
   }
-  return { U, update, mirrorPass, lightAt, setFar, setRain, setEffects, get fogNear() { return U.uFog.value.x; }, get fogFar() { return U.uFog.value.y; }, stats, storm, props, city, sky, glow, rain, splash, beams };
+  return { U, update, mirrorPass, lightAt, setFar, setRain, setEffects, get fogNear() { return U.uFog.value.x; }, get fogFar() { return U.uFog.value.y; }, stats, storm, props, city, sky, glow, rain, splash, beams, holo, steam };
 }
