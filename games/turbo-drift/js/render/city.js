@@ -1,445 +1,525 @@
 // =============================================================
-//  CITY — draws the Neon Docks District (simple + cheap on purpose)
+//  CITY — builds Neon Bay's static world into chunked meshes
 // =============================================================
-//  Everything static is merged into a handful of meshes:
-//   • ground   — dark asphalt plane
-//   • walls    — every building / sidewalk / wall / barrier (window texture × vertex colour)
-//   • glow     — every neon strip, lane line and sign (unlit, bright → bloom loves it)
-//   • sky      — gradient dome + stars + moon (follows the camera)
-//   • sea      — dark water north of the quay
-//  Cones are one InstancedMesh (they move). Lighting is "baked": the
-//  world uses unlit materials, only the car is lit.
+//  The map is cut into CH × CH metre chunks; each chunk is ONE mesh
+//  (one draw call) using the world shader. Far chunks are hidden.
+//  While building, every light (street lamps, shop windows, signs,
+//  vending machines…) is collected for the light map.
+//  Trees, lamps, bins… are NOT here: they're instanced (props.js).
 // =============================================================
 
-import {
-  BufferGeometry, Float32BufferAttribute, Mesh, MeshBasicMaterial, Group, PlaneGeometry, CanvasTexture,
-  RepeatWrapping, SRGBColorSpace, Color, SphereGeometry, BufferAttribute, BackSide, Points, PointsMaterial,
-  CircleGeometry, InstancedMesh, ConeGeometry, CylinderGeometry, Object3D, MeshStandardMaterial, LinearMipmapLinearFilter,
-} from 'three';
-import { LINES, STREET, quayZ } from '../core/track.js';
+import { Group, Mesh, PlaneGeometry, BufferAttribute, IcosahedronGeometry } from 'three';
+import { makeBuilder, O, ST, rgb } from './geo.js';
+import { worldMaterial } from './worldMat.js';
+import { hSignUv, vSignUv, billboardUv, signColor } from './signs.js';
+import { KERB, SIDEWALK, WALL, quayZ } from '../core/track.js';
 
-export const NEON = {
-  cyan: '#22e5ff',
-  pink: '#ff3d9a',
-  violet: '#a35bff',
-  yellow: '#ffd23f',
-  orange: '#ff8a2b',
-  green: '#3dff9a',
+export const CH = 320; // chunk size (m)
+const NEONS = ['#22e5ff', '#ff3d9a', '#a35bff', '#ffd23f', '#3dff9a', '#ff8a2b'];
+const SHOP_IN = ['#fff1d6', '#ffd9a8', '#ff9fd0', '#9ff0ff', '#c8b0ff', '#b6ffcf', '#ffe08a', '#ffb38a'];
+const PAL = {
+  glass: ['#5b7da8', '#6a5ea8', '#4f8fa0', '#7a6aa0', '#5a6a8a', '#8a6a9a'],
+  apart: ['#8a7f88', '#7d8790', '#9a8270', '#6f7488', '#8f8a96', '#a08a8a'],
+  office: ['#9aa0b0', '#8890a8', '#a09890', '#7f8a9a', '#8a8aa0', '#9a90a8'],
+  ware: ['#5a6070', '#6a5a50', '#4f6a6a', '#706050', '#5a5a6a', '#6a6a5a'],
+  box: ['#b0392b', '#2b6cb0', '#c78a2b', '#3a8a5a', '#7a3ab0', '#a8a8b0', '#2b9ab0', '#b05a2b'],
 };
-const NEON_LIST = [NEON.cyan, NEON.pink, NEON.violet, NEON.yellow, NEON.green, NEON.orange];
+const STYLE_PAL = { 1: PAL.glass, 2: PAL.apart, 3: PAL.office, 5: PAL.ware };
 
 function rng(seed) {
   let s = seed >>> 0 || 1;
   return () => ((s = (s * 16807) % 2147483647) / 2147483647);
 }
+const lin = (hex) => rgb(hex).map((v) => Math.pow(v / 255, 2.2));
 
-// a little mesh builder: boxes / quads with colours (+ uvs for the window texture)
-function builder(withUv) {
-  const pos = [];
-  const col = [];
-  const uv = [];
-  const quad = (a, b, c, d, color, uvs) => {
-    for (const p of [a, b, c, a, c, d]) pos.push(p[0], p[1], p[2]);
-    for (let i = 0; i < 6; i++) col.push(color.r, color.g, color.b);
-    if (withUv) {
-      const u = uvs || [[0.01, 0.99], [0.01, 0.99], [0.01, 0.99], [0.01, 0.99]];
-      for (const k of [0, 1, 2, 0, 2, 3]) uv.push(u[k][0], u[k][1]);
-    }
+export function buildCity(track, U) {
+  const chunks = new Map();
+  const lights = []; // { x, z, r, c: [r,g,b] linear, i }
+  const lampHeads = []; // for far glow sprites
+  const B = (x, z) => {
+    const k = Math.floor(x / CH) * 1000 + Math.floor(z / CH);
+    let c = chunks.get(k);
+    if (!c) chunks.set(k, (c = { b: makeBuilder(8192), x: (Math.floor(x / CH) + 0.5) * CH, z: (Math.floor(z / CH) + 0.5) * CH }));
+    return c.b;
   };
-  // an upright box: centre (x, z), half sizes (hx, hz), from y0 to y1, turned by rot (same sense as the track)
-  // wallUv = metres per texture tile (null = plain)
-  const box = (x, z, hx, hz, y0, y1, rot, color, opts = {}) => {
-    const ux = Math.cos(rot);
-    const uz = -Math.sin(rot);
-    const vx = Math.sin(rot);
-    const vz = Math.cos(rot);
-    const P = (a, b, y) => [x + ux * hx * a + vx * hz * b, y, z + uz * hx * a + vz * hz * b];
-    const sides = [
-      [[-1, 1], [1, 1], 2 * hx],
-      [[1, 1], [1, -1], 2 * hz],
-      [[1, -1], [-1, -1], 2 * hx],
-      [[-1, -1], [-1, 1], 2 * hz],
-    ];
-    const side = opts.side || color;
-    const tw = opts.tile || 0;
-    const off = opts.uOff || 0;
-    for (const [[a0, b0], [a1, b1], len] of sides) {
-      let uvs = null;
-      if (tw) {
-        const u0 = off;
-        const u1 = off + len / tw;
-        const v0 = y0 / tw;
-        const v1 = y1 / tw;
-        uvs = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+  // s / si = size + strength of the bright source spot (wet-road streaks)
+  const light = (x, z, r, hex, i, s = 0, si = 0) => lights.push({ x, z, r, c: lin(hex), i, s, si });
+
+  // ---------------- blocks: sidewalks, kerbs, parks, lots ----------------
+  for (const b of track.blocks) {
+    const g = B(b.cx, b.cz);
+    const r = rng(b.seed + 5);
+    const pave = O(ST.pavers, b.district === 'market' ? '#6e6670' : '#676a78');
+    const kerb = O(ST.curb, '#8a8a96');
+    const kerbTop = O(ST.curb, '#a4a4b0');
+    const ring = b.type === 'yard' || b.type === 'quay' || b.type === 'parking' || b.type === 'tower';
+    if (b.type === 'lot') {
+      // the Drift Lot is open tarmac + painted grid
+      continue;
+    }
+    // kerb walls round the block
+    const { x0, x1, z0, z1 } = b;
+    const y = b.type === 'plaza' ? 0.06 : KERB;
+    g.quad([x0, 0, z0], [x1, 0, z0], [x1, y, z0], [x0, y, z0], kerb, [[x0, 0], [x1, 0], [x1, y], [x0, y]]);
+    g.quad([x1, 0, z0], [x1, 0, z1], [x1, y, z1], [x1, y, z0], kerb, [[z0, 0], [z1, 0], [z1, y], [z0, y]]);
+    g.quad([x1, 0, z1], [x0, 0, z1], [x0, y, z1], [x1, y, z1], kerb, [[x1, 0], [x0, 0], [x0, y], [x1, y]]);
+    g.quad([x0, 0, z1], [x0, 0, z0], [x0, y, z0], [x0, y, z1], kerb, [[z1, 0], [z0, 0], [z0, y], [z1, y]]);
+    // kerb stones on top (a lighter rim)
+    const ky = y + 0.002;
+    g.strip(x0, z0 + 0.15, x1, z0 + 0.15, 0.3, ky, kerbTop);
+    g.strip(x1 - 0.15, z0, x1 - 0.15, z1, 0.3, ky, kerbTop);
+    g.strip(x1, z1 - 0.15, x0, z1 - 0.15, 0.3, ky, kerbTop);
+    g.strip(x0 + 0.15, z1, x0 + 0.15, z0, 0.3, ky, kerbTop);
+    if (ring) {
+      // sidewalk ring + flat concrete / tarmac inside at road level
+      const s = SIDEWALK;
+      g.quad([x0, y, z0 + s], [x1, y, z0 + s], [x1, y, z0], [x0, y, z0], pave);
+      g.quad([x0, y, z1], [x1, y, z1], [x1, y, z1 - s], [x0, y, z1 - s], pave);
+      g.quad([x0, y, z1 - s], [x0 + s, y, z1 - s], [x0 + s, y, z0 + s], [x0, y, z0 + s], pave);
+      g.quad([x1 - s, y, z1 - s], [x1, y, z1 - s], [x1, y, z0 + s], [x1 - s, y, z0 + s], pave);
+      // inner kerb walls
+      const ix0 = x0 + s, ix1 = x1 - s, iz0 = z0 + s, iz1 = z1 - s;
+      g.quad([ix1, 0, iz0], [ix0, 0, iz0], [ix0, y, iz0], [ix1, y, iz0], kerb);
+      g.quad([ix1, 0, iz1], [ix1, 0, iz0], [ix1, y, iz0], [ix1, y, iz1], kerb);
+      g.quad([ix0, 0, iz1], [ix1, 0, iz1], [ix1, y, iz1], [ix0, y, iz1], kerb);
+      g.quad([ix0, 0, iz0], [ix0, 0, iz1], [ix0, y, iz1], [ix0, y, iz0], kerb);
+      const floor = b.type === 'yard' || b.type === 'quay' ? O(ST.curb, '#55555f', { a: 0 }) : O(ST.asphalt, '#ffffff');
+      g.quad([ix0, 0.004, iz1], [ix1, 0.004, iz1], [ix1, 0.004, iz0], [ix0, 0.004, iz0], floor);
+      if (b.type === 'parking') {
+        const paint = O(ST.paint, '#d8d8e0');
+        for (let z = z0 + SIDEWALK + 6; z < z1 - SIDEWALK - 4; z += 16) {
+          for (let x = x0 + SIDEWALK + 1.55; x < x1 - SIDEWALK - 1.4; x += 2.9) g.strip(x, z - 2.6, x, z + 2.6, 0.12, 0.01, paint);
+        }
       }
-      quad(P(a0, b0, y0), P(a1, b1, y0), P(a1, b1, y1), P(a0, b0, y1), side, uvs);
-    }
-    if (opts.top !== false) quad(P(-1, 1, y1), P(1, 1, y1), P(1, -1, y1), P(-1, -1, y1), opts.topColor || color);
-  };
-  // a flat strip on the ground (or any height) from (x0, z0) to (x1, z1), w wide
-  const strip = (x0, z0, x1, z1, w, y, color) => {
-    const len = Math.hypot(x1 - x0, z1 - z0) || 1;
-    const nx = (-(z1 - z0) / len) * (w / 2);
-    const nz = ((x1 - x0) / len) * (w / 2);
-    quad([x0 + nx, y, z0 + nz], [x1 + nx, y, z1 + nz], [x1 - nx, y, z1 - nz], [x0 - nx, y, z0 - nz], color); // (wound to face up)
-  };
-  // an upright ring / cylinder wall (n sides)
-  const ring = (x, z, r, y0, y1, color, n = 32, tile = 0) => {
-    for (let k = 0; k < n; k++) {
-      const a0 = (k / n) * Math.PI * 2;
-      const a1 = ((k + 1) / n) * Math.PI * 2;
-      const p0 = [x + Math.cos(a0) * r, z + Math.sin(a0) * r];
-      const p1 = [x + Math.cos(a1) * r, z + Math.sin(a1) * r];
-      let uvs = null;
-      if (tile) {
-        const seg = (2 * Math.PI * r) / n / tile;
-        uvs = [[k * seg, y0 / tile], [(k + 1) * seg, y0 / tile], [(k + 1) * seg, y1 / tile], [k * seg, y1 / tile]];
+      if (b.type === 'yard' || b.type === 'quay') {
+        const paint = O(ST.paint, '#d8b040');
+        for (let z = z0 + SIDEWALK + 3; z < z1 - SIDEWALK; z += 17.9) g.strip(ix0 + 2, z, ix1 - 2, z, 0.18, 0.01, { ...paint, pat: 1 });
       }
-      quad([p1[0], y0, p1[1]], [p0[0], y0, p0[1]], [p0[0], y1, p0[1]], [p1[0], y1, p1[1]], color, uvs);
-    }
-  };
-  const disc = (x, z, r, y, color, n = 32) => {
-    for (let k = 0; k < n; k++) {
-      const a0 = (k / n) * Math.PI * 2;
-      const a1 = ((k + 1) / n) * Math.PI * 2;
-      for (const p of [[x, y, z], [x + Math.cos(a1) * r, y, z + Math.sin(a1) * r], [x + Math.cos(a0) * r, y, z + Math.sin(a0) * r]]) pos.push(...p);
-      for (let i = 0; i < 3; i++) col.push(color.r, color.g, color.b);
-      if (withUv) uv.push(0.01, 0.99, 0.01, 0.99, 0.01, 0.99);
-    }
-  };
-  const geometry = () => {
-    const g = new BufferGeometry();
-    g.setAttribute('position', new Float32BufferAttribute(pos, 3));
-    g.setAttribute('color', new Float32BufferAttribute(col, 3));
-    if (withUv) g.setAttribute('uv', new Float32BufferAttribute(uv, 2));
-    g.computeBoundingSphere();
-    return g;
-  };
-  return { quad, box, strip, ring, disc, geometry };
-}
-
-// window texture: one tile = 8 × 8 m (4 floors × 4 windows), lit at random
-function windowTexture() {
-  const S = 256;
-  const cv = document.createElement('canvas');
-  cv.width = cv.height = S;
-  const g = cv.getContext('2d');
-  g.fillStyle = '#16142c';
-  g.fillRect(0, 0, S, S);
-  const r = rng(99);
-  const cols = 8;
-  const rows = 8;
-  const cw = S / cols;
-  const ch = S / rows;
-  for (let j = 0; j < rows; j++) {
-    // floor slab line
-    g.fillStyle = '#0c0b1a';
-    g.fillRect(0, j * ch, S, ch * 0.16);
-    for (let i = 0; i < cols; i++) {
-      const lit = r();
-      let c = '#1d1b38';
-      if (lit > 0.55) c = ['#ffd9a0', '#9fe8ff', '#ffb0d8', '#fff1c8', '#c7b3ff'][Math.floor(r() * 5)];
-      else if (lit > 0.42) c = '#3a3466';
-      g.fillStyle = c;
-      g.globalAlpha = lit > 0.55 ? 0.55 + r() * 0.45 : 1;
-      g.fillRect(i * cw + cw * 0.18, j * ch + ch * 0.3, cw * 0.64, ch * 0.55);
-      g.globalAlpha = 1;
+    } else if (b.type === 'park') {
+      g.quad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], O(ST.grass, '#ffffff'));
+      // cross paths
+      g.strip(b.cx, z0, b.cx, z1, 4.5, y + 0.004, pave);
+      g.strip(x0, b.cz, x1, b.cz, 4.5, y + 0.004, pave);
+      // sidewalk round the edge
+      const s = 3.2;
+      g.strip(x0, z0 + s / 2, x1, z0 + s / 2, s, y + 0.003, pave);
+      g.strip(x0, z1 - s / 2, x1, z1 - s / 2, s, y + 0.003, pave);
+      g.strip(x0 + s / 2, z0, x0 + s / 2, z1, s, y + 0.003, pave);
+      g.strip(x1 - s / 2, z0, x1 - s / 2, z1, s, y + 0.003, pave);
+      if (b.pond) {
+        g.disc(b.pond.x, b.pond.z, b.pond.r, y + 0.01, O(ST.water, '#000000'), 28);
+        g.ring(b.pond.x, b.pond.z, b.pond.r + 0.3, 0, y + 0.35, O(ST.curb, '#7a7a86'), 28);
+        g.disc(b.pond.x, b.pond.z, b.pond.r + 0.6, y + 0.35, O(ST.curb, '#8a8a96'), 28, b.pond.r);
+        light(b.pond.x, b.pond.z, b.pond.r + 6, '#3dffd0', 0.25);
+      }
+    } else if (b.type === 'plaza') {
+      g.quad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], O(ST.pavers, '#7a7486', { pat: 1 }));
+    } else {
+      g.quad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], pave);
     }
   }
-  // a dark corner for roofs / plain parts (uv 0.01, 0.99)
-  g.fillStyle = '#ffffff';
-  g.fillRect(0, 0, 6, 6);
-  const t = new CanvasTexture(cv);
-  t.wrapS = t.wrapT = RepeatWrapping;
-  t.colorSpace = SRGBColorSpace;
-  t.anisotropy = 4;
-  t.minFilter = LinearMipmapLinearFilter;
-  return t;
-}
 
-function asphaltTexture() {
-  const S = 256;
-  const cv = document.createElement('canvas');
-  cv.width = cv.height = S;
-  const g = cv.getContext('2d');
-  g.fillStyle = '#17172a';
-  g.fillRect(0, 0, S, S);
-  const r = rng(7);
-  for (let k = 0; k < 9000; k++) {
-    const v = 18 + r() * 26;
-    g.fillStyle = `rgb(${v},${v},${v + 14})`;
-    g.fillRect(r() * S, r() * S, 1 + r() * 1.5, 1 + r() * 1.5);
-  }
-  const t = new CanvasTexture(cv);
-  t.wrapS = t.wrapT = RepeatWrapping;
-  t.repeat.set(95, 95);
-  t.colorSpace = SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
-}
-
-function makeSky() {
-  const group = new Group();
-  const R = 900;
-  const geo = new SphereGeometry(R, 24, 12);
-  const pos = geo.attributes.position;
-  const colors = new Float32Array(pos.count * 3);
-  const top = new Color('#05040f');
-  const mid = new Color('#1a1040');
-  const horizon = new Color('#3b1c5a');
-  const c = new Color();
-  for (let i = 0; i < pos.count; i++) {
-    const t = pos.getY(i) / R;
-    if (t < 0.15) c.copy(horizon).lerp(mid, Math.max(0, t) / 0.15);
-    else c.copy(mid).lerp(top, Math.min(1, (t - 0.15) / 0.6));
-    colors.set([c.r, c.g, c.b], i * 3);
-  }
-  geo.setAttribute('color', new BufferAttribute(colors, 3));
-  const dome = new Mesh(geo, new MeshBasicMaterial({ vertexColors: true, side: BackSide, fog: false, depthWrite: false }));
-  dome.renderOrder = -2;
-  group.add(dome);
-  const r = rng(3);
-  const sp = [];
-  for (let k = 0; k < 420; k++) {
-    const a = r() * Math.PI * 2;
-    const e = 0.2 + r() * 1.2;
-    sp.push(Math.cos(a) * Math.cos(e) * 860, Math.sin(e) * 860, Math.sin(a) * Math.cos(e) * 860);
-  }
-  const sg = new BufferGeometry();
-  sg.setAttribute('position', new Float32BufferAttribute(sp, 3));
-  const stars = new Points(sg, new PointsMaterial({ color: '#cfd6ff', size: 2, sizeAttenuation: false, fog: false, depthWrite: false }));
-  stars.renderOrder = -1;
-  group.add(stars);
-  const moon = new Mesh(new CircleGeometry(40, 32), new MeshBasicMaterial({ color: new Color('#f3eaff').multiplyScalar(1.4), fog: false, depthWrite: false }));
-  moon.position.set(-380, 420, -620);
-  moon.lookAt(0, 0, 0);
-  moon.renderOrder = -1;
-  group.add(moon);
-  return group;
-}
-
-export function buildCity(track) {
-  const group = new Group();
-  const W = builder(true); // walls (window texture)
-  const G = builder(false); // glow
-  const r = rng(2024);
-  const C = (hex, k = 1) => new Color(hex).multiplyScalar(k);
-  const neon = () => NEON_LIST[Math.floor(r() * NEON_LIST.length)];
-
-  const walk = C('#24223d'); // sidewalk
-  const walkTop = C('#2c2a48');
+  // ---------------- buildings ----------------
+  let signN = 0;
+  let bbN = 0;
+  let vN = 0;
   for (const s of track.shapes) {
-    if (s.kind === 'block') {
-      // sidewalk slab = the collision footprint; the curb glows
-      W.box(s.x, s.z, s.hx, s.hz, 0, 0.2, 0, walk, { topColor: walkTop });
-      const accent = C(neon(), 1.6);
-      const y = 0.22;
-      const x0 = s.x - s.hx + 0.15;
-      const x1 = s.x + s.hx - 0.15;
-      const z0 = s.z - s.hz + 0.15;
-      const z1 = s.z + s.hz - 0.15;
-      G.strip(x0, z0, x1, z0, 0.18, y, accent);
-      G.strip(x1, z0, x1, z1, 0.18, y, accent);
-      G.strip(x1, z1, x0, z1, 0.18, y, accent);
-      G.strip(x0, z1, x0, z0, 0.18, y, accent);
-      // buildings: 1–4 on the block, inset from the curb
-      const inset = 3.2;
-      const bx = s.hx - inset;
-      const bz = s.hz - inset;
-      const split = r();
-      const parts = [];
-      if (split < 0.3 || bx < 18 || bz < 18) parts.push([s.x, s.z, bx, bz]);
-      else if (split < 0.65) {
-        const k = 0.35 + r() * 0.3;
-        if (bx > bz) {
-          const a = bx * 2 * k;
-          parts.push([s.x - bx + a / 2, s.z, a / 2 - 0.8, bz], [s.x - bx + a + (bx * 2 - a) / 2, s.z, (bx * 2 - a) / 2 - 0.8, bz]);
-        } else {
-          const a = bz * 2 * k;
-          parts.push([s.x, s.z - bz + a / 2, bx, a / 2 - 0.8], [s.x, s.z - bz + a + (bz * 2 - a) / 2, bx, (bz * 2 - a) / 2 - 0.8]);
+    if (s.kind === 'bldg') building(s);
+  }
+  function building(s) {
+    const g = B(s.x, s.z);
+    const r = rng(s.seed);
+    const pal = STYLE_PAL[s.style] || PAL.apart;
+    const tint = pal[s.hue % pal.length];
+    const seed = Math.floor(r() * 255);
+    const st = s.style;
+    const y0 = KERB;
+    const H = s.h;
+    const shopTop = s.shops ? 5.2 : y0;
+    // which faces look onto a street (are near the block edge)? → shops + signs there
+    const blk = track.blocks.find((b) => s.x > b.x0 && s.x < b.x1 && s.z > b.z0 && s.z < b.z1);
+    const faceOut = (i) => {
+      if (!blk) return true;
+      const e = 1.5;
+      if (i === 0) return s.z + s.hz > blk.z1 - SIDEWALK - e;
+      if (i === 1) return s.x + s.hx > blk.x1 - SIDEWALK - e;
+      if (i === 2) return s.z - s.hz < blk.z0 + SIDEWALK + e;
+      return s.x - s.hx < blk.x0 + SIDEWALK + e;
+    };
+    // face geometry helpers: face i → start corner, along dir, outward normal, length
+    const faces = [
+      { ax: s.x - s.hx, az: s.z + s.hz, dx: 1, dz: 0, nx: 0, nz: 1, len: 2 * s.hx },
+      { ax: s.x + s.hx, az: s.z + s.hz, dx: 0, dz: -1, nx: 1, nz: 0, len: 2 * s.hz },
+      { ax: s.x + s.hx, az: s.z - s.hz, dx: -1, dz: 0, nx: 0, nz: -1, len: 2 * s.hx },
+      { ax: s.x - s.hx, az: s.z - s.hz, dx: 0, dz: 1, nx: -1, nz: 0, len: 2 * s.hz },
+    ];
+    const main = O(st, tint, { seed });
+    const top = s.podium ? s.podium.h : H;
+    // 1. ground floor shops
+    if (s.shops) {
+      faces.forEach((f, i) => {
+        if (!faceOut(i)) {
+          // plain wall at street level on hidden sides
+          const P = (t, y) => [f.ax + f.dx * t, y, f.az + f.dz * t];
+          g.quad(P(0, y0), P(f.len, y0), P(f.len, shopTop), P(0, shopTop), O(ST.plain, '#2a2832'));
+          return;
         }
-      } else {
-        for (const sx of [-1, 1]) for (const sz of [-1, 1]) parts.push([s.x + (sx * bx) / 2, s.z + (sz * bz) / 2, bx / 2 - 0.8, bz / 2 - 0.8]);
+        const nb = Math.max(1, Math.round(f.len / 6.5));
+        const bw = f.len / nb;
+        for (let k = 0; k < nb; k++) {
+          const t0 = k * bw;
+          const t1 = t0 + bw;
+          const P = (t, y, out = 0) => [f.ax + f.dx * t + f.nx * out, y, f.az + f.dz * t + f.nz * out];
+          const shutter = r() < (s.district === 'market' ? 0.12 : 0.25);
+          const ic = SHOP_IN[Math.floor(r() * SHOP_IN.length)];
+          const bright = 0.7 + r() * 0.6;
+          g.quad(P(t0, y0), P(t1, y0), P(t1, shopTop), P(t0, shopTop), O(ST.shop, ic, { seed: Math.floor(r() * 255), pat: shutter ? 1 : 0, em: bright }), [[0, 0], [bw, 0], [bw, shopTop - y0], [0, shopTop - y0]]);
+          const mx = f.ax + f.dx * (t0 + bw / 2);
+          const mz = f.az + f.dz * (t0 + bw / 2);
+          if (!shutter) light(mx + f.nx * 2.5, mz + f.nz * 2.5, 7.5, ic, 0.42 * bright, 2.5, 0.25 * bright);
+          // a sign over the window, or an awning
+          const signChance = s.district === 'market' ? 0.6 : 0.32;
+          if (r() < signChance && bw > 3) {
+            const sw = Math.min(bw - 0.8, 3.8);
+            const c0 = t0 + (bw - sw) / 2;
+            const idx = Math.floor(r() * 32);
+            const [u0, v0, u1, v1] = hSignUv(idx);
+            g.quad(P(c0, 3.62, 0.09), P(c0 + sw, 3.62, 0.09), P(c0 + sw, 4.52, 0.09), P(c0, 4.52, 0.09), O(ST.sign, '#ffffff', { em: 2.2, seed: Math.floor(r() * 255), pat: r() < 0.08 ? 1 : 0 }), [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
+            light(mx + f.nx * 2, mz + f.nz * 2, 6, signColor(idx), 0.3, 2, 0.5);
+            signN++;
+          } else if (r() < 0.3) {
+            const ac = NEONS[Math.floor(r() * NEONS.length)];
+            g.quad(P(t0 + 0.3, 3.45, 0), P(t1 - 0.3, 3.45, 0), P(t1 - 0.3, 3.05, 1.4), P(t0 + 0.3, 3.05, 1.4), O(ST.awning, ac), [[0, 0], [bw, 0], [bw, 1], [0, 1]]);
+            g.quad(P(t1 - 0.3, 3.45, 0), P(t0 + 0.3, 3.45, 0), P(t0 + 0.3, 3.05, 1.4), P(t1 - 0.3, 3.05, 1.4), O(ST.awning, ac), [[bw, 0], [0, 0], [0, 1], [bw, 1]]);
+          }
+        }
+      });
+    }
+    // 2. the main body (podium or whole building), roof with a parapet
+    const body = (cx, cz, hx, hz, ya, yb, style) => {
+      g.box(cx, cz, hx, hz, ya, yb, 0, (i) => (i === 'top' || i === 'bottom' ? null : O(style, tint, { seed })));
+      const p = 0.9;
+      g.quad([cx - hx, yb - p, cz + hz], [cx + hx, yb - p, cz + hz], [cx + hx, yb - p, cz - hz], [cx - hx, yb - p, cz - hz], O(ST.roof, '#6a6870'));
+      // parapet inner faces
+      const pin = O(ST.plain, '#24222c');
+      g.quad([cx + hx, yb - p, cz + hz], [cx - hx, yb - p, cz + hz], [cx - hx, yb, cz + hz], [cx + hx, yb, cz + hz], pin);
+      g.quad([cx - hx, yb - p, cz - hz], [cx + hx, yb - p, cz - hz], [cx + hx, yb, cz - hz], [cx - hx, yb, cz - hz], pin);
+      g.quad([cx + hx, yb - p, cz - hz], [cx + hx, yb - p, cz + hz], [cx + hx, yb, cz + hz], [cx + hx, yb, cz - hz], pin);
+      g.quad([cx - hx, yb - p, cz + hz], [cx - hx, yb - p, cz - hz], [cx - hx, yb, cz - hz], [cx - hx, yb, cz + hz], pin);
+      g.box(cx, cz, hx + 0.05, hz + 0.05, yb, yb + 0.12, 0, (i) => (i === 'bottom' ? null : O(ST.curb, '#5a5866')));
+    };
+    body(s.x, s.z, s.hx, s.hz, shopTop, top, s.podium ? ST.office : st);
+    let tx = s.x, tz = s.z, thx = s.hx, thz = s.hz;
+    if (s.podium) {
+      thx = s.hx - s.podium.inset;
+      thz = s.hz - s.podium.inset;
+      body(tx, tz, thx, thz, top, H, st);
+    }
+    // 3. crown neon / corner strips
+    const nc = NEONS[Math.floor(r() * NEONS.length)];
+    if (H > 45 && r() < 0.55) {
+      g.box(tx, tz, thx + 0.08, thz + 0.08, H - 0.55, H - 0.2, 0, (i) => (typeof i === 'number' ? O(ST.neon, nc, { em: 3.5 }) : null));
+      if (r() < 0.4) g.box(tx, tz, thx + 0.08, thz + 0.08, H * 0.5, H * 0.5 + 0.3, 0, (i) => (typeof i === 'number' ? O(ST.neon, NEONS[Math.floor(r() * 6)], { em: 3 }) : null));
+    } else if (r() < 0.35) {
+      g.box(tx, tz, thx + 0.06, thz + 0.06, H - 0.4, H - 0.15, 0, (i) => (typeof i === 'number' ? O(ST.neon, nc, { em: 2.8 }) : null));
+    }
+    if ((s.district === 'market' || s.district === 'downtown') && r() < 0.25) {
+      const cc = NEONS[Math.floor(r() * NEONS.length)];
+      for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) g.box(tx + sx * thx, tz + sz * thz, 0.14, 0.14, 5.4, H - 0.6, 0, (i) => (typeof i === 'number' ? O(ST.neon, cc, { em: 2.6 }) : null));
+    }
+    // 4. rooftop clutter
+    const ry = H - 0.9;
+    const nAc = 1 + Math.floor(r() * 3);
+    for (let k = 0; k < nAc; k++) {
+      const ax = tx + (r() - 0.5) * thx * 1.2;
+      const az = tz + (r() - 0.5) * thz * 1.2;
+      g.box(ax, az, 1.1, 0.8, ry, ry + 1.3, r() * 3, (i) => (i === 'bottom' ? null : O(ST.metal, '#8a8c96')));
+    }
+    if (st === 2 && r() < 0.45) {
+      const wx = tx + (r() - 0.5) * thx;
+      const wz = tz + (r() - 0.5) * thz;
+      g.ring(wx, wz, 1.7, ry + 2.2, ry + 5, O(ST.metal, '#7a6050'), 12);
+      g.disc(wx, wz, 1.75, ry + 5, O(ST.roof, '#5a4a40'), 12);
+      for (const [lx, lz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) g.box(wx + lx * 1.1, wz + lz * 1.1, 0.08, 0.08, ry, ry + 2.2, 0, (i) => (i === 'bottom' ? null : O(ST.metal, '#4a4a50')));
+    }
+    if (H > 80) {
+      const ah = 8 + r() * 18;
+      g.box(tx, tz, 0.2, 0.2, H, H + ah, 0, (i) => (i === 'bottom' ? null : O(ST.metal, '#9a9aa8')));
+      g.box(tx, tz, 0.35, 0.35, H + ah, H + ah + 0.6, 0, (i) => (i === 'bottom' ? null : O(ST.neon, '#ff2a3a', { em: 6, pat: 2, seed: Math.floor(r() * 255) })));
+    }
+    // 5. billboards: on rooftops (mid-rise) or big on tall facades
+    const outFaces = [0, 1, 2, 3].filter(faceOut);
+    if (outFaces.length && H < 55 && H > 14 && s.district !== 'works' && s.district !== 'harbour' && r() < 0.22) {
+      const fi = outFaces[Math.floor(r() * outFaces.length)];
+      const f = faces[fi];
+      const w = Math.min(f.len * 0.8, 14);
+      const t0 = (f.len - w) / 2;
+      const P = (t, y, out) => [f.ax + f.dx * t + f.nx * out, y, f.az + f.dz * t + f.nz * out];
+      const by0 = H + 1.5;
+      const by1 = by0 + w * 0.5;
+      const k = bbN++ % 8;
+      const [u0, v0, u1, v1] = billboardUv(k);
+      g.quad(P(t0, by0, -1), P(t0 + w, by0, -1), P(t0 + w, by1, -1), P(t0, by1, -1), O(ST.sign, '#ffffff', { em: 1.8 }), [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
+      g.quad(P(t0 + w, by0, -1.2), P(t0, by0, -1.2), P(t0, by1, -1.2), P(t0 + w, by1, -1.2), O(ST.metal, '#303038'));
+      for (const tt of [t0 + w * 0.2, t0 + w * 0.8]) {
+        const [px, , pz] = P(tt, 0, -1.6);
+        g.box(px, pz, 0.15, 0.15, ry, by0, 0, (i) => (i === 'bottom' ? null : O(ST.metal, '#3a3a44')));
       }
-      for (const [px, pz, hx, hz] of parts) {
-        const h = 14 + Math.pow(r(), 1.6) * 70;
-        const tint = C(['#c9c3ff', '#ffd6e8', '#bfeaff', '#e9e2ff'][Math.floor(r() * 4)], 0.95 + r() * 0.2);
-        W.box(px, pz, hx, hz, 0.2, h, 0, tint, { tile: 8, uOff: r() * 7, topColor: C('#141228') });
-        // neon: a glowing band near the bottom (shop fronts) + roof rim + corner strips
-        const nc = C(neon(), 1.8);
-        const y = 3.2 + r() * 1.2;
-        G.box(px, pz, hx + 0.12, hz + 0.12, y, y + 0.35, 0, nc, { top: false });
-        G.box(px, pz, hx + 0.1, hz + 0.1, h - 0.4, h, 0, C(neon(), 1.4), { top: false });
-        if (r() < 0.5) {
-          for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) G.box(px + sx * hx, pz + sz * hz, 0.18, 0.18, 4, h - 0.4, 0, C(neon(), 1.2), { top: false });
-        }
-        // a big sign on one side (sometimes)
-        if (r() < 0.45 && h > 22) {
-          const side = Math.floor(r() * 4);
-          const sw = Math.min(hx, hz) * 0.9;
-          const sy = 8 + r() * (h - 18);
-          const sc = C(neon(), 2.2);
-          const off = 0.25;
-          if (side === 0) G.quad([px - sw, sy, pz + hz + off], [px + sw, sy, pz + hz + off], [px + sw, sy + 3, pz + hz + off], [px - sw, sy + 3, pz + hz + off], sc);
-          if (side === 1) G.quad([px + sw, sy, pz - hz - off], [px - sw, sy, pz - hz - off], [px - sw, sy + 3, pz - hz - off], [px + sw, sy + 3, pz - hz - off], sc);
-          if (side === 2) G.quad([px + hx + off, sy, pz + sw], [px + hx + off, sy, pz - sw], [px + hx + off, sy + 3, pz - sw], [px + hx + off, sy + 3, pz + sw], sc);
-          if (side === 3) G.quad([px - hx - off, sy, pz - sw], [px - hx - off, sy, pz + sw], [px - hx - off, sy + 3, pz + sw], [px - hx - off, sy + 3, pz - sw], sc);
-        }
+      g.strip(...[P(t0, 0, -0.6)[0], P(t0, 0, -0.6)[2], P(t0 + w, 0, -0.6)[0], P(t0 + w, 0, -0.6)[2]], 0.2, by0 - 0.15, O(ST.neon, '#ffffff', { em: 3 }));
+    } else if (outFaces.length && H > 70 && r() < 0.3) {
+      const fi = outFaces[Math.floor(r() * outFaces.length)];
+      const f = s.podium
+        ? { ...faces[fi], ax: faces[fi].ax - faces[fi].dx * -s.podium.inset + faces[fi].nx * -s.podium.inset, az: faces[fi].az - faces[fi].dz * -s.podium.inset + faces[fi].nz * -s.podium.inset, len: faces[fi].len - 2 * s.podium.inset }
+        : faces[fi];
+      if (f.len > 16) {
+        const w = Math.min(f.len * 0.7, 30);
+        const t0 = (f.len - w) / 2;
+        const by0 = Math.max(top + 6, H * (0.45 + r() * 0.25));
+        const by1 = Math.min(H - 3, by0 + w * 0.5);
+        const P = (t, y, out) => [f.ax + f.dx * t + f.nx * out, y, f.az + f.dz * t + f.nz * out];
+        const k = bbN++ % 8;
+        const [u0, v0, u1, v1] = billboardUv(k);
+        g.quad(P(t0, by0, 0.35), P(t0 + w, by0, 0.35), P(t0 + w, by1, 0.35), P(t0, by1, 0.35), O(ST.sign, '#ffffff', { em: 1.6 }), [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
       }
+    }
+    // 6. vertical blade signs (market / downtown)
+    if ((s.district === 'market' || (s.district === 'downtown' && r() < 0.4) || (s.district === 'midtown' && r() < 0.15)) && H > 14 && outFaces.length && r() < 0.6) {
+      const fi = outFaces[Math.floor(r() * outFaces.length)];
+      const f = faces[fi];
+      const t = r() < 0.5 ? 0.9 : f.len - 0.9;
+      const by0 = 6 + r() * 2;
+      const hh = Math.min(H - by0 - 1, 7 + r() * 6);
+      if (hh > 4) {
+        const k = vN++ % 16;
+        const [u0, v0, u1, v1] = vSignUv(k);
+        const bx = f.ax + f.dx * t + f.nx * 1.0;
+        const bz = f.az + f.dz * t + f.nz * 1.0;
+        // a thin box sticking out of the wall: both big faces show the sign
+        const hw = 0.75;
+        const d = 0.18;
+        const A = (a, b, y) => [bx + f.nx * a * hw + f.dx * b * d, y, bz + f.nz * a * hw + f.dz * b * d];
+        const so = O(ST.sign, '#ffffff', { em: 2.4, seed: Math.floor(r() * 255), pat: r() < 0.1 ? 1 : 0 });
+        g.quad(A(1, 1, by0), A(-1, 1, by0), A(-1, 1, by0 + hh), A(1, 1, by0 + hh), so, [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
+        g.quad(A(-1, -1, by0), A(1, -1, by0), A(1, -1, by0 + hh), A(-1, -1, by0 + hh), so, [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
+        const ec = O(ST.neon, signColor(k * 3 + 1), { em: 3 });
+        g.quad(A(1, -1, by0), A(1, 1, by0), A(1, 1, by0 + hh), A(1, -1, by0 + hh), ec);
+        g.quad(A(1, 1, by0 + hh), A(-1, 1, by0 + hh), A(-1, -1, by0 + hh), A(1, -1, by0 + hh), O(ST.metal, '#202028'));
+        light(bx + f.nx * 2, bz + f.nz * 2, 9, signColor(k * 3 + 1), 0.22, 2.5, 0.6);
+      }
+    }
+  }
+
+  // ---------------- other solid things ----------------
+  for (const s of track.shapes) {
+    if (s.kind === 'container') {
+      const g = B(s.x, s.z);
+      const r = rng(s.seed);
+      for (let k = 0; k < s.stack; k++) {
+        const c = PAL.box[Math.floor(r() * PAL.box.length)];
+        const seed = Math.floor(r() * 255);
+        const sh = (r() - 0.5) * 0.25;
+        g.box(s.x + sh, s.z, s.hx, s.hz, k * 2.6, k * 2.6 + 2.59, 0, (i) => (i === 'bottom' ? null : O(i === 'top' ? ST.plain : ST.box, c, { seed })));
+      }
+    } else if (s.kind === 'crane' && s.x < s.cx && s.z < s.cz) {
+      // one crane per 4 legs: draw it from the first leg
+      const g = B(s.cx, s.cz);
+      const yel = O(ST.metal, '#d89a2a');
+      for (const dx of [-6, 6]) for (const dz of [-8, 8]) g.box(s.cx + dx, s.cz + dz, 0.7, 0.7, 0, 32, 0, (i) => (i === 'bottom' ? null : yel));
+      g.box(s.cx, s.cz, 7.5, 9, 32, 35, 0, (i) => (i === 'bottom' ? null : yel));
+      g.box(s.cx, s.cz - 30, 1.4, 34, 34, 36.5, 0, (i) => (i === 'bottom' ? null : yel)); // boom out over the sea
+      g.box(s.cx - 4, s.cz + 4, 2, 2, 35, 38, 0, (i) => (i === 'bottom' ? null : O(ST.office, '#c8c8d0', { seed: 7 })));
+      for (const z of [s.cz - 62, s.cz + 9]) g.box(s.cx, z, 0.4, 0.4, 36.5, 37.2, 0, (i) => (i === 'bottom' ? null : O(ST.neon, '#ff2a3a', { em: 6, pat: 2 })));
+      light(s.cx, s.cz, 14, '#ffd8a0', 0.25);
     } else if (s.kind === 'wall') {
-      W.box(s.x, s.z, s.hx, s.hz, 0, 4, s.rot, C('#2a2746'), { tile: 0, topColor: C('#3a3660') });
-      // glowing line along the inner top edges
-      G.box(s.x, s.z, s.hx + 0.05, s.hz + 0.05, 3.6, 3.9, s.rot, C(NEON.violet, 1.6), { top: false });
+      const g = B(s.x, s.z);
+      g.box(s.x, s.z, s.hx, s.hz, 0, 4, s.rot, (i) => (i === 'bottom' ? null : O(ST.curb, '#5a5868')));
+      g.box(s.x, s.z, s.hx + 0.06, s.hz + 0.06, 3.5, 3.75, s.rot, (i) => (typeof i === 'number' ? O(ST.neon, '#a35bff', { em: 2.5 }) : null));
     } else if (s.kind === 'sea') {
-      W.box(s.x, s.z, s.hx, s.hz, -1, 1.3, s.rot, C('#2a2a44'), { topColor: C('#3d3b5e') });
-      G.box(s.x, s.z, s.hx + 0.04, s.hz + 0.04, 1.0, 1.25, s.rot, C(NEON.cyan, 1.5), { top: false });
+      const g = B(s.x, s.z);
+      g.box(s.x, s.z, s.hx, s.hz, -2, 1.2, s.rot, (i) => (i === 'bottom' ? null : O(ST.curb, '#6a6878')));
+      g.box(s.x, s.z, s.hx + 0.04, s.hz + 0.04, 0.95, 1.15, s.rot, (i) => (typeof i === 'number' ? O(ST.neon, '#22e5ff', { em: 2.2 }) : null));
     } else if (s.kind === 'barrier') {
-      // jersey barrier: grey block with neon stripes
-      W.box(s.x, s.z, s.hx, s.hz, 0, 1.0, s.rot, C('#b9b6cc', 0.5), { topColor: C('#5a5770') });
-      G.box(s.x, s.z, s.hx + 0.03, s.hz + 0.03, 0.55, 0.75, s.rot, C(NEON.yellow, 1.7), { top: false });
+      const g = B(s.x, s.z);
+      g.box(s.x, s.z, s.hx, s.hz, 0, 1.0, s.rot, (i) => (i === 'bottom' ? null : O(ST.curb, s.works ? '#c8b070' : '#a8a8b4')));
+      g.box(s.x, s.z, s.hx + 0.03, s.hz + 0.03, 0.55, 0.75, s.rot, (i) => (typeof i === 'number' ? O(ST.neon, s.works ? '#ff8a2b' : '#ffd23f', { em: 2.4, pat: s.works ? 2 : 0 }) : null));
+      if (s.works) light(s.x, s.z, 8, '#ff8a2b', 0.35);
     } else if (s.kind === 'tower') {
-      W.ring(s.x, s.z, s.r, 0, 160, C('#cfc8ff'), 40, 8);
-      W.disc(s.x, s.z, s.r, 160, C('#141228'), 40);
-      for (let y = 10; y < 160; y += 22) G.ring(s.x, s.z, s.r + 0.15, y, y + 0.6, C(y % 44 < 22 ? NEON.pink : NEON.cyan, 1.8), 40);
-      G.ring(s.x, s.z, s.r + 0.2, 0.2, 0.55, C(NEON.yellow, 1.6), 40);
+      const g = B(s.x, s.z);
+      g.ring(s.x, s.z, s.r, 0, 160, O(ST.glass, '#6a5ea8', { seed: 33 }), 48);
+      g.disc(s.x, s.z, s.r, 160, O(ST.roof, '#4a4858'), 48);
+      for (let y = 12; y < 160; y += 22) g.ring(s.x, s.z, s.r + 0.15, y, y + 0.7, O(ST.neon, y % 44 < 22 ? '#ff3d9a' : '#22e5ff', { em: 3.5 }), 48);
+      g.ring(s.x, s.z, s.r + 0.2, 0.2, 0.6, O(ST.neon, '#ffd23f', { em: 3 }), 48);
+      light(s.x, s.z, s.r + 18, '#ff6ad0', 0.6);
     } else if (s.kind === 'island') {
-      W.ring(s.x, s.z, s.r, 0, 0.7, C('#3a3660'), 48);
-      W.disc(s.x, s.z, s.r, 0.7, C('#1a3a3a'), 48);
-      G.ring(s.x, s.z, s.r + 0.05, 0.45, 0.65, C(NEON.cyan, 1.8), 48);
-      // a glowing fountain sculpture: rings on a pillar
-      W.ring(s.x, s.z, 2.2, 0.7, 14, C('#bfbadf'), 16);
-      for (let k = 0; k < 4; k++) G.ring(s.x, s.z, 4 + k * 2.6, 3 + k * 2.4, 3.3 + k * 2.4, C(k % 2 ? NEON.pink : NEON.violet, 1.9), 32);
-      G.disc(s.x, s.z, s.r - 1.5, 0.72, C('#0f6a7a', 0.7), 48);
+      const g = B(s.x, s.z);
+      g.ring(s.x, s.z, s.r, 0, 0.7, O(ST.curb, '#7a7686'), 48);
+      g.disc(s.x, s.z, s.r, 0.7, O(ST.grass, '#ffffff'), 48);
+      g.ring(s.x, s.z, s.r + 0.05, 0.42, 0.62, O(ST.neon, '#22e5ff', { em: 3 }), 48);
+      // fountain: a pool + glowing rings on a pillar
+      g.ring(s.x, s.z, 11, 0.7, 1.3, O(ST.curb, '#8a8698'), 32);
+      g.disc(s.x, s.z, 11, 1.2, O(ST.water, '#000000'), 32);
+      g.ring(s.x, s.z, 1.6, 1.2, 16, O(ST.metal, '#b8b4d0'), 16);
+      for (let k = 0; k < 4; k++) g.ring(s.x, s.z, 3.5 + k * 2.4, 4 + k * 2.6, 4.35 + k * 2.6, O(ST.neon, k % 2 ? '#ff3d9a' : '#a35bff', { em: 4 }), 32);
+      light(s.x, s.z, 70, '#8a5aff', 0.9);
+      // the glowing rings show up in the wet square (a ring of source spots)
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        light(s.x + Math.sin(a) * (s.r + 1), s.z + Math.cos(a) * (s.r + 1), 10, '#22e5ff', 0.3, 2.5, 0.7);
+        if (k % 2 === 0) light(s.x + Math.sin(a) * 8, s.z + Math.cos(a) * 8, 4, k % 4 ? '#ff3d9a' : '#a35bff', 0.2, 3, 0.9);
+      }
     } else if (s.kind === 'planter') {
-      W.ring(s.x, s.z, s.r, 0, 0.8, C('#3a3660'), 20);
-      W.disc(s.x, s.z, s.r, 0.8, C('#1b4030'), 20);
-      G.ring(s.x, s.z, s.r + 0.04, 0.55, 0.72, C(NEON.green, 1.7), 20);
+      const g = B(s.x, s.z);
+      g.ring(s.x, s.z, s.r, 0, 0.8, O(ST.curb, '#7a7686'), 20);
+      g.disc(s.x, s.z, s.r, 0.8, O(ST.grass, '#ffffff'), 20);
+      g.ring(s.x, s.z, s.r + 0.04, 0.5, 0.68, O(ST.neon, '#3dff9a', { em: 2.6 }), 20);
     }
   }
 
-  // ---- road markings ----
-  const half = STREET / 2;
-  const lim = LINES[LINES.length - 1];
-  const isRoad = (x, z) => !track.shapes.some((s) => s.kind === 'block' && Math.abs(x - s.x) < s.hx + 0.5 && Math.abs(z - s.z) < s.hz + 0.5);
-  const dash = C('#d8d4ff', 0.55);
-  const inPlaza = (x, z) => Math.abs(x) < 110 + half && Math.abs(z) < 110 + half;
-  const inLot = (x, z) => x > 110 - half && z > 110 - half;
-  for (const L of LINES) {
-    for (let t = -lim; t < lim; t += 6) {
-      // north-south street at x = L, then east-west at z = L
-      for (const [x0, z0, x1, z1] of [[L, t, L, t + 3], [t, L, t + 3, L]]) {
-        const mx = (x0 + x1) / 2;
-        const mz = (z0 + z1) / 2;
-        // skip intersections, the plaza and the lot
-        const nearX = LINES.some((q) => Math.abs(mx - q) < half + 2);
-        const nearZ = LINES.some((q) => Math.abs(mz - q) < half + 2);
-        if (nearX && nearZ) continue;
-        if (inPlaza(mx, mz) || inLot(mx, mz)) continue;
-        if (!isRoad(mx, mz)) continue;
-        G.strip(x0, z0, x1, z1, 0.22, 0.02, dash);
+  // ---------------- road markings ----------------
+  const { X, Z } = track;
+  const lot = track.lotC;
+  const inLot = (x, z) => lot && Math.abs(x - lot.x) < lot.hx + 2 && Math.abs(z - lot.z) < lot.hz + 2;
+  const white = O(ST.paint, '#d8d8e2');
+  const yellow = O(ST.paint, '#e0b030');
+  function lineMarks(L, Lc, ns) {
+    for (const l of L) {
+      if (l.ring) continue;
+      for (let j = 0; j < Lc.length - 1; j++) {
+        const a = Lc[j].at + Lc[j].w / 2;
+        const b = Lc[j + 1].at - Lc[j + 1].w / 2;
+        const P = (t, off) => (ns ? [l.at + off, t] : [t, l.at + off]);
+        const mid = (a + b) / 2;
+        const [mx, mz] = P(mid, 0);
+        if (inLot(mx, mz)) continue;
+        const g = B(mx, mz);
+        const seg = (t0, t1, off, w, o) => {
+          const [x0, z0] = P(t0, off);
+          const [x1, z1] = P(t1, off);
+          g.strip(x0, z0, x1, z1, w, 0.012, o);
+        };
+        const cw = 3.6; // crosswalk depth
+        const s0 = a + cw + 1.2;
+        const s1 = b - cw - 1.2;
+        if (l.avenue) {
+          seg(s0, s1, -0.25, 0.5, { ...yellow, pat: 3 });
+          for (const o of [-l.w / 4, l.w / 4]) seg(s0, s1, o, 0.15, { ...white, pat: 1 });
+        } else seg(s0, s1, 0, 0.14, { ...white, pat: 1 });
+        for (const o of [-(l.w / 2 - 0.6), l.w / 2 - 0.6]) seg(s0 - 1, s1 + 1, o, 0.14, white);
+        // crosswalks (zebra across the street) + stop lines
+        for (const [tc, sgn] of [[a + cw / 2 + 0.3, 1], [b - cw / 2 - 0.3, -1]]) {
+          const [x0, z0] = P(tc, -l.w / 2 + 0.6);
+          const [x1, z1] = P(tc, l.w / 2 - 0.6);
+          g.strip(x0, z0, x1, z1, cw, 0.013, { ...white, pat: 2 });
+          const st = tc + sgn * (cw / 2 + 0.9);
+          const side = sgn > 0 ? 1 : -1;
+          const [sx0, sz0] = P(st, 0.3 * side);
+          const [sx1, sz1] = P(st, (l.w / 2 - 0.6) * side);
+          g.strip(sx0, sz0, sx1, sz1, 0.45, 0.013, white);
+        }
       }
     }
   }
-  // plaza: a big glowing ring round the island + a drift-lot grid
-  for (const [rr, col] of [[34, NEON.cyan], [60, NEON.pink]]) {
-    const n = 64;
-    for (let k = 0; k < n; k += 1) {
-      if (k % 2) continue;
-      const a0 = (k / n) * Math.PI * 2;
-      const a1 = ((k + 1) / n) * Math.PI * 2;
-      G.strip(Math.cos(a0) * rr, Math.sin(a0) * rr, Math.cos(a1) * rr, Math.sin(a1) * rr, 0.3, 0.025, C(col, 0.9));
+  lineMarks(X, Z, true);
+  lineMarks(Z, X, false);
+  // the Drift Lot: a neon-ish painted grid + edge
+  if (lot) {
+    light(lot.x, lot.z, 150, '#c8c0ff', 0.3);
+    const g = B(lot.x, lot.z);
+    const vio = O(ST.paint, '#9a7ad8');
+    for (let x = lot.x - lot.hx + 6; x <= lot.x + lot.hx - 6; x += 18) g.strip(x, lot.z - lot.hz + 4, x, lot.z + lot.hz - 4, 0.14, 0.011, vio);
+    for (let z = lot.z - lot.hz + 6; z <= lot.z + lot.hz - 6; z += 18) g.strip(lot.x - lot.hx + 4, z, lot.x + lot.hx - 4, z, 0.14, 0.011, vio);
+  }
+  // Prism Plaza: two glowing rings in the paving
+  if (track.plaza) {
+    const p = track.plaza;
+    const g = B(p.x, p.z);
+    for (const [rr, c] of [[38, '#22e5ff'], [66, '#ff3d9a']]) {
+      const n = 72;
+      for (let k = 0; k < n; k += 2) {
+        const a0 = (k / n) * Math.PI * 2;
+        const a1 = ((k + 1) / n) * Math.PI * 2;
+        g.strip(p.x + Math.sin(a0) * rr, p.z + Math.cos(a0) * rr, p.x + Math.sin(a1) * rr, p.z + Math.cos(a1) * rr, 0.35, 0.075, O(ST.neon, c, { em: 2.2 }));
+      }
     }
   }
-  for (let x = 110; x <= 330; x += 22) G.strip(x, 100, x, 340, 0.12, 0.02, C(NEON.violet, 0.45));
-  for (let z = 110; z <= 330; z += 22) G.strip(100, z, 340, z, 0.12, 0.02, C(NEON.violet, 0.45));
-  void isRoad;
 
-  // ---- skyline outside the walls (no collision, never reachable) ----
-  for (let k = 0; k < 110; k++) {
-    const a = (k / 110) * Math.PI * 2 + r() * 0.03;
-    const dist = 420 + r() * 220;
-    const x = Math.cos(a) * dist;
-    const z = Math.sin(a) * dist;
-    if (z < -380) {
-      if (r() < 0.6) continue; // fewer over the sea (far shore)
+  // ---------------- props that give light (lamps etc.) → light map ----------------
+  for (const p of track.props) {
+    const ox = Math.sin(p.rot || 0);
+    const oz = Math.cos(p.rot || 0);
+    if (p.kind === 'lamp') {
+      if (p.style === 'lantern') {
+        light(p.x, p.z, 9, '#ffb070', 0.75, 1.5, 0.7);
+        lampHeads.push(p.x, 3.3, p.z, 1, 0.7, 0.4);
+      } else if (p.style === 'flood') {
+        light(p.x + ox * 26, p.z + oz * 26, 62, '#e8f0ff', 1.5);
+        light(p.x, p.z, 1, '#e8f0ff', 0, 3, 1);
+        lampHeads.push(p.x, 15, p.z, 0.9, 0.95, 1);
+      } else {
+        // a bright pool under the head + a wide soft fill across the road
+        const warm = ((Math.floor(p.x / 140) * 7 + Math.floor(p.z / 140) * 13) & 3) === 0; // some streets have sodium lamps
+        const lc = warm ? '#ffcf94' : '#eef0ff';
+        light(p.x + ox * 2.2, p.z + oz * 2.2, 13, lc, 2.2, 2.2, 1);
+        light(p.x + ox * 5, p.z + oz * 5, 24, lc, 0.14);
+        lampHeads.push(p.x + ox * 2.2, 7.7, p.z + oz * 2.2, 0.95, 0.95, 1);
+      }
+    } else if (p.kind === 'vend') {
+      light(p.x + ox * 1.2, p.z + oz * 1.2, 4.5, NEONS[(p.hue || 0) % 6], 0.45);
     }
-    const hx = 10 + r() * 16;
-    const hz = 10 + r() * 16;
-    const h = 40 + r() * 150;
-    W.box(x, z, hx, hz, -2, h, r(), C('#a9a3e0', 0.8), { tile: 8, uOff: r() * 7, topColor: C('#141228') });
-    if (r() < 0.6) G.box(x, z, hx + 0.1, hz + 0.1, h - 1, h, 0, C(neon(), 1.4), { top: false });
   }
 
-  // ---- meshes ----
-  const winTex = windowTexture();
-  const walls = new Mesh(W.geometry(), new MeshBasicMaterial({ map: winTex, vertexColors: true }));
-  const glow = new Mesh(G.geometry(), new MeshBasicMaterial({ vertexColors: true, fog: true }));
-  const ground = new Mesh(new PlaneGeometry(1600, 1600), new MeshBasicMaterial({ map: asphaltTexture(), color: '#b8b6d0' }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.material.map.repeat.set(200, 200);
-  // sea: north of the quay
-  const sea = new Mesh(new PlaneGeometry(1800, 700), new MeshBasicMaterial({ color: '#07142a' }));
-  sea.rotation.x = -Math.PI / 2;
-  sea.position.set(0, 0.01, -370 - 350 + 0);
-  // (the ground stops being visible under the sea because the sea sits just above it)
+  // ---------------- meshes ----------------
+  const group = new Group();
+  const mat = worldMaterial(U);
+  const list = [];
+  let tris = 0;
+  for (const c of chunks.values()) {
+    const geo = c.b.geometry();
+    tris += c.b.tris;
+    const m = new Mesh(geo, mat);
+    m.matrixAutoUpdate = false;
+    group.add(m);
+    list.push({ mesh: m, x: c.x, z: c.z });
+  }
+  // ground: one big asphalt plane + the sea
+  const gb = makeBuilder(64);
+  const E = WALL + 900;
+  gb.quad([-E, 0, E], [E, 0, E], [E, 0, -1500], [-E, 0, -1500], O(ST.asphalt, '#ffffff'));
+  gb.quad([-E - 1500, -1.4, -1440], [E + 1500, -1.4, -1440], [E + 1500, -1.4, -4200], [-E - 1500, -1.4, -4200], O(ST.water, '#000000'));
+  const ground = new Mesh(gb.geometry(), mat);
+  ground.frustumCulled = false;
+  group.add(ground);
+  // skyline outside the walls (can't be reached): one mesh, gentler fog
+  const sk = makeBuilder(8192);
+  const r = rng(91);
+  for (let k = 0; k < 340; k++) {
+    const a = r() * Math.PI * 2;
+    const d = 1600 + r() * 900;
+    const x = Math.cos(a) * d * 1.05;
+    const z = Math.sin(a) * d;
+    if (z < -1500 && z > -2600) continue; // the bay
+    const hx = 15 + r() * 25;
+    const hz = 15 + r() * 25;
+    const h = 40 + Math.pow(r(), 1.3) * 260;
+    const st = r() < 0.6 ? ST.glass : ST.office;
+    const tint = (st === ST.glass ? PAL.glass : PAL.office)[Math.floor(r() * 6)];
+    sk.box(x, z, hx, hz, -2, h, 0, (i) => (i === 'bottom' ? null : i === 'top' ? O(ST.roof, '#4a4858') : O(st, tint, { seed: Math.floor(r() * 255) })));
+    if (r() < 0.5) sk.box(x, z, hx + 0.2, hz + 0.2, h - 1.2, h - 0.4, 0, (i) => (typeof i === 'number' ? O(ST.neon, NEONS[Math.floor(r() * 6)], { em: 4 }) : null));
+    if (h > 180) sk.box(x, z, 0.6, 0.6, h, h + 1.2, 0, (i) => (i === 'bottom' ? null : O(ST.neon, '#ff2a3a', { em: 8, pat: 2, seed: Math.floor(r() * 255) })));
+  }
+  const skyline = new Mesh(sk.geometry(), worldMaterial(U, { farFog: true }));
+  skyline.frustumCulled = false;
+  group.add(skyline);
+  tris += sk.tris;
+
+  // hide chunks past the fog
+  function update(cam, far) {
+    const lim = far + CH * 0.75;
+    for (const c of list) c.mesh.visible = Math.hypot(c.x - cam.x, c.z - cam.z) < lim;
+  }
   void quayZ;
-  group.add(ground, sea, walls, glow);
-
-  // ---- cones (they move: one InstancedMesh) ----
-  const coneGeo = new ConeGeometry(0.26, 0.75, 12, 1, false);
-  coneGeo.translate(0, 0.375 + 0.04, 0);
-  const base = new CylinderGeometry(0.34, 0.34, 0.06, 4);
-  base.rotateY(Math.PI / 4);
-  base.translate(0, 0.03, 0);
-  const cg = mergeSimple([coneGeo, base]);
-  // stripe: vertex colours by height
-  const p = cg.attributes.position;
-  const cc = new Float32Array(p.count * 3);
-  for (let i = 0; i < p.count; i++) {
-    const y = p.getY(i);
-    const white = y > 0.36 && y < 0.52;
-    const c = white ? C('#ffffff', 1.3) : C(NEON.orange, 1.15);
-    cc.set([c.r, c.g, c.b], i * 3);
-  }
-  cg.setAttribute('color', new BufferAttribute(cc, 3));
-  const cones = new InstancedMesh(cg, new MeshBasicMaterial({ vertexColors: true }), Math.max(1, track.cones.length));
-  cones.count = track.cones.length;
-  cones.frustumCulled = false;
-  group.add(cones);
-  const tmp = new Object3D();
-  function updateCones(list) {
-    for (let i = 0; i < list.length; i++) {
-      const k = list[i];
-      tmp.position.set(k.x, 0, k.z);
-      tmp.rotation.set(0, k.ang, 0);
-      if (k.down) {
-        // knocked over: lie on its side, rolling
-        tmp.rotation.set(Math.PI / 2, k.ang, 0, 'YXZ');
-        tmp.position.y = 0.26;
-      }
-      tmp.updateMatrix();
-      cones.setMatrixAt(i, tmp.matrix);
-    }
-    cones.instanceMatrix.needsUpdate = true;
-  }
-
-  const sky = makeSky();
-  return { group, sky, updateCones, walls, glow, ground };
-}
-
-// merge a few non-indexed-or-indexed geometries (position only)
-function mergeSimple(list) {
-  const pos = [];
-  for (const g0 of list) {
-    const g = g0.index ? g0.toNonIndexed() : g0;
-    pos.push(...g.attributes.position.array);
-  }
-  const out = new BufferGeometry();
-  out.setAttribute('position', new Float32BufferAttribute(pos, 3));
-  return out;
-}
-
-// the lit materials (car) get this for reflections
-export function carMaterial(color, env) {
-  return new MeshStandardMaterial({ color, metalness: 0.55, roughness: 0.32, envMap: env, envMapIntensity: 1.2 });
+  void BufferAttribute;
+  void PlaneGeometry;
+  void IcosahedronGeometry;
+  return { group, update, lights, lampHeads, chunks: list, tris, signs: signN, material: mat };
 }

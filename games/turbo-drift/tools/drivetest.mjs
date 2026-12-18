@@ -7,7 +7,7 @@
 
 import { createSim, stepSim, resetCar, STEP } from '../js/core/sim.js';
 import { placeCar } from '../js/core/car.js';
-import { TRACK, makeTrack, blocked, EDGE, quayZ, LINES } from '../js/core/track.js';
+import { TRACK, makeTrack, blocked, inBounds } from '../js/core/track.js';
 import { createDrift, stepDrift } from '../js/core/drift.js';
 import { wallGap } from '../js/core/collide.js';
 
@@ -258,18 +258,18 @@ function lapBot(S, corners, laps, maxT) {
   return { done: Math.floor(travelled / N), t, hits, maxStuck };
 }
 if (want('lap')) {
-  const L = LINES;
-  const R = L[L.length - 1];
-  const ring = [[0, R], [-R, R], [-R, -R], [R, -R], [R, R]];
+  const { X, Z } = TRACK;
+  // big loop on the avenues round Downtown (≈ 3.8 km)
+  const ring = [[X[8].at, Z[16].at], [X[8].at, Z[8].at], [X[16].at, Z[8].at], [X[16].at, Z[16].at]];
   const S = createSim(TRACK);
-  placeCar(S.car, 0, R, -Math.PI / 2);
-  const r = lapBot(S, ring, 2, 300);
-  ok('lap ring', r.done >= 2 && r.hits <= 2, `outer ring: ${r.done}/2 laps in ${r.t.toFixed(1)} s, ${r.hits} wall hits, longest stop ${r.maxStuck.toFixed(1)} s`);
-  // inner loop through the plaza streets
-  const sq = [[220, 0], [220, -220], [-110, -220], [-110, 110], [220, 110]];
+  placeCar(S.car, X[8].at, Z[16].at - 40, Math.PI);
+  const r = lapBot(S, ring, 2, 500);
+  ok('lap ring', r.done >= 2 && r.hits <= 2, `avenue loop: ${r.done}/2 laps in ${r.t.toFixed(1)} s, ${r.hits} wall hits, longest stop ${r.maxStuck.toFixed(1)} s`);
+  // smaller loop east of the plaza
+  const sq = [[X[12].at, Z[12].at], [X[16].at, Z[12].at], [X[16].at, Z[16].at], [X[12].at, Z[16].at]];
   const S2 = createSim(TRACK);
-  placeCar(S2.car, 220, 50, Math.PI);
-  const r2 = lapBot(S2, sq, 2, 300);
+  placeCar(S2.car, X[12].at + 40, Z[12].at, Math.PI / 2);
+  const r2 = lapBot(S2, sq, 2, 400);
   ok('lap inner', r2.done >= 2 && r2.hits <= 2, `inner loop: ${r2.done}/2 laps in ${r2.t.toFixed(1)} s, ${r2.hits} wall hits`);
 }
 
@@ -373,7 +373,7 @@ if (want('fuzz')) {
       if (S.left > 0.02) add('inside');
       if (blocked(TRACK, c.x, c.z)) add('tunnel');
       if (c.speed > 92) add('speed');
-      if (Math.abs(c.x) > EDGE || c.z > EDGE || c.z < quayZ(c.x) - 0.5) add('out');
+      if (!inBounds(c.x, c.z, -0.5)) add('out');
       const jump = Math.hypot(c.x - last.x, c.z - last.z);
       if (jump > 1.2 && S.events.at(-1)?.type !== 'reset') add('jump');
       if (Math.abs(wrap(c.h - last.h)) > 0.2 && S.events.at(-1)?.type !== 'reset') add('spinpop');

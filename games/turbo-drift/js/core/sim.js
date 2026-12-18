@@ -8,7 +8,7 @@
 // =============================================================
 
 import { createCar, stepCar, placeCar } from './car.js';
-import { collideCar, makeCones, stepCones, resetCones } from './collide.js';
+import { collideCar, makeProps, stepProps, resetProps } from './collide.js';
 import { safeSpot } from './track.js';
 
 export const STEP = 1 / 120; // physics rate
@@ -19,7 +19,7 @@ export function createSim(track, opts = {}) {
   const S = {
     track,
     car,
-    cones: makeCones(track.cones || []),
+    props: makeProps(track.props || []),
     t: 0,
     events: [],
     contact: { scrape: 0, impact: 0, x: 0, z: 0, nx: 0, nz: 0 },
@@ -45,7 +45,7 @@ export function stepSim(S, inp, dt = STEP) {
   c.scrape = ct.scrape;
   c.impact = ct.impact;
   if (ct.impact > 2.5) S.events.push({ type: 'impact', speed: ct.impact, x: ct.x, z: ct.z, nx: ct.nx, nz: ct.nz });
-  stepCones(S.cones, c, S.track, dt, S.events);
+  stepProps(S.props, c, S.track, dt, S.events);
   S.left = left;
   S.t += dt;
 }
@@ -61,5 +61,5 @@ export function resetCar(S) {
 export function restart(S) {
   const sp = S.track.spawn;
   placeCar(S.car, sp.x, sp.z, sp.h);
-  resetCones(S.cones);
+  resetProps(S.props);
 }

@@ -12,10 +12,10 @@ import {
 } from 'three';
 import { createFx } from './render/fx.js';
 import { createAudio } from './audio.js';
-import { TRACK } from './core/track.js';
+import { TRACK, heightAt } from './core/track.js';
 import { createSim, stepSim, resetCar, restart, STEP } from './core/sim.js';
 import { HANDLING } from './core/car.js';
-import { buildCity } from './render/city.js';
+import { createWorld } from './render/world.js';
 import { createCarView } from './render/car.js';
 import { createChaseCam } from './camera.js';
 import { createInput } from './input.js';
@@ -60,8 +60,8 @@ const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: '
 renderer.toneMapping = ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 const scene = new Scene();
-scene.fog = new Fog('#1d1038', 160, 760);
-const camera = new PerspectiveCamera(62, 1, 0.15, 1400);
+scene.fog = new Fog('#241a3e', 80, 700);
+const camera = new PerspectiveCamera(62, 1, 0.15, 2200);
 let composer = null;
 let fx = null;
 function resize() {
@@ -74,15 +74,19 @@ function resize() {
 addEventListener('resize', resize);
 
 const QUALITY = {
-  low: { ratio: Math.min(devicePixelRatio, 1) * 0.75 },
-  medium: { ratio: Math.min(devicePixelRatio, 1.25) },
-  high: { ratio: Math.min(devicePixelRatio, 1.5) },
+  low: { ratio: Math.min(devicePixelRatio, 1) * 0.75, far: 420 },
+  medium: { ratio: Math.min(devicePixelRatio, 1.25), far: 650 },
+  high: { ratio: Math.min(devicePixelRatio, 1.5), far: 850 },
 };
 let bloomLoading = false;
+let world = null;
 async function applyQuality() {
   const q = QUALITY[settings.quality] || QUALITY.medium;
   renderer.setPixelRatio(q.ratio);
   resize();
+  world?.setFar(q.far);
+  scene.fog.near = Math.min(90, q.far * 0.12);
+  scene.fog.far = q.far;
   // High: neon glow (bloom), loaded only when picked
   if (settings.quality === 'high' && !composer && !bloomLoading) {
     bloomLoading = true;
@@ -105,20 +109,18 @@ async function applyQuality() {
     composer = null;
   }
 }
-applyQuality();
-
 const env = createNeonEnv(renderer);
-scene.add(new HemisphereLight('#9a8cff', '#1a1030', 1.1));
+const hemi = new HemisphereLight('#9a8cff', '#1a1030', 1.1);
+scene.add(hemi);
 const moon = new DirectionalLight('#d8dcff', 1.6);
 moon.position.set(-0.4, 1, -0.6);
 scene.add(moon);
 
-const city = buildCity(TRACK);
-scene.add(city.group, city.sky);
-
 // ---------- game objects ----------
 const sim = createSim(TRACK, { handling: settings.handling });
 const car = sim.car;
+world = createWorld(scene, TRACK, sim.props);
+applyQuality();
 const carView = createCarView(env);
 scene.add(carView.root);
 const cam = createChaseCam(camera, TRACK);
@@ -327,7 +329,7 @@ function step(dt) {
     if (e.type === 'impact') {
       audio.sfx.impact(e.speed);
       cam.bump(Math.min(0.4, e.speed * 0.015));
-    } else if (e.type === 'cone') audio.sfx.cone();
+    } else if (e.type === 'cone' || e.type === 'prop') audio.sfx.cone();
   }
   sim.events.length = 0;
   stepDrift(D, car, STEP, car.drifting ? wallGap(car, TRACK) : 9);
@@ -400,6 +402,7 @@ function tick(dt) {
     if (n >= 24) game.acc = 0;
   }
 }
+const carLight = [0, 0, 0];
 function draw(dt) {
   const a = game.state === 'drive' ? Math.min(1, game.acc / STEP) : 1;
   pose.x = prev.x + (car.x - prev.x) * a;
@@ -411,14 +414,19 @@ function draw(dt) {
   if (driving) audio.update(car, dt, frameHit.scrape);
   else audio.quiet();
   frameHit.scrape = frameHit.impact = 0;
-  city.updateCones(sim.cones);
   if (game.state === 'menu' || game.state === 'loading') {
     // slow orbit round the car on the menu
     const t = performance.now() / 1000;
     camera.position.set(pose.x + Math.sin(t * 0.15) * 9, 3.2, pose.z + Math.cos(t * 0.15) * 9);
     camera.lookAt(pose.x, 0.8, pose.z);
   } else cam.update(car, pose, dt);
-  city.sky.position.copy(camera.position);
+  carView.root.position.y = heightAt(TRACK, pose.x, pose.z);
+  camera.userData.pxScale = innerHeight * renderer.getPixelRatio() * 0.5 / Math.tan((camera.fov * Math.PI) / 360);
+  world.update(game.paused ? 0 : dt, camera, car, pose);
+  // the car is lit by the street around it (the city's baked light map)
+  world.lightAt(pose.x, pose.z, carLight);
+  hemi.intensity = 0.55 + Math.min(1.6, (carLight[0] + carLight[1] + carLight[2]) * 0.35) + world.U.uFlash.value * 2;
+  moon.intensity = 0.8 + world.U.uFlash.value * 6;
   if (game.state === 'drive') drawHud(dt);
   if (composer) composer.render();
   else renderer.render(scene, camera);
@@ -474,6 +482,7 @@ requestAnimationFrame((t) => {
 // ---------- test hooks (?test=1) ----------
 if (TEST) {
   window.__td = {
+    world,
     get sim() {
       return sim;
     },

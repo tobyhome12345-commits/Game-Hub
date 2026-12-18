@@ -12,6 +12,7 @@
 // =============================================================
 
 import { TUNING } from './car.js';
+import { PROPS } from './track.js';
 
 export const BUMP = {
   bounce: 0.22, // restitution
@@ -232,53 +233,103 @@ export function collideCar(c, track, contact) {
 }
 
 // ---- cones ----
-export function makeCones(list) {
-  return list.map((p) => ({ x: p.x, z: p.z, x0: p.x, z0: p.z, vx: 0, vz: 0, spin: 0, ang: 0, down: false, hitT: -1 }));
+// ---------- props: cones, bins, lamps… (knocked flying, then tidied away later) ----------
+const PCELL = 10;
+const pkey = (i, j) => i * 100003 + j;
+export function makeProps(list) {
+  const items = list.map((p, idx) => ({
+    idx,
+    kind: p.kind,
+    def: PROPS[p.kind] || PROPS.cone,
+    x: p.x,
+    z: p.z,
+    x0: p.x,
+    z0: p.z,
+    rot0: p.rot || 0,
+    ang: p.rot || 0,
+    vx: 0,
+    vz: 0,
+    spin: 0,
+    down: false,
+    hitT: -1,
+    fall: 0, // 0 → 1: falling over (lamps, signs…)
+    fx: 0, // fall direction
+    fz: 0,
+    src: p,
+  }));
+  const grid = new Map();
+  for (const k of items) {
+    const key = pkey(Math.floor(k.x / PCELL), Math.floor(k.z / PCELL));
+    if (!grid.has(key)) grid.set(key, []);
+    grid.get(key).push(k);
+  }
+  return { items, grid, awake: new Set(), version: 0, t: 0 };
 }
+// back-compat names (old cone API)
+export const makeCones = makeProps;
 
-// the car hits cones; cones slide, spin and stop; they bump off walls
-export function stepCones(cones, c, track, dt, events) {
-  const r = BUMP.coneR;
-  const m = BUMP.coneMass;
+const TOUCH = [];
+export function stepProps(P, c, track, dt, events) {
+  if (Array.isArray(P)) return; // old callers
+  P.t += dt;
   carFrame(c, F);
-  for (const k of cones) {
-    // car contact (only check close ones)
-    if (Math.abs(k.x - c.x) < HL + 1 && Math.abs(k.z - c.z) < HL + 1) {
-      const hit = boxVsCircle(c, k.x, k.z, r, F);
-      if (hit) {
-        // normal from cone to car is hit.n → the cone goes the other way
-        const rx = hit.px - c.x;
-        const rz = hit.pz - c.z;
-        const vpx = c.vx + c.w * rz - k.vx;
-        const vpz = c.vz - c.w * rx - k.vz;
-        const vn = vpx * hit.nx + vpz * hit.nz;
-        if (vn < 0) {
-          const rn = hit.nx * rz - hit.nz * rx;
-          const j = (-(1 + 0.4) * vn) / (1 / M + (rn * rn) / I + 1 / m);
-          c.vx += (j * hit.nx) / M;
-          c.vz += (j * hit.nz) / M;
-          c.w += (j * rn) / I;
-          k.vx -= (j * hit.nx) / m;
-          k.vz -= (j * hit.nz) / m;
-          k.spin = (Math.random() - 0.5) * 2 * BUMP.coneSpin;
-          if (!k.down) events.push({ type: 'cone', x: k.x, z: k.z, speed: -vn });
-          k.down = true;
-          k.hitT = 0;
-        }
-        k.x -= hit.nx * hit.depth;
-        k.z -= hit.nz * hit.depth;
-      }
+  // 1. props near the car (by their home cell) + any that are moving / moved
+  TOUCH.length = 0;
+  const reach = HL + 1.2;
+  for (let i = Math.floor((c.x - reach) / PCELL); i <= Math.floor((c.x + reach) / PCELL); i++)
+    for (let j = Math.floor((c.z - reach) / PCELL); j <= Math.floor((c.z + reach) / PCELL); j++) {
+      const list = P.grid.get(pkey(i, j));
+      if (list) for (const k of list) if (!k.down) TOUCH.push(k);
     }
+  for (const k of P.awake) TOUCH.push(k);
+  for (const k of TOUCH) {
+    if (Math.abs(k.x - c.x) > reach || Math.abs(k.z - c.z) > reach) continue;
+    const r = k.def.r;
+    const m = k.def.m;
+    const hit = boxVsCircle(c, k.x, k.z, r, F);
+    if (!hit) continue;
+    const rx = hit.px - c.x;
+    const rz = hit.pz - c.z;
+    const vpx = c.vx + c.w * rz - k.vx;
+    const vpz = c.vz - c.w * rx - k.vz;
+    const vn = vpx * hit.nx + vpz * hit.nz;
+    if (vn < 0) {
+      const rn = hit.nx * rz - hit.nz * rx;
+      const j = (-(1 + 0.4) * vn) / (1 / M + (rn * rn) / I + 1 / m);
+      c.vx += (j * hit.nx) / M;
+      c.vz += (j * hit.nz) / M;
+      c.w += (j * rn) / I;
+      k.vx -= (j * hit.nx) / m;
+      k.vz -= (j * hit.nz) / m;
+      k.spin = (Math.random() - 0.5) * 2 * BUMP.coneSpin * (k.kind === 'cone' || k.kind === 'bin' || k.kind === 'barrel' ? 1 : 0.3);
+      if (!k.down) {
+        events.push({ type: 'prop', kind: k.kind, x: k.x, z: k.z, speed: -vn });
+        const sp = Math.hypot(k.vx, k.vz) || 1;
+        k.fx = k.vx / sp;
+        k.fz = k.vz / sp;
+      }
+      k.down = true;
+      k.hitT = 0;
+      P.awake.add(k);
+      P.version++;
+    }
+    k.x -= hit.nx * hit.depth;
+    k.z -= hit.nz * hit.depth;
+  }
+  // 2. move the awake ones (slide, spin, bounce off walls); tidy far-away knocked ones back home
+  for (const k of P.awake) {
+    const r = k.def.r;
+    k.hitT += dt;
+    if (k.fall < 1) k.fall = Math.min(1, k.fall + dt * (0.6 + k.fall * 4));
     if (k.vx || k.vz) {
       k.x += k.vx * dt;
       k.z += k.vz * dt;
       k.ang += k.spin * dt;
-      const d = Math.exp(-BUMP.coneDrag * dt);
+      const d = Math.exp(-k.def.drag * dt);
       k.vx *= d;
       k.vz *= d;
       k.spin *= d;
-      if (Math.hypot(k.vx, k.vz) < 0.05) k.vx = k.vz = 0;
-      // walls: push out + bounce
+      if (Math.hypot(k.vx, k.vz) < 0.05) k.vx = k.vz = k.spin = 0;
       for (const s of track.near(k.x, k.z, r + 0.5)) {
         let nx = 0;
         let nz = 0;
@@ -286,11 +337,11 @@ export function stepCones(cones, c, track, dt, events) {
         if (s.type === 'circle') {
           const dx = k.x - s.x;
           const dz = k.z - s.z;
-          const d = Math.hypot(dx, dz);
-          if (d >= s.r + r || d < 1e-6) continue;
-          nx = dx / d;
-          nz = dz / d;
-          depth = s.r + r - d;
+          const d2 = Math.hypot(dx, dz);
+          if (d2 >= s.r + r || d2 < 1e-6) continue;
+          nx = dx / d2;
+          nz = dz / d2;
+          depth = s.r + r - d2;
         } else {
           const dx = k.x - s.x;
           const dz = k.z - s.z;
@@ -300,12 +351,12 @@ export function stepCones(cones, c, track, dt, events) {
           const qb = Math.max(-s.hz, Math.min(s.hz, b));
           const ea = a - qa;
           const eb = b - qb;
-          const d = Math.hypot(ea, eb);
-          if (d >= r) continue;
-          if (d > 1e-6) {
-            nx = (s.ux * ea + s.vx * eb) / d;
-            nz = (s.uz * ea + s.vz * eb) / d;
-            depth = r - d;
+          const d2 = Math.hypot(ea, eb);
+          if (d2 >= r) continue;
+          if (d2 > 1e-6) {
+            nx = (s.ux * ea + s.vx * eb) / d2;
+            nz = (s.uz * ea + s.vz * eb) / d2;
+            depth = r - d2;
           } else {
             const oa = s.hx - Math.abs(a);
             const ob = s.hz - Math.abs(b);
@@ -328,14 +379,26 @@ export function stepCones(cones, c, track, dt, events) {
           k.vz -= 1.4 * vn * nz;
         }
       }
+      P.version++;
+    } else if (k.hitT > 25 && Math.hypot(k.x - c.x, k.z - c.z) > 160) {
+      resetProp(k);
+      P.awake.delete(k);
+      P.version++;
     }
-    if (k.hitT >= 0) k.hitT += dt;
   }
 }
+export const stepCones = stepProps;
 
-export function resetCones(cones) {
-  for (const k of cones) Object.assign(k, { x: k.x0, z: k.z0, vx: 0, vz: 0, spin: 0, ang: 0, down: false, hitT: -1 });
+function resetProp(k) {
+  Object.assign(k, { x: k.x0, z: k.z0, vx: 0, vz: 0, spin: 0, ang: k.rot0, down: false, hitT: -1, fall: 0 });
 }
+export function resetProps(P) {
+  if (Array.isArray(P)) return;
+  for (const k of P.awake) resetProp(k);
+  P.awake.clear();
+  P.version++;
+}
+export const resetCones = resetProps;
 
 const EP = Array.from({ length: 8 }, () => [0, 0]);
 function edgePoints(c) {

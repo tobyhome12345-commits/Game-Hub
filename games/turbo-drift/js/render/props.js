@@ -1,0 +1,343 @@
+// =============================================================
+//  PROPS — lamps, signals, trees, bins, benches, cones, parked cars
+// =============================================================
+//  One InstancedMesh per kind, holding only the props within range of
+//  the camera (re-picked every ~0.3 s or when the camera moves).
+//  Knocked props (sim.props.awake) are re-posed every frame: they
+//  slide, spin and topple over; lamps go dark when they fall.
+//  All share the world shader (instanced), so the light map,
+//  headlights and fog work on them too.
+// =============================================================
+
+import { InstancedMesh, InstancedBufferAttribute, Matrix4, Quaternion, Vector3, Color, IcosahedronGeometry, ConeGeometry, CylinderGeometry, DynamicDrawUsage, Points, BufferGeometry, BufferAttribute, ShaderMaterial, AdditiveBlending } from 'three';
+import { makeBuilder, O, ST } from './geo.js';
+import { worldMaterial } from './worldMat.js';
+import { heightAt } from '../core/track.js';
+
+// ---------- the models (local: y up from the ground, +z = towards the street) ----------
+function boxP(g, x, y0, z, hx, hz, y1, o, rot = 0) {
+  g.box(x, z, hx, hz, y0, y1, rot, (i) => (i === 'bottom' ? null : typeof o === 'function' ? o(i) : o));
+}
+function models() {
+  const M = {};
+  const pole = O(ST.metal, '#3a3c48');
+  // street lamp: pole, arm over the road, a glowing head
+  let g = makeBuilder(256);
+  boxP(g, 0, 0, 0, 0.16, 0.16, 0.5, pole);
+  boxP(g, 0, 0.5, 0, 0.09, 0.09, 7.9, pole);
+  boxP(g, 0, 7.75, 1.2, 0.06, 1.25, 7.85, pole);
+  boxP(g, 0, 7.55, 2.25, 0.22, 0.45, 7.78, O(ST.metal, '#2a2a32'));
+  g.quad([-0.2, 7.54, 2.65], [0.2, 7.54, 2.65], [0.2, 7.54, 1.85], [-0.2, 7.54, 1.85], O(ST.neon, '#f4f2ff', { em: 9 }));
+  M.lamp = g.geometry();
+  // park lantern
+  g = makeBuilder(128);
+  boxP(g, 0, 0, 0, 0.08, 0.08, 3.0, O(ST.metal, '#2a2a30'));
+  boxP(g, 0, 3.0, 0, 0.2, 0.2, 3.55, O(ST.neon, '#ffb070', { em: 5 }));
+  boxP(g, 0, 3.55, 0, 0.26, 0.26, 3.65, O(ST.metal, '#2a2a30'));
+  M.lantern = g.geometry();
+  // flood light tower
+  g = makeBuilder(128);
+  boxP(g, 0, 0, 0, 0.3, 0.3, 14, pole);
+  boxP(g, 0, 14, 0.3, 1.3, 0.25, 15.2, O(ST.metal, '#2a2a32'));
+  g.quad([-1.2, 14.0, 0.58], [1.2, 14.0, 0.58], [1.2, 15.1, 0.58], [-1.2, 15.1, 0.58], O(ST.neon, '#eef4ff', { em: 8 }));
+  M.flood = g.geometry();
+  // traffic signal: pole + arm + light box
+  g = makeBuilder(256);
+  boxP(g, 0, 0, 0, 0.12, 0.12, 6, pole);
+  boxP(g, 0, 5.6, 2.2, 0.07, 2.2, 5.75, pole);
+  boxP(g, 0, 4.6, 3.8, 0.22, 0.2, 5.6, O(ST.metal, '#18181e'));
+  for (const [y, c, e] of [[5.35, '#ff2a2a', 0.6], [5.1, '#ffb020', 0.4], [4.85, '#20ff80', 5]]) g.quad([-0.12, y - 0.1, 4.01], [0.12, y - 0.1, 4.01], [0.12, y + 0.1, 4.01], [-0.12, y + 0.1, 4.01], O(ST.neon, c, { em: e }));
+  boxP(g, 0, 2.2, 0.13, 0.15, 0.04, 2.8, O(ST.metal, '#18181e'));
+  M.signal = g.geometry();
+  // street name sign
+  g = makeBuilder(128);
+  boxP(g, 0, 0, 0, 0.05, 0.05, 2.9, pole);
+  boxP(g, 0.45, 2.55, 0, 0.45, 0.02, 2.8, O(ST.plain, '#1f6a4a'));
+  boxP(g, 0, 2.9, 0.45, 0.02, 0.45, 3.15, O(ST.plain, '#1f6a4a'));
+  M.sign = g.geometry();
+  // bin
+  g = makeBuilder(64);
+  boxP(g, 0, 0, 0, 0.28, 0.28, 0.9, O(ST.metal, '#3a4a46'));
+  boxP(g, 0, 0.9, 0, 0.31, 0.31, 0.98, O(ST.metal, '#22282a'));
+  M.bin = g.geometry();
+  // bench
+  g = makeBuilder(64);
+  boxP(g, -0.75, 0, 0, 0.05, 0.22, 0.45, pole);
+  boxP(g, 0.75, 0, 0, 0.05, 0.22, 0.45, pole);
+  boxP(g, 0, 0.42, 0, 0.9, 0.24, 0.5, O(ST.plain, '#6a4a36'));
+  boxP(g, 0, 0.5, -0.24, 0.9, 0.04, 0.95, O(ST.plain, '#6a4a36'));
+  M.bench = g.geometry();
+  // hydrant
+  g = makeBuilder(64);
+  boxP(g, 0, 0, 0, 0.14, 0.14, 0.7, O(ST.metal, '#c02a2a'));
+  boxP(g, 0, 0.7, 0, 0.1, 0.1, 0.82, O(ST.metal, '#a02020'));
+  boxP(g, 0, 0.42, 0, 0.22, 0.05, 0.5, O(ST.metal, '#c02a2a'));
+  M.hydrant = g.geometry();
+  // vending machine (front glows; tinted per instance)
+  g = makeBuilder(64);
+  boxP(g, 0, 0, 0, 0.5, 0.38, 1.9, O(ST.metal, '#dadae6'));
+  g.quad([-0.42, 0.25, 0.385], [0.42, 0.25, 0.385], [0.42, 1.8, 0.385], [-0.42, 1.8, 0.385], O(ST.neon, '#ffffff', { em: 2.2 }));
+  M.vend = g.geometry();
+  // traffic cone
+  const cone = new ConeGeometry(0.26, 0.72, 10, 1, true);
+  cone.translate(0, 0.4, 0);
+  g = makeBuilder(128);
+  g.addGeometry(cone, null, null, (i, p) => O(p[1] > 0.38 && p[1] < 0.52 ? ST.neon : ST.plain, p[1] > 0.38 && p[1] < 0.52 ? '#ffffff' : '#ff6a1a', { em: 0.6 }));
+  boxP(g, 0, 0, 0, 0.32, 0.32, 0.05, O(ST.plain, '#d04a10'));
+  M.cone = g.geometry();
+  // trees: trunk + puffy crown (variant 0 green-teal, 1 blossom pink)
+  for (const v of [0, 1]) {
+    g = makeBuilder(512);
+    boxP(g, 0, 0, 0, 0.13, 0.13, 3.0, O(ST.plain, '#3a2a24'));
+    g.quad([-0.7, 0.02, 0.7], [0.7, 0.02, 0.7], [0.7, 0.02, -0.7], [-0.7, 0.02, -0.7], O(ST.metal, '#1a1a1e'));
+    const blobs = v ? [[0, 4.2, 0, 2.2], [1.1, 3.8, 0.4, 1.5], [-1, 3.9, -0.5, 1.6], [0.3, 5.2, -0.3, 1.4]] : [[0, 4.5, 0, 2.0], [0.8, 3.9, 0.6, 1.4], [-0.9, 4.1, -0.4, 1.5], [0, 5.6, 0, 1.3]];
+    const leaf = v ? '#ff7ab8' : '#2e7a5a';
+    for (const [bx, by, bz, br] of blobs) {
+      const ico = new IcosahedronGeometry(br, 1);
+      g.addGeometry(ico, O(ST.leaf, leaf), (p, n) => {
+        const k = 1 + Math.sin(p[0] * 3.1 + p[1] * 2.3) * 0.12;
+        return [[bx + p[0] * k, by + p[1] * k * 0.85, bz + p[2] * k], n];
+      });
+    }
+    M['tree' + v] = g.geometry();
+  }
+  // parked car: body, cabin, glass, lights, wheels (tinted per instance)
+  g = makeBuilder(512);
+  boxP(g, 0, 0.28, 0, 0.92, 2.2, 0.92, O(ST.metal, '#ffffff'));
+  boxP(g, 0, 0.92, -0.2, 0.8, 1.15, 1.42, O(ST.metal, '#ffffff'));
+  for (const [a, b, c, d] of [
+    [[-0.79, 0.95, 0.96], [0.79, 0.95, 0.96], [0.72, 1.4, 0.75], [-0.72, 1.4, 0.75]],
+    [[0.79, 0.95, -1.36], [-0.79, 0.95, -1.36], [-0.72, 1.4, -1.15], [0.72, 1.4, -1.15]],
+  ])
+    g.quad(a, b, c, d, O(ST.plain, '#0a0c14'));
+  g.quad([0.81, 0.98, -1.25], [0.81, 0.98, 0.85], [0.81, 1.35, 0.75], [0.81, 1.35, -1.15], O(ST.plain, '#0a0c14'));
+  g.quad([-0.81, 0.98, 0.85], [-0.81, 0.98, -1.25], [-0.81, 1.35, -1.15], [-0.81, 1.35, 0.75], O(ST.plain, '#0a0c14'));
+  g.quad([0.85, 0.65, -2.21], [-0.85, 0.65, -2.21], [-0.85, 0.78, -2.21], [0.85, 0.78, -2.21], O(ST.neon, '#ff2030', { em: 0.6 }));
+  for (const [x, z] of [[-0.85, 1.4], [0.85, 1.4], [-0.85, -1.4], [0.85, -1.4]]) {
+    const w = new CylinderGeometry(0.33, 0.33, 0.24, 12);
+    w.rotateZ(Math.PI / 2);
+    g.addGeometry(w, O(ST.plain, '#0c0c10'), (p, n) => [[p[0] + x, p[1] + 0.33, p[2] + z], n]);
+  }
+  M.parked = g.geometry();
+  return M;
+}
+
+const RANGE = { lamp: 420, lantern: 260, flood: 600, signal: 360, sign: 200, bin: 200, bench: 200, hydrant: 160, vend: 260, cone: 300, tree0: 420, tree1: 420, parked: 300 };
+const CAP = { lamp: 1400, lantern: 300, flood: 8, signal: 600, sign: 300, bin: 300, bench: 260, hydrant: 160, vend: 220, cone: 120, tree0: 1200, tree1: 1200, parked: 1800 };
+const CARS = ['#c8ccd8', '#1a1c24', '#8a1c24', '#2a4a8a', '#e0e0e6', '#4a4a52', '#c8a040', '#2a6a5a', '#6a2a8a', '#d06a20'];
+const VEND = ['#22e5ff', '#ff3d9a', '#a35bff', '#ffd23f', '#3dff9a', '#ff8a2b'];
+
+export function createProps(track, simProps, U) {
+  const geos = models();
+  const meshes = {};
+  const group = [];
+  const mat = worldMaterial(U); // ONE material (+ instanceColor everywhere: white = no tint)
+  for (const kind of Object.keys(CAP)) {
+    const m = new InstancedMesh(geos[kind], mat, CAP[kind]);
+    m.count = 0;
+    m.frustumCulled = false;
+    m.instanceMatrix.setUsage(DynamicDrawUsage);
+    const ap = new InstancedBufferAttribute(new Float32Array(CAP[kind] * 4), 4);
+    ap.setUsage(DynamicDrawUsage);
+    m.geometry.setAttribute('aProp', ap);
+    m.instanceColor = new InstancedBufferAttribute(new Float32Array(CAP[kind] * 3).fill(1), 3);
+    m.instanceColor.setUsage(DynamicDrawUsage);
+    meshes[kind] = m;
+    group.push(m);
+  }
+
+  // ---- what can be shown: live props (from the sim) + static solids (trees, parked cars) ----
+  const items = []; // { kind, ref (sim prop) | null, x, z, rot, s, color }
+  const kindOf = (p) => (p.kind === 'lamp' ? (p.src.style === 'lantern' ? 'lantern' : p.src.style === 'flood' ? 'flood' : 'lamp') : p.kind);
+  for (const p of simProps.items) items.push({ kind: kindOf(p), ref: p, x: p.x0, z: p.z0 });
+  for (const s of track.shapes) {
+    if (s.kind === 'tree') items.push({ kind: 'tree' + (s.variant || 0), x: s.x, z: s.z, rot: (s.x * 7.3 + s.z) % 6.28, s: s.s || 1 });
+    else if (s.kind === 'parked') items.push({ kind: 'parked', x: s.x, z: s.z, rot: s.flip ? Math.PI : 0, color: new Color(CARS[s.seed % CARS.length]) });
+  }
+  // grid for picking (64 m cells)
+  const GC = 64;
+  const grid = new Map();
+  for (const it of items) {
+    const k = Math.floor(it.x / GC) * 1000 + Math.floor(it.z / GC);
+    if (!grid.has(k)) grid.set(k, []);
+    grid.get(k).push(it);
+  }
+
+  const m4 = new Matrix4();
+  const q = new Quaternion();
+  const qy = new Quaternion();
+  const ax = new Vector3();
+  const up = new Vector3(0, 1, 0);
+  const pos = new Vector3();
+  const scl = new Vector3(1, 1, 1);
+  const tmpC = new Color();
+  const slot = new Map(); // sim prop → [mesh, index]
+  function pose(it, mesh, i) {
+    const p = it.ref;
+    let x = it.x;
+    let z = it.z;
+    let rot = it.rot || 0;
+    let tilt = 0;
+    let lit = 1;
+    if (p) {
+      x = p.x;
+      z = p.z;
+      rot = p.ang;
+      if (p.down) {
+        const isCone = p.kind === 'cone' || p.kind === 'bin' || p.kind === 'barrel';
+        tilt = isCone ? Math.PI / 2 : p.fall * (Math.PI / 2 - 0.08);
+        lit = p.fall > 0.15 ? 0 : 1;
+        ax.set(p.fz || 0, 0, -(p.fx || 1)).normalize();
+      }
+    }
+    const y = heightAt(track, x, z) + (p && p.down && (p.kind === 'cone' || p.kind === 'bin') ? 0.26 : 0);
+    qy.setFromAxisAngle(up, rot);
+    if (tilt) {
+      q.setFromAxisAngle(ax, tilt);
+      q.multiply(qy);
+    } else q.copy(qy);
+    pos.set(x, y, z);
+    const s = it.s || 1;
+    scl.set(s, s, s);
+    m4.compose(pos, q, scl);
+    mesh.setMatrixAt(i, m4);
+    const ap = mesh.geometry.attributes.aProp;
+    ap.array[i * 4] = lit;
+    ap.array[i * 4 + 1] = ((it.x * 13.1 + it.z * 7.7) % 1 + 1) % 1;
+    if (mesh.instanceColor) {
+      if (it.color) tmpC.copy(it.color);
+      else if (it.kind === 'vend') tmpC.set(VEND[(p?.src.hue || 0) % 6]);
+      else tmpC.setRGB(1, 1, 1);
+      mesh.setColorAt(i, tmpC);
+    }
+  }
+
+  let lastX = 1e9;
+  let lastZ = 1e9;
+  let timer = 0;
+  let lastVersion = -1;
+  function refresh(cx, cz) {
+    for (const m of group) m.count = 0;
+    slot.clear();
+    const maxR = 600;
+    const i0 = Math.floor((cx - maxR) / GC);
+    const i1 = Math.floor((cx + maxR) / GC);
+    const j0 = Math.floor((cz - maxR) / GC);
+    const j1 = Math.floor((cz + maxR) / GC);
+    for (let i = i0; i <= i1; i++)
+      for (let j = j0; j <= j1; j++) {
+        const list = grid.get(i * 1000 + j);
+        if (!list) continue;
+        for (const it of list) {
+          const x = it.ref ? it.ref.x : it.x;
+          const z = it.ref ? it.ref.z : it.z;
+          const d = Math.hypot(x - cx, z - cz);
+          if (d > RANGE[it.kind]) continue;
+          const m = meshes[it.kind];
+          if (m.count >= CAP[it.kind]) continue;
+          const k = m.count++;
+          pose(it, m, k);
+          if (it.ref) slot.set(it.ref, [m, k, it]);
+        }
+      }
+    // knocked props far from home
+    for (const p of simProps.awake) {
+      if (slot.has(p)) continue;
+      const it = items[p.idx];
+      const m = meshes[it.kind];
+      if (m.count >= CAP[it.kind]) continue;
+      const k = m.count++;
+      pose(it, m, k);
+      slot.set(p, [m, k, it]);
+    }
+    for (const m of group) {
+      m.instanceMatrix.needsUpdate = true;
+      m.geometry.attributes.aProp.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
+  }
+  function update(cam, dt) {
+    timer -= dt;
+    if (timer <= 0 || Math.hypot(cam.x - lastX, cam.z - lastZ) > 25) {
+      timer = 0.35;
+      lastX = cam.x;
+      lastZ = cam.z;
+      refresh(cam.x, cam.z);
+      lastVersion = simProps.version;
+      return;
+    }
+    if (simProps.version !== lastVersion) {
+      lastVersion = simProps.version;
+      const touched = new Set();
+      for (const p of simProps.awake) {
+        let s = slot.get(p);
+        if (!s) {
+          const it = items[p.idx];
+          const m = meshes[it.kind];
+          if (m.count >= CAP[it.kind]) continue;
+          s = [m, m.count++, it];
+          slot.set(p, s);
+        }
+        pose(s[2], s[0], s[1]);
+        touched.add(s[0]);
+      }
+      // props tidied back home: re-pose everything once
+      for (const [p, s] of slot) if (!p.down && p.hitT < 0 && s[2].ref && (p.x !== s[2].ref.x0 || p.z !== s[2].ref.z0)) pose(s[2], s[0], s[1]);
+      for (const m of touched) {
+        m.instanceMatrix.needsUpdate = true;
+        m.geometry.attributes.aProp.needsUpdate = true;
+      }
+    }
+  }
+  function force() {
+    timer = 0;
+  }
+  return { meshes: group, update, force };
+}
+
+// ---------- far-away lamp heads: soft glowing dots (one draw call) ----------
+export function createLampGlow(heads, U) {
+  const n = heads.length / 6;
+  const g = new BufferGeometry();
+  const pos = new Float32Array(n * 3);
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    pos.set(heads.slice(i * 6, i * 6 + 3), i * 3);
+    col.set(heads.slice(i * 6 + 3, i * 6 + 6), i * 3);
+  }
+  g.setAttribute('position', new BufferAttribute(pos, 3));
+  g.setAttribute('color', new BufferAttribute(col, 3));
+  const m = new ShaderMaterial({
+    uniforms: { uFog: U.uFog, uScale: { value: 400 }, uFlash: U.uFlash },
+    vertexShader: /* glsl */ `
+      attribute vec3 color;
+      uniform float uScale;
+      varying vec3 vC;
+      varying float vF;
+      uniform vec2 uFog;
+      void main(){
+        vec4 mv = modelViewMatrix * vec4(position, 1.);
+        float d = -mv.z;
+        vC = color;
+        vF = (1. - smoothstep(uFog.x, uFog.y * 1.05, d)) * smoothstep(8., 40., d);
+        gl_PointSize = clamp(uScale * 1.6 / d, 1.5, 48.);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      varying vec3 vC;
+      varying float vF;
+      void main(){
+        vec2 p = gl_PointCoord - .5;
+        float r = length(p) * 2.;
+        float a = exp(-r * r * 5.) + exp(-r * 18.) * .8;
+        gl_FragColor = vec4(vC * a * vF * 1.6, 1.);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+  });
+  const pts = new Points(g, m);
+  pts.frustumCulled = false;
+  pts.renderOrder = 2;
+  return pts;
+}

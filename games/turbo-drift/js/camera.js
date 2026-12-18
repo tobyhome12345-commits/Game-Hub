@@ -33,12 +33,13 @@ export function createChaseCam(camera, track) {
   const pos = new Vector3();
   const look = new Vector3();
   let first = true;
-  const blockers = track.shapes.filter((s) => s.kind === 'block' || s.kind === 'tower' || s.kind === 'wall');
+  const BLOCKS = new Set(['bldg', 'block', 'tower', 'wall', 'container', 'crane']);
 
   // how far along the ray from the car (x, z) toward the camera is clear (2D, buildings only)
   function clearDist(x, z, dx, dz, max) {
     let best = max;
-    for (const s of blockers) {
+    for (const s of track.near(x, z, max + 2)) {
+      if (!BLOCKS.has(s.kind)) continue;
       if (Math.abs(s.x - x) > s.br + max + 2 || Math.abs(s.z - z) > s.br + max + 2) continue;
       let t;
       if (s.type === 'circle') {
