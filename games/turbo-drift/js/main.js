@@ -8,7 +8,7 @@
 // =============================================================
 
 import {
-  WebGLRenderer, PerspectiveCamera, Scene, Fog, HemisphereLight, DirectionalLight, ACESFilmicToneMapping, Vector2,
+  WebGLRenderer, PerspectiveCamera, Scene, Fog, HemisphereLight, DirectionalLight, PointLight, Color, ACESFilmicToneMapping, Vector2,
 } from 'three';
 import { createFx } from './render/fx.js';
 import { createAudio } from './audio.js';
@@ -17,11 +17,11 @@ import { createSim, stepSim, resetCar, restart, STEP } from './core/sim.js';
 import { HANDLING } from './core/car.js';
 import { createWorld } from './render/world.js';
 import { createReflection } from './render/reflect.js';
-import { createCarView } from './render/car.js';
+import { createCarView, PAINTS } from './render/car.js';
 import { createChaseCam } from './camera.js';
 import { createInput } from './input.js';
 import { createHud } from './hud.js';
-import { createNeonEnv } from '../../neon-strike/js/render/materials.js';
+import { createCityEnv } from './render/env.js';
 import { createDrift, stepDrift, resetDrift, bank, bankProgress } from './core/drift.js';
 import { MODES, MODE_LIST } from './core/modes.js';
 import { wallGap } from './core/collide.js';
@@ -53,6 +53,7 @@ const settings = {
   quality: store.get('quality', matchMedia('(pointer: coarse)').matches ? 'low' : 'medium'),
   handling: store.get('handling', 'arcade'),
   sound: store.get('sound', true),
+  paint: store.get('paint', PAINTS[0].hex),
 };
 
 // ---------- renderer / scene ----------
@@ -121,8 +122,8 @@ async function applyQuality() {
     lensPass = null;
   }
 }
-const env = createNeonEnv(renderer);
-const hemi = new HemisphereLight('#9a8cff', '#1a1030', 1.1);
+const env = createCityEnv(renderer);
+const hemi = new HemisphereLight('#bdbbe6', '#1a1030', 1.1);
 scene.add(hemi);
 const moon = new DirectionalLight('#d8dcff', 1.6);
 moon.position.set(-0.4, 1, -0.6);
@@ -135,8 +136,17 @@ world = createWorld(scene, TRACK, sim.props);
 refl = createReflection(renderer, world.U);
 refl.skip(world.rain.mesh, world.beams.mesh);
 applyQuality();
-const carView = createCarView(env);
+const carView = createCarView(env, { U: world.U, paint: settings.paint });
 scene.add(carView.root);
+refl.skip(...carView.beams);
+// the car is lit by the 2 nearest street lamps (2 pooled lights, always in the scene → no shader rebuilds)
+const lampLights = [0, 1].map(() => {
+  const L = new PointLight('#ffffff', 0, 0, 2);
+  scene.add(L);
+  return L;
+});
+const skyBase = new Color('#bdbbe6');
+const tint = new Color();
 const cam = createChaseCam(camera, TRACK);
 fx = createFx(scene, settings.quality);
 if (TEST) window.__fx = fx;
@@ -435,12 +445,32 @@ function draw(dt) {
     camera.position.set(pose.x + Math.sin(t * 0.15) * 9, 3.2, pose.z + Math.cos(t * 0.15) * 9);
     camera.lookAt(pose.x, 0.8, pose.z);
   } else cam.update(car, pose, dt);
+  if (TEST && game.view) {
+    // test hook: look at the car from any angle
+    const [yaw, dist, hgt] = game.view;
+    const a = pose.h + yaw;
+    camera.position.set(pose.x + Math.sin(a) * dist, hgt, pose.z + Math.cos(a) * dist);
+    camera.lookAt(pose.x, 0.6, pose.z);
+  }
   carView.root.position.y = heightAt(TRACK, pose.x, pose.z);
   camera.userData.pxScale = innerHeight * renderer.getPixelRatio() * 0.5 / Math.tan((camera.fov * Math.PI) / 360);
   world.update(game.paused ? 0 : dt, camera, car, pose);
   // the car is lit by the street around it (the city's baked light map)
   world.lightAt(pose.x, pose.z, carLight);
-  hemi.intensity = 0.55 + Math.min(1.6, (carLight[0] + carLight[1] + carLight[2]) * 0.35) + world.U.uFlash.value * 2;
+  const lsum = carLight[0] + carLight[1] + carLight[2];
+  hemi.intensity = 0.45 + Math.min(1.4, lsum * 0.3) + world.U.uFlash.value * 2;
+  // take on the colour of the street light around (neon shops tint the car)
+  if (lsum > 0.02) hemi.color.copy(skyBase).lerp(tint.setRGB(carLight[0], carLight[1], carLight[2]).multiplyScalar(1 / Math.max(carLight[0], carLight[1], carLight[2])), 0.55);
+  const near = world.beams.near(pose.x, pose.z, 2);
+  for (let i = 0; i < 2; i++) {
+    const L = lampLights[i];
+    const l = near[i];
+    if (l && l.d < 30) {
+      L.position.set(l.x, l.y, l.z);
+      L.color.set(l.color);
+      L.intensity = (l.lantern ? 18 : 80) * (1 - Math.min(1, l.d / 30) ** 2);
+    } else L.intensity = 0;
+  }
   moon.intensity = 0.8 + world.U.uFlash.value * 6;
   fx.setLight(carLight, world.U.uWet.value);
   if (game.state === 'drive') drawHud(dt);
@@ -523,6 +553,12 @@ if (TEST) {
       draw(sec);
     },
     draw: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }),
+    view(yaw, dist = 6, h = 1.6) {
+      game.view = yaw == null ? null : [yaw, dist, h];
+    },
+    paint(hex) {
+      carView.setPaint(hex);
+    },
     quality(q) {
       settings.quality = q;
       applyQuality();

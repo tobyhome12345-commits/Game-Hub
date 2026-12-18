@@ -72,6 +72,36 @@ export function createBeams(simProps, U) {
   mesh.instanceColor.setUsage(DynamicDrawUsage);
 
   const lamps = simProps.items.filter((p) => p.kind === 'lamp' && p.src.style !== 'flood');
+  // a 40 m grid of lamps, for "which lamps are near the car"
+  const LG = 40;
+  const lgrid = new Map();
+  for (const p of lamps) {
+    const k = Math.floor(p.x0 / LG) * 4096 + Math.floor(p.z0 / LG);
+    if (!lgrid.has(k)) lgrid.set(k, []);
+    lgrid.get(k).push(p);
+  }
+  const found = [];
+  // up to n standing lamps nearest (x, z): [{ x, y, z, d, color, lantern }]
+  function near(x, z, n) {
+    found.length = 0;
+    const i0 = Math.floor(x / LG);
+    const j0 = Math.floor(z / LG);
+    for (let i = i0 - 1; i <= i0 + 1; i++)
+      for (let j = j0 - 1; j <= j0 + 1; j++) {
+        const L = lgrid.get(i * 4096 + j);
+        if (!L) continue;
+        for (const p of L) {
+          if (p.down) continue;
+          const lantern = p.src.style === 'lantern';
+          const reach = lantern ? 0 : 2.2;
+          const hx = p.x + Math.sin(p.ang) * reach;
+          const hz = p.z + Math.cos(p.ang) * reach;
+          found.push({ x: hx, y: lantern ? 3.1 : 7.5, z: hz, d: Math.hypot(hx - x, hz - z), color: lantern ? '#ffb070' : lampColor(p.src), lantern });
+        }
+      }
+    found.sort((a, b) => a.d - b.d);
+    return found.slice(0, n);
+  }
   const m4 = new Matrix4();
   const q = new Quaternion();
   const pos = new Vector3();
@@ -110,5 +140,5 @@ export function createBeams(simProps, U) {
     mesh.instanceMatrix.needsUpdate = true;
     mesh.instanceColor.needsUpdate = true;
   }
-  return { mesh, update, material: mat };
+  return { mesh, update, material: mat, near };
 }

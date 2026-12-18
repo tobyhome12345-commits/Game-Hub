@@ -1,27 +1,52 @@
 // =============================================================
-//  CAR MODEL — a low neon coupe, built from code
+//  CAR MODEL — a low sports coupe, built entirely from code
 // =============================================================
-//  Faces +z (so rotation.y = the physics heading h). Front wheels
-//  steer, all wheels spin, the body rolls / pitches with the weight
-//  shift, the tail lights flare when braking and the underglow pulses.
+//  Faces +z (rotation.y = the physics heading h); local +x = LEFT.
+//  • BODY: "lofted" like a real car design — a rounded cross-section
+//    (two superellipses: soft shoulders above, boxy sides below)
+//    swept from nose to tail through key stations (width, floor,
+//    shoulder, top, fender bulge), with the wheel arches cut out.
+//  • CABIN: a second loft (tinted glass, body-colour roof + belt line)
+//  • details: splitter, side skirts, diffuser + fins, twin exhausts,
+//    a rear wing, mirrors, LED headlights, a full-width tail-light bar
+//  • WHEELS: rounded tyres, 10-spoke rims with a chrome lip, brake
+//    discs + calipers (calipers steer but don't spin)
+//  • glossy clear-coat paint (reflects the neon env map)
+//  • headlight beams you can see in the rain, glow sprites, a soft
+//    contact shadow and the underglow
+//  Front wheels steer, all wheels spin, the body rolls / pitches with
+//  the weight shift, the tail bar flares when braking.
 // =============================================================
 
 import {
-  Group, Mesh, Shape, ExtrudeGeometry, CylinderGeometry, BoxGeometry, PlaneGeometry, MeshStandardMaterial,
-  MeshBasicMaterial, CanvasTexture, AdditiveBlending, Color, SRGBColorSpace,
+  Group, Mesh, BufferGeometry, BufferAttribute, CylinderGeometry, BoxGeometry, PlaneGeometry, LatheGeometry, TorusGeometry,
+  MeshStandardMaterial, MeshPhysicalMaterial, MeshBasicMaterial, ShaderMaterial, CanvasTexture, AdditiveBlending, Color,
+  SRGBColorSpace, Vector2, Vector3, Sprite, SpriteMaterial, DoubleSide, Matrix4, Quaternion, Euler,
 } from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TUNING } from '../core/car.js';
 
 const T = TUNING;
 
-function glowTexture(inner = 'rgba(255,255,255,1)') {
+export const PAINTS = [
+  { id: 'pearl', name: 'Pearl White', hex: '#e8ebf2' },
+  { id: 'black', name: 'Midnight', hex: '#121318' },
+  { id: 'pink', name: 'Neon Pink', hex: '#ff2d8a' },
+  { id: 'cyan', name: 'Cyber Cyan', hex: '#19c8e6' },
+  { id: 'red', name: 'Race Red', hex: '#d8121f' },
+  { id: 'orange', name: 'Sunset', hex: '#ff6a1a' },
+  { id: 'lime', name: 'Acid Lime', hex: '#9be21a' },
+  { id: 'violet', name: 'Ultraviolet', hex: '#7b3cff' },
+];
+
+function glowTexture() {
   const S = 128;
   const cv = document.createElement('canvas');
   cv.width = cv.height = S;
   const g = cv.getContext('2d');
   const gr = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
-  gr.addColorStop(0, inner);
-  gr.addColorStop(0.45, 'rgba(255,255,255,0.35)');
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.35, 'rgba(255,255,255,0.4)');
   gr.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = gr;
   g.fillRect(0, 0, S, S);
@@ -30,157 +55,479 @@ function glowTexture(inner = 'rgba(255,255,255,1)') {
   return t;
 }
 
-// a side profile (z forward, y up) extruded across the car
-function extrudeProfile(pts, width, bevel) {
-  const s = new Shape();
-  s.moveTo(pts[0][0], pts[0][1]);
-  for (let i = 1; i < pts.length; i++) s.lineTo(pts[i][0], pts[i][1]);
-  s.closePath();
-  const g = new ExtrudeGeometry(s, { depth: width - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 4 });
-  g.rotateY(-Math.PI / 2); // shape x → car z, extrusion → car -x
-  g.translate((width - bevel * 2) / 2, 0, 0);
+// ---------- smooth interpolation through key stations ----------
+const cr = (p0, p1, p2, p3, t) => 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
+function interp(keys, z) {
+  let i = 0;
+  while (i < keys.length - 2 && z > keys[i + 1][0]) i++;
+  const k0 = keys[Math.max(0, i - 1)];
+  const k1 = keys[i];
+  const k2 = keys[i + 1];
+  const k3 = keys[Math.min(keys.length - 1, i + 2)];
+  const t = Math.max(0, Math.min(1, (z - k1[0]) / (k2[0] - k1[0])));
+  return k1.map((_, j) => (j === 0 ? z : cr(k0[j], k1[j], k2[j], k3[j], t)));
+}
+
+// body stations, tail → nose: [z, half width, floor y, shoulder y, top-centre y, fender bulge]
+const BODY = [
+  [-2.28, 0.78, 0.34, 0.72, 0.78, 0],
+  [-2.22, 0.86, 0.27, 0.76, 0.84, 0],
+  [-2.1, 0.92, 0.22, 0.8, 0.87, 0.02],
+  [-1.8, 0.955, 0.19, 0.82, 0.88, 0.04],
+  [-1.38, 0.965, 0.17, 0.82, 0.86, 0.06],
+  [-0.9, 0.955, 0.17, 0.79, 0.84, 0.06],
+  [-0.4, 0.93, 0.16, 0.73, 0.8, 0.03],
+  [0.3, 0.92, 0.16, 0.72, 0.78, 0.02],
+  [0.8, 0.93, 0.16, 0.77, 0.81, 0.04],
+  [1.22, 0.935, 0.16, 0.79, 0.81, 0.06],
+  [1.7, 0.925, 0.16, 0.74, 0.78, 0.06],
+  [2.0, 0.89, 0.17, 0.6, 0.66, 0.05],
+  [2.18, 0.78, 0.21, 0.47, 0.55, 0.02],
+  [2.27, 0.5, 0.3, 0.38, 0.45, 0],
+];
+const NT = 2.4; // top half: soft round shoulders
+const NB = 6; // bottom half: near-vertical sides
+const pw = (v, n) => Math.sign(v) * Math.pow(Math.abs(v), 2 / n);
+const bump = (ax, w) => Math.exp(-(((ax / w - 0.8) / 0.18) ** 2));
+
+// a point on the body ring at angle a (0 = right side, π/2 = top, -π/2 = bottom)
+function ringPt(st, a) {
+  const [, w, y0, ys, yt, fb] = st;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  if (s >= 0) {
+    const x = w * pw(c, NT);
+    return [x, ys + (yt - ys) * pw(s, NT) + fb * bump(Math.abs(x), w) * pw(s, NT)];
+  }
+  return [w * pw(c, NB), ys + (ys - y0) * pw(s, NB)];
+}
+// height of the body's top surface at (x, z)
+function bodyTop(z, x) {
+  const st = interp(BODY, z);
+  const [, w, , ys, yt, fb] = st;
+  const c = Math.min(1, Math.abs(x) / w) ** (NT / 2);
+  const s = Math.sqrt(Math.max(0, 1 - c * c));
+  return ys + (yt - ys) * pw(s, NT) + fb * bump(Math.abs(x), w) * pw(s, NT);
+}
+
+const ARCH_R = 0.42;
+const AXLES = [T.a, -T.b];
+const inArch = (x, y, z) => Math.abs(x) > 0.55 && y < T.wheelR + ARCH_R + 0.02 && AXLES.some((az) => (z - az) ** 2 + (y - T.wheelR) ** 2 < ARCH_R * ARCH_R);
+
+// generic grid → geometry (rows × cols, optional wrap across cols), keep(quad) / group(quad)
+function gridGeometry(P, rows, cols, wrap, keep, group, groups = 1, flip = false) {
+  const pos = new Float32Array(P.length * 3);
+  P.forEach((p, i) => pos.set(p, i * 3));
+  const lists = Array.from({ length: groups }, () => []);
+  const C = wrap ? cols : cols - 1;
+  for (let r = 0; r < rows - 1; r++)
+    for (let c = 0; c < C; c++) {
+      const a = r * cols + c;
+      const b = r * cols + ((c + 1) % cols);
+      const d = (r + 1) * cols + c;
+      const e = (r + 1) * cols + ((c + 1) % cols);
+      const m = [P[a], P[b], P[d], P[e]];
+      const cx = (m[0][0] + m[1][0] + m[2][0] + m[3][0]) / 4;
+      const cy = (m[0][1] + m[1][1] + m[2][1] + m[3][1]) / 4;
+      const cz = (m[0][2] + m[1][2] + m[2][2] + m[3][2]) / 4;
+      if (keep && !keep(cx, cy, cz)) continue;
+      const gi = group ? group(cx, cy, cz, r, c) : 0;
+      if (flip) lists[gi].push(a, d, b, b, d, e);
+      else lists[gi].push(a, b, d, b, e, d); // outward for rings that go bottom → right → top
+    }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(pos, 3));
+  const idx = [];
+  lists.forEach((l, i) => {
+    g.addGroup(idx.length, l.length, i);
+    idx.push(...l);
+  });
+  g.setIndex(idx);
   g.computeVertexNormals();
   return g;
 }
 
+function buildBody() {
+  const ROWS = 120;
+  const COLS = 96;
+  const z0 = BODY[0][0];
+  const z1 = BODY[BODY.length - 1][0];
+  const P = [];
+  for (let r = 0; r < ROWS; r++) {
+    const s = r / (ROWS - 1);
+    const z = z0 + (z1 - z0) * (0.75 * s + 0.25 * (0.5 - 0.5 * Math.cos(Math.PI * s)));
+    const st = interp(BODY, z);
+    for (let c = 0; c < COLS; c++) {
+      const a = -Math.PI / 2 + (c / COLS) * Math.PI * 2;
+      const [x, y] = ringPt(st, a);
+      P.push([x, y, z]);
+    }
+  }
+  const g = gridGeometry(P, ROWS, COLS, true, (x, y, z) => !inArch(x, y, z));
+  // end caps (tail + nose): fans to the middle
+  const caps = [];
+  for (const [r, flip] of [[0, true], [ROWS - 1, false]]) {
+    const ring = P.slice(r * COLS, (r + 1) * COLS);
+    const cy = ring.reduce((s, p) => s + p[1], 0) / COLS;
+    for (let c = 0; c < COLS; c++) {
+      const p = ring[c];
+      const q = ring[(c + 1) % COLS];
+      const m = [0, cy, p[2]];
+      caps.push(...(flip ? [m, q, p] : [m, p, q]));
+    }
+  }
+  const cg = new BufferGeometry();
+  cg.setAttribute('position', new BufferAttribute(new Float32Array(caps.flat()), 3));
+  cg.computeVertexNormals();
+  return [g, cg];
+}
+
+// cabin stations: [z, half width at the base, half width at the roof edge, roof height]
+const CABIN = [
+  [-2.05, 0.78, 0.4, 0.885],
+  [-1.8, 0.8, 0.45, 0.93],
+  [-1.4, 0.82, 0.52, 1.02],
+  [-1.0, 0.82, 0.58, 1.12],
+  [-0.6, 0.81, 0.62, 1.18],
+  [-0.2, 0.8, 0.63, 1.19],
+  [0.2, 0.8, 0.62, 1.15],
+  [0.5, 0.8, 0.6, 1.06],
+  [0.8, 0.79, 0.58, 0.92],
+  [1.02, 0.78, 0.6, 0.8],
+];
+function buildCabin() {
+  const ROWS = 60;
+  const SIDE = 10; // segments up each side
+  const ROOF = 14;
+  const COLS = SIDE * 2 + ROOF + 1;
+  const P = [];
+  const z0 = CABIN[0][0];
+  const z1 = CABIN[CABIN.length - 1][0];
+  for (let r = 0; r < ROWS; r++) {
+    const z = z0 + ((z1 - z0) * r) / (ROWS - 1);
+    const [, wb, wt, yr] = interp(CABIN, z);
+    const yb = bodyTop(z, wb) - 0.012;
+    const yt = Math.max(yr, yb + 0.004);
+    const row = [];
+    for (let k = 0; k <= SIDE; k++) {
+      const t = k / SIDE;
+      const bulge = Math.sin(t * Math.PI) * 0.03 * Math.min(1, (yt - yb) * 4);
+      row.push([-(wb + (wt - wb) * t + bulge), yb + (yt - yb) * t, z]);
+    }
+    for (let k = 1; k < ROOF; k++) {
+      const x = -wt + (2 * wt * k) / ROOF;
+      row.push([x, yt + 0.035 * (1 - (x / wt) ** 2) * Math.min(1, (yt - yb) * 3), z]);
+    }
+    for (let k = SIDE; k >= 0; k--) {
+      const t = k / SIDE;
+      const bulge = Math.sin(t * Math.PI) * 0.03 * Math.min(1, (yt - yb) * 4);
+      row.push([wb + (wt - wb) * t + bulge, yb + (yt - yb) * t, z]);
+    }
+    P.push(...row);
+  }
+  // material: 0 = glass, 1 = paint (roof panel + the strip under the windows)
+  return gridGeometry(P, ROWS, COLS, false, null, (x, y, z, r, c) => {
+    const side = c < SIDE || c >= SIDE + ROOF;
+    const k = c < SIDE ? c : COLS - 2 - c; // 0 at the base
+    if (side) return k < 2 ? 1 : 0;
+    return z > -1.05 && z < 0.42 ? 1 : 0;
+  }, 2, true);
+}
+
+// a dark wheel-well liner: an arch strip from x0 to x1 (inside the body)
+function archLiner(az, x0, x1) {
+  const pts = [];
+  const N = 22;
+  const R = ARCH_R - 0.01;
+  for (let k = 0; k <= N; k++) {
+    const a = -0.25 + (k / N) * (Math.PI + 0.5); // from front-low over the top to back-low
+    const z = az + Math.cos(a) * R;
+    const y = T.wheelR + Math.sin(a) * R;
+    pts.push([x0, y, z], [x1, y, z]);
+  }
+  return gridGeometry(pts, N + 1, 2, false);
+}
+
 export function createCarView(env, opts = {}) {
-  const paint = new Color(opts.paint || '#ff2d8a');
-  const accent = new Color(opts.accent || '#22e5ff');
+  const U = opts.U || null;
   const root = new Group(); // placed at the car's position + heading
   const body = new Group(); // rolls / pitches
   root.add(body);
 
-  const paintMat = new MeshStandardMaterial({ color: paint, metalness: 0.6, roughness: 0.28, envMap: env, envMapIntensity: 1.3 });
-  const glassMat = new MeshStandardMaterial({ color: '#0b0d18', metalness: 0.9, roughness: 0.12, envMap: env, envMapIntensity: 0.75 });
-  const darkMat = new MeshStandardMaterial({ color: '#15151f', metalness: 0.3, roughness: 0.6, envMap: env, envMapIntensity: 0.6 });
-  const tyreMat = new MeshStandardMaterial({ color: '#0c0c10', metalness: 0, roughness: 0.9 });
-  const rimMat = new MeshStandardMaterial({ color: '#c9cde0', metalness: 1, roughness: 0.25, envMap: env });
+  const paintMat = new MeshPhysicalMaterial({
+    color: new Color(opts.paint || PAINTS[0].hex),
+    metalness: 0.35,
+    roughness: 0.32,
+    clearcoat: 1,
+    clearcoatRoughness: 0.06,
+    envMap: env,
+    envMapIntensity: 0.95,
+  });
+  const glassMat = new MeshPhysicalMaterial({ color: '#05060c', metalness: 0.2, roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.02, envMap: env, envMapIntensity: 1.6 });
+  const chromeMat = new MeshStandardMaterial({ color: '#d8dbe6', metalness: 1, roughness: 0.14, envMap: env, envMapIntensity: 1.3 });
+  const tyreMat = new MeshStandardMaterial({ color: '#0e0e12', metalness: 0, roughness: 0.82, side: DoubleSide });
+  const wellMat = new MeshBasicMaterial({ color: '#020203', side: DoubleSide });
 
-  // ---- body shell ----
-  const shell = extrudeProfile(
-    [
-      [-2.22, 0.26],
-      [2.12, 0.26],
-      [2.22, 0.42],
-      [2.16, 0.6],
-      [1.15, 0.76],
-      [0.42, 0.84],
-      [-1.55, 0.9],
-      [-2.18, 0.86],
-      [-2.26, 0.55],
-    ],
-    T.halfW * 2 - 0.04,
-    0.07,
-  );
-  const shellMesh = new Mesh(shell, paintMat);
-  body.add(shellMesh);
-  // cabin (glass)
-  const cabin = extrudeProfile(
-    [
-      [0.5, 0.82],
-      [-0.12, 1.26],
-      [-1.0, 1.3],
-      [-1.62, 0.9],
-    ],
-    1.42,
-    0.08,
-  );
-  body.add(new Mesh(cabin, glassMat));
-  // roof stripe + spoiler
-  const spoiler = new Mesh(new BoxGeometry(1.7, 0.05, 0.32), darkMat);
-  spoiler.position.set(0, 1.08, -2.0);
-  body.add(spoiler);
-  for (const sx of [-0.62, 0.62]) {
-    const leg = new Mesh(new BoxGeometry(0.06, 0.2, 0.18), darkMat);
-    leg.position.set(sx, 0.97, -1.95);
-    body.add(leg);
-  }
-  // dark sills + splitter
-  const sill = new Mesh(new BoxGeometry(T.halfW * 2 + 0.02, 0.1, 4.2), darkMat);
-  sill.position.set(0, 0.25, 0);
-  body.add(sill);
+  const trimMat = new MeshStandardMaterial({ vertexColors: true, metalness: 0.4, roughness: 0.5, envMap: env, envMapIntensity: 0.6 });
+  const wheelMat = new MeshStandardMaterial({ vertexColors: true, metalness: 0.9, roughness: 0.24, envMap: env, envMapIntensity: 1.2 });
+  const brakeMat = new MeshStandardMaterial({ vertexColors: true, metalness: 0.6, roughness: 0.42, envMap: env, envMapIntensity: 0.8 });
+  const CARBON = '#121217';
+  const PLASTIC = '#08080b';
+  const CHROME = '#d8dbe6';
 
-  // ---- lights (unlit, bright: bloom makes them glow) ----
-  const head = new MeshBasicMaterial({ color: new Color('#eaf6ff').multiplyScalar(2.2) });
-  for (const sx of [-0.62, 0.62]) {
-    const l = new Mesh(new BoxGeometry(0.42, 0.07, 0.04), head);
-    l.position.set(sx, 0.6, 2.17);
-    l.rotation.x = -0.15;
-    body.add(l);
-  }
-  const tailMat = new MeshBasicMaterial({ color: new Color('#ff2246') });
-  const tail = new Mesh(new BoxGeometry(1.6, 0.07, 0.04), tailMat);
-  tail.position.set(0, 0.74, -2.25);
-  body.add(tail);
-  // side neon stripes
-  const stripeMat = new MeshBasicMaterial({ color: accent.clone().multiplyScalar(1.6) });
+  // Every part is baked into a "bin" per material and merged into ONE
+  // mesh per material (≈ 25 draw calls for the whole car, not 160).
+  const _m = new Matrix4();
+  const _q = new Quaternion();
+  const _e = new Euler();
+  const _p = new Vector3();
+  const ONE = new Vector3(1, 1, 1);
+  const newBins = () => new Map();
+  let bins = newBins();
+  const put = (geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, color = null) => {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+    if (!g.attributes.normal) g.computeVertexNormals();
+    _m.compose(_p.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz)), ONE);
+    g.applyMatrix4(_m);
+    if (mat.vertexColors) {
+      const c = new Color(color || '#ffffff');
+      const n = g.attributes.position.count;
+      const a = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
+      g.setAttribute('color', new BufferAttribute(a, 3));
+    }
+    if (!bins.has(mat)) bins.set(mat, []);
+    bins.get(mat).push(g);
+  };
+  // merge the current bins into meshes under a parent
+  const bake = (parent) => {
+    const out = [];
+    for (const [mat, list] of bins) {
+      const m = new Mesh(mergeGeometries(list), mat);
+      for (const g of list) g.dispose();
+      parent.add(m);
+      out.push(m);
+    }
+    bins = newBins();
+    return out;
+  };
+
+  // ---- body + cabin ----
+  const [bodyGeo, capGeo] = buildBody();
+  put(bodyGeo, paintMat);
+  put(capGeo, paintMat);
+  body.add(new Mesh(buildCabin(), [glassMat, paintMat]));
+  for (const az of AXLES) for (const sx of [-1, 1]) put(archLiner(az, sx * 0.4, sx * 0.97), wellMat);
+  // arch lips (a thin rounded edge on each opening)
+  const lip = new TorusGeometry(ARCH_R, 0.022, 6, 28, Math.PI + 0.5);
+  for (const az of AXLES) for (const sx of [-1, 1]) put(lip, paintMat, sx * (interp(BODY, az)[1] - 0.012), T.wheelR, az, 0, Math.PI / 2, -0.25);
+
+  // ---- aero + trim ----
+  put(new BoxGeometry(1.42, 0.03, 0.26), trimMat, 0, 0.17, 2.08, 0, 0, 0, CARBON); // front splitter
+  put(new BoxGeometry(0.95, 0.13, 0.05), trimMat, 0, 0.29, 2.24, 0, 0, 0, PLASTIC); // lower intake
   for (const sx of [-1, 1]) {
-    const st = new Mesh(new BoxGeometry(0.02, 0.04, 3.2), stripeMat);
-    st.position.set(sx * (T.halfW + 0.005), 0.46, 0.05);
-    body.add(st);
+    put(new BoxGeometry(0.05, 0.06, 1.66), trimMat, sx * 0.925, 0.2, -0.08, 0, 0, 0, CARBON); // side skirts
+    put(new BoxGeometry(0.02, 0.1, 0.34), trimMat, sx * 0.93, 0.5, -0.74, 0, sx * 0.08, 0, PLASTIC); // side intake
+    // mirrors
+    put(new BoxGeometry(0.05, 0.03, 0.05), trimMat, sx * 0.9, 0.86, 0.72, 0, 0, 0, CARBON);
+    put(new BoxGeometry(0.16, 0.09, 0.1), paintMat, sx * 0.99, 0.9, 0.7, 0, sx * 0.15, 0);
+    // hood vents
+    put(new BoxGeometry(0.3, 0.012, 0.22), trimMat, sx * 0.3, bodyTop(1.55, 0.3) + 0.002, 1.55, -0.12, 0, 0, PLASTIC);
+  }
+  // rear diffuser + fins + twin exhausts
+  put(new BoxGeometry(1.24, 0.05, 0.34), trimMat, 0, 0.2, -2.1, 0, 0, 0, CARBON);
+  for (let k = -2; k <= 2; k++) put(new BoxGeometry(0.02, 0.11, 0.3), trimMat, k * 0.26, 0.25, -2.13, 0.2, 0, 0, CARBON);
+  const pipe = new CylinderGeometry(0.055, 0.055, 0.16, 14, 1, true).rotateX(Math.PI / 2);
+  for (const sx of [-0.14, 0.14]) {
+    put(pipe, chromeMat, sx, 0.3, -2.27);
+    put(new CylinderGeometry(0.045, 0.045, 0.02, 12).rotateX(Math.PI / 2), trimMat, sx, 0.3, -2.26, 0, 0, 0, '#020203');
+  }
+  // rear wing on two posts
+  put(new BoxGeometry(1.72, 0.035, 0.3), trimMat, 0, 1.13, -1.98, -0.08, 0, 0, CARBON);
+  for (const sx of [-1, 1]) {
+    put(new BoxGeometry(0.03, 0.2, 0.32), trimMat, sx * 0.87, 1.1, -1.98, 0, 0, 0, CARBON); // end plates
+    put(new BoxGeometry(0.04, 0.24, 0.12), trimMat, sx * 0.45, 1.0, -1.95, 0, 0, 0, CARBON); // posts
   }
 
-  // ---- wheels ----
+  // ---- lights (unlit + bright: bloom and the glow sprites make them shine) ----
+  const lampMat = new MeshBasicMaterial({ vertexColors: true });
+  const HEAD = new Color('#eef6ff').multiplyScalar(2.4);
+  const DRL = new Color('#cfe8ff').multiplyScalar(1.8);
+  const heads = [];
+  for (const sx of [-1, 1]) {
+    const hx = sx * 0.6;
+    const hz = 2.06;
+    const hy = bodyTop(hz, 0.6) - 0.035;
+    put(new BoxGeometry(0.42, 0.06, 0.16), trimMat, hx, hy, hz, -0.45, sx * 0.32, 0, PLASTIC);
+    put(new BoxGeometry(0.36, 0.018, 0.02), lampMat, hx, hy + 0.012, hz + 0.075, -0.45, sx * 0.32, 0, HEAD);
+    put(new BoxGeometry(0.3, 0.012, 0.012), lampMat, hx - sx * 0.02, hy - 0.022, hz + 0.08, -0.45, sx * 0.32, 0, DRL);
+    heads.push([hx, hy, hz + 0.1]);
+  }
+  // full-width tail-light bar + reverse lights
+  const tailMat = new MeshBasicMaterial({ color: new Color('#ff1e3c') });
+  const tailZ = -2.285;
+  put(new BoxGeometry(1.5, 0.035, 0.02), tailMat, 0, 0.74, tailZ);
+  for (const sx of [-1, 1]) put(new BoxGeometry(0.02, 0.035, 0.12), tailMat, sx * 0.77, 0.74, -2.23, 0, sx * 0.5, 0);
+  const revMat = new MeshBasicMaterial({ color: new Color('#ffffff').multiplyScalar(0.15) });
+  for (const sx of [-0.45, 0.45]) put(new BoxGeometry(0.12, 0.03, 0.02), revMat, sx, 0.4, -2.275);
+  put(new BoxGeometry(0.36, 0.1, 0.012), trimMat, 0, 0.5, -2.29, 0, 0, 0, PLASTIC); // plate recess
+  bake(body);
+
+  // ---- wheels: 3 meshes each (tyre, rim, brake) ----
+  const R = T.wheelR;
+  const tyrePts = [];
+  for (let k = 0; k <= 12; k++) {
+    const a = -Math.PI / 2 + (k / 12) * Math.PI;
+    tyrePts.push(new Vector2(R - 0.05 + Math.cos(a) * 0.05 - 0.002, Math.sin(a) * 0.13));
+  }
+  tyrePts.unshift(new Vector2(R * 0.72, -0.13));
+  tyrePts.push(new Vector2(R * 0.72, 0.13));
+  const tyre = new LatheGeometry(tyrePts, 32).rotateZ(Math.PI / 2);
+  const barrel = new CylinderGeometry(R * 0.72, R * 0.72, 0.24, 24, 1, true).rotateZ(Math.PI / 2);
+  const lipG = new TorusGeometry(R * 0.71, 0.012, 6, 32).rotateY(Math.PI / 2);
+  const face = new CylinderGeometry(R * 0.66, R * 0.66, 0.02, 24).rotateZ(Math.PI / 2);
+  const spokeG = new BoxGeometry(0.03, R * 0.62, 0.038).translate(0, R * 0.34, 0);
+  const hub = new CylinderGeometry(0.055, 0.06, 0.05, 12).rotateZ(Math.PI / 2);
+  const disc = new CylinderGeometry(R * 0.6, R * 0.6, 0.025, 24).rotateZ(Math.PI / 2);
+  const caliper = new BoxGeometry(0.07, 0.12, 0.2);
+  // one spinning geometry set + one brake set per side (shared by front + rear)
+  const wheelGeo = {};
+  for (const sx of [-1, 1]) {
+    const out = sx * 0.1; // the outer face of the rim
+    put(tyre, tyreMat);
+    put(barrel, tyreMat);
+    put(face, tyreMat, -sx * 0.09); // dark backing, behind the brakes
+    put(lipG, wheelMat, out + sx * 0.01, 0, 0, 0, 0, 0, CHROME);
+    for (let k = 0; k < 10; k++) put(spokeG, wheelMat, out, 0, 0, (k / 10) * Math.PI * 2, 0, sx * 0.12, '#2b2e38');
+    put(hub, wheelMat, out + sx * 0.01, 0, 0, 0, 0, 0, CHROME);
+    const spinG = [...bins].map(([mat, list]) => [mat, mergeGeometries(list)]);
+    bins = newBins();
+    put(disc, brakeMat, -sx * 0.02, 0, 0, 0, 0, 0, '#6a6c74');
+    put(caliper, brakeMat, sx * 0.012, 0.12, -0.12, 0.6, 0, 0, '#e0202c');
+    const brakeG = mergeGeometries(bins.get(brakeMat));
+    bins = newBins();
+    wheelGeo[sx] = { spinG, brakeG };
+  }
   const wheels = [];
-  const tyre = new CylinderGeometry(T.wheelR, T.wheelR, 0.26, 20);
-  tyre.rotateZ(Math.PI / 2);
-  const rim = new CylinderGeometry(T.wheelR * 0.66, T.wheelR * 0.66, 0.27, 10);
-  rim.rotateZ(Math.PI / 2);
-  const spoke = new BoxGeometry(0.275, 0.05, T.wheelR * 1.25);
-  const rimGlow = new MeshBasicMaterial({ color: accent.clone().multiplyScalar(1.3) });
   for (const [z, front] of [[T.a, true], [-T.b, false]]) {
     for (const sx of [-1, 1]) {
       const pivot = new Group(); // steers
-      pivot.position.set(sx * (T.halfW - 0.16), T.wheelR, z);
+      pivot.position.set(sx * (T.halfW - 0.16), R, z);
       const spin = new Group(); // rolls
-      spin.add(new Mesh(tyre, tyreMat));
-      spin.add(new Mesh(rim, rimMat));
-      for (let k = 0; k < 3; k++) {
-        const sp = new Mesh(spoke, k === 0 ? rimGlow : darkMat);
-        sp.rotation.x = (k / 3) * Math.PI;
-        spin.add(sp);
-      }
+      for (const [mat, g] of wheelGeo[sx].spinG) spin.add(new Mesh(g, mat));
+      pivot.add(new Mesh(wheelGeo[sx].brakeG, brakeMat));
       pivot.add(spin);
       root.add(pivot);
       wheels.push({ pivot, spin, front });
     }
   }
 
-  // ---- underglow + headlight pool on the ground ----
-  const under = new Mesh(
-    new PlaneGeometry(5.2, 3.2),
-    new MeshBasicMaterial({ map: glowTexture(), color: accent.clone().multiplyScalar(0.9), transparent: true, blending: AdditiveBlending, depthWrite: false }),
-  );
+  // ---- ground: soft contact shadow + underglow ----
+  const glowTex = glowTexture();
+  const shadow = new Mesh(new PlaneGeometry(5.4, 3.0), new MeshBasicMaterial({ map: glowTex, color: '#000000', transparent: true, opacity: 0.75, depthWrite: false }));
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.022;
+  shadow.renderOrder = 1;
+  root.add(shadow);
+  const accent = new Color(opts.accent || '#22e5ff');
+  const under = new Mesh(new PlaneGeometry(4.6, 2.6), new MeshBasicMaterial({ map: glowTex, color: accent.clone().multiplyScalar(0.55), transparent: true, blending: AdditiveBlending, depthWrite: false }));
   under.rotation.x = -Math.PI / 2;
   under.position.y = 0.03;
+  under.renderOrder = 2;
   root.add(under);
-  const beam = new Mesh(
-    new PlaneGeometry(7, 16),
-    new MeshBasicMaterial({ map: glowTexture(), color: new Color('#cfe6ff').multiplyScalar(0.32), transparent: true, blending: AdditiveBlending, depthWrite: false }),
-  );
-  beam.rotation.x = -Math.PI / 2;
-  beam.position.set(0, 0.035, 9.5);
-  root.add(beam);
+
+  // ---- glow sprites (lights look bright even without bloom) ----
+  const flare = (hex, s) => {
+    const sp = new Sprite(new SpriteMaterial({ map: glowTex, color: new Color(hex), blending: AdditiveBlending, depthWrite: false, transparent: true }));
+    sp.scale.set(s, s, 1);
+    sp.renderOrder = 6;
+    body.add(sp);
+    return sp;
+  };
+  const headFlares = heads.map(([x, y, z]) => {
+    const f = flare('#dfeaff', 0.9);
+    f.position.set(x, y, z + 0.05);
+    return f;
+  });
+  const tailFlares = [-0.5, 0, 0.5].map((x) => {
+    const f = flare('#ff2040', 0.7);
+    f.position.set(x, 0.74, tailZ - 0.06);
+    return f;
+  });
+
+  // ---- headlight beams (show up in rain / haze) ----
+  const beamMat = new ShaderMaterial({
+    uniforms: { uRain: U ? U.uRain : { value: 1 }, uOn: { value: 1 } },
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: AdditiveBlending,
+    vertexShader: /* glsl */ `
+      varying vec3 vW; varying vec3 vN; varying float vT;
+      void main(){
+        vec4 w = modelMatrix * vec4(position, 1.);
+        vW = w.xyz; vN = normalize(mat3(modelMatrix) * normal); vT = position.z / 16.;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uRain; uniform float uOn;
+      varying vec3 vW; varying vec3 vN; varying float vT;
+      void main(){
+        vec3 V = normalize(cameraPosition - vW);
+        float face = pow(abs(dot(normalize(vN), V)), 1.6);
+        float along = pow(1. - clamp(vT, 0., 1.), 1.8) * smoothstep(0., .04, vT);
+        float k = face * along * (.25 + .75 * uRain) * uOn * .07;
+        gl_FragColor = vec4(vec3(.85, .9, 1.) * k, 1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const cone = new CylinderGeometry(2.6, 0.07, 16, 20, 1, true);
+  cone.translate(0, 8, 0);
+  cone.rotateX(Math.PI / 2); // the tip at the lamp, opening forward (+z)
+  const beams = heads.map(([x, y, z]) => {
+    const b = new Mesh(cone, beamMat);
+    b.position.set(x, y, z);
+    b.rotation.x = 0.07; // dipped
+    b.renderOrder = 4;
+    body.add(b);
+    return b;
+  });
 
   let pulse = 0;
   // c = car state (physics), pose = { x, z, h } drawn position, dt = frame time
   function update(c, pose, dt) {
-    root.position.set(pose.x, 0, pose.z);
+    root.position.x = pose.x;
+    root.position.z = pose.z;
     root.rotation.y = pose.h;
     // body roll / pitch from the (filtered) accelerations
-    const pitch = Math.max(-0.06, Math.min(0.06, -c.ax * 0.006));
-    const roll = Math.max(-0.07, Math.min(0.07, -c.ay * 0.0065));
+    const pitch = Math.max(-0.05, Math.min(0.05, -c.ax * 0.005));
+    const roll = Math.max(-0.06, Math.min(0.06, -c.ay * 0.0055));
     body.rotation.set(pitch, 0, roll);
-    body.position.y = Math.min(0.03, Math.abs(c.ay) * 0.002);
+    body.position.y = Math.min(0.025, Math.abs(c.ay) * 0.0018);
     for (const w of wheels) {
       w.pivot.rotation.y = w.front ? c.steer : 0;
       w.spin.rotation.x = w.front ? c.wheelF : c.wheelR;
     }
-    const braking = c.brake > 0.1 || c.hb || c.rev;
-    tailMat.color.set(c.rev ? '#ffffff' : '#ff2246').multiplyScalar(braking ? 3.2 : 1.1);
+    const braking = c.brake > 0.1 || c.hb;
+    tailMat.color.set('#ff1e3c').multiplyScalar(braking ? 3.4 : 1.2);
+    revMat.color.set('#ffffff').multiplyScalar(c.rev ? 2.5 : 0.15);
+    for (const f of tailFlares) {
+      f.material.opacity = braking ? 1 : 0.45;
+      f.scale.setScalar(braking ? 1.05 : 0.6);
+    }
     pulse += dt;
-    under.material.opacity = 0.75 + Math.sin(pulse * 3) * 0.12 + Math.min(0.3, c.speed * 0.006);
+    under.material.opacity = 0.7 + Math.sin(pulse * 3) * 0.1 + Math.min(0.25, c.speed * 0.005);
+  }
+  function setPaint(hex) {
+    paintMat.color.set(hex);
+  }
+  function setLights(on) {
+    beamMat.uniforms.uOn.value = on ? 1 : 0;
+    for (const b of beams) b.visible = on;
+    for (const f of headFlares) f.visible = on;
   }
 
-  return { root, update, paintMat, setPaint: (hex) => paintMat.color.set(hex) };
+  return { root, body, update, paintMat, setPaint, setLights, beams, flares: [...headFlares, ...tailFlares] };
 }
