@@ -93,10 +93,13 @@ export const games = [
     id: 'turbo-drift',
     title: 'Turbo Drift',
     genre: 'Racing',
-    tagline: 'Slide around corners at max speed.',
+    tagline: 'Slide a neon coupe through a night-time city.',
     icon: '🏎️',
     colors: ['#00d4ff', '#0066ff'],
-    status: 'coming-soon',
+    status: 'playable',
+    url: 'games/turbo-drift/',
+    touch: true, // on-screen steer, gas, brake and drift buttons
+    early: true, // driving + drifting first; more modes and cars later
   },
   {
     id: 'sky-raiders',

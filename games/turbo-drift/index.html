@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0716" />
+    <meta name="description" content="Turbo Drift — slide a neon coupe round a night-time city. Free roam or chase a drift score." />
+    <title>Turbo Drift · Game Hub</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏎️</text></svg>" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <!-- ===== HUD ===== -->
+    <div id="hud" class="hud" hidden>
+      <div class="hud-top">
+        <div class="chip" id="mode-chip">FREE ROAM</div>
+        <div class="chip timer" id="timer" hidden>2:00</div>
+        <div class="chip total" id="total-chip" hidden><small>SCORE</small><span id="total">0</span></div>
+      </div>
+
+      <div class="drift" id="drift" hidden>
+        <div class="drift-pts" id="drift-pts">0</div>
+        <div class="drift-row"><span class="drift-mult" id="drift-mult">×1</span><span class="drift-angle" id="drift-angle">0°</span></div>
+        <div class="drift-bar"><div id="drift-bar-fill"></div></div>
+      </div>
+
+      <div class="popups" id="popups"></div>
+
+      <div class="dash">
+        <div class="rpm"><div class="rpm-fill" id="rpm-fill"></div></div>
+        <div class="dash-row">
+          <div class="gear" id="gear">1</div>
+          <div class="speed"><span id="speed">0</span><small>km/h</small></div>
+        </div>
+      </div>
+      <button class="pause-btn" id="pause-btn" type="button" aria-label="Pause">❚❚</button>
+    </div>
+
+    <!-- ===== Touch controls ===== -->
+    <div id="touch" class="touch" hidden>
+      <div class="pad left">
+        <button class="tbtn steer" id="t-left" type="button" aria-label="Steer left">◀</button>
+        <button class="tbtn steer" id="t-right" type="button" aria-label="Steer right">▶</button>
+      </div>
+      <div class="pad right">
+        <button class="tbtn hb" id="t-hb" type="button">DRIFT</button>
+        <div class="pedals">
+          <button class="tbtn brake" id="t-brake" type="button">BRAKE</button>
+          <button class="tbtn gas" id="t-gas" type="button">GAS</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Start menu ===== -->
+    <div class="screen" id="menu">
+      <div class="panel">
+        <a class="back" href="../../">← Hub</a>
+        <h1 class="title">TURBO<span>DRIFT</span></h1>
+        <p class="sub">Neon Docks District</p>
+        <div class="modes" id="modes"></div>
+        <div class="bests" id="bests"></div>
+        <div class="buttons">
+          <button class="btn primary" id="drive-btn" type="button">▶ Drive</button>
+        </div>
+        <div class="controls keys">
+          <div><kbd>W</kbd><kbd>↑</kbd><span>Gas</span><kbd>S</kbd><kbd>↓</kbd><span>Brake · hold to reverse</span></div>
+          <div><kbd>A</kbd><kbd>D</kbd><span>Steer</span><kbd class="wide">Space</kbd><span>Handbrake — kick the tail out!</span></div>
+          <div><kbd>R</kbd><span>Back on the road</span><kbd>Esc</kbd><span>Pause</span><kbd>M</kbd><span>Sound</span></div>
+        </div>
+        <div class="controls touches">
+          <div><span class="dot">◀ ▶</span><span>Steer with the left buttons.</span></div>
+          <div><span class="dot">⛽</span><span><b>GAS</b>, <b>BRAKE</b> (hold to reverse) and <b>DRIFT</b> (handbrake) on the right.</span></div>
+        </div>
+        <p class="tip">To drift: tap the handbrake going into a corner, then steer and use the gas to hold the slide.</p>
+      </div>
+    </div>
+
+    <!-- ===== Pause ===== -->
+    <div class="screen" id="pause" hidden>
+      <div class="panel small">
+        <h2>Paused</h2>
+        <div class="buttons column">
+          <button class="btn primary" id="resume-btn" type="button">▶ Resume</button>
+          <button class="btn ghost" id="reset-btn" type="button">↺ Back on the road</button>
+          <button class="btn ghost" id="menu-btn" type="button">☰ Change mode</button>
+          <div class="setting"><span>Handling</span><div class="seg" id="handling-seg"></div></div>
+          <div class="setting"><span>Graphics</span><div class="seg" id="quality-seg"></div></div>
+          <button class="btn ghost" id="sound-btn" type="button">🔊 Sound: on</button>
+          <a class="btn ghost" href="../../">← Back to Hub</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Results ===== -->
+    <div class="screen" id="results" hidden>
+      <div class="panel">
+        <h2 class="finish-title">⏱ TIME!</h2>
+        <div class="stats" id="r-stats"></div>
+        <div class="buttons">
+          <button class="btn primary" id="again-btn" type="button">↺ Go again</button>
+          <button class="btn ghost" id="results-menu-btn" type="button">☰ Modes</button>
+          <a class="btn ghost" href="../../">← Hub</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="countdown" id="countdown"></div>
+    <div class="toast" id="toast"></div>
+    <div class="rotate-hint" id="rotate-hint">📱↻ Turn your phone sideways for the best view</div>
+    <div class="loading" id="loading">Warming up the tyres…</div>
+
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>
