@@ -8,6 +8,8 @@
 import { createSim, stepSim, resetCar, STEP } from '../js/core/sim.js';
 import { placeCar } from '../js/core/car.js';
 import { TRACK, makeTrack, blocked, EDGE, quayZ, LINES } from '../js/core/track.js';
+import { createDrift, stepDrift } from '../js/core/drift.js';
+import { wallGap } from '../js/core/collide.js';
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -383,7 +385,64 @@ if (want('fuzz')) {
   ok('fuzz', total === 0, `${RUNS} × 90 s random driving (${steps} steps): ${total ? JSON.stringify(probs) : '0 problems'}`);
 }
 
-// ---------- 9. speed ----------
+// ---------- 9. drift score ----------
+if (want('score')) {
+  const run = (S, D, inputs, secs) => {
+    const evs = [];
+    for (let i = 0; i < secs * 120; i++) {
+      stepSim(S, inputs(i / 120, S.car), STEP);
+      stepDrift(D, S.car, STEP, S.car.drifting ? wallGap(S.car, S.track) : 9);
+      evs.push(...D.events);
+      D.events.length = 0;
+    }
+    return evs;
+  };
+  // grip driving never scores
+  {
+    const S = open();
+    set(S, 20);
+    const D = createDrift();
+    run(S, D, () => ({ throttle: 0.5, steer: 0.4 }), 6);
+    ok('score grip', D.chain === 0 && D.total === 0, `steady grip turn: chain ${D.chain.toFixed(0)}, total ${D.total}`);
+  }
+  // a held drift scores, then banks after straightening
+  {
+    const S = open();
+    set(S, 22);
+    const D = createDrift();
+    const evs = run(S, D, (t, c) => (t < 0.35 ? { throttle: 0.4, steer: -1, handbrake: true } : t < 4 ? holdDrift(c, 0.6) : { throttle: 0.3 }), 7);
+    const banked = evs.filter((e) => e.type === 'bank');
+    ok('score bank', banked.length === 1 && D.total > 2000 && D.chain === 0, `held 3.6 s drift → banked ${D.total} pts (${banked.length} bank)`);
+  }
+  // crashing mid-drift loses the chain
+  {
+    const T = makeTrack([{ type: 'box', x: 0, z: 40, hx: 30, hz: 2, rot: 0, kind: 'wall' }]);
+    const S = createSim(T);
+    set(S, 22);
+    const D = createDrift();
+    const evs = run(S, D, (t, c) => (t < 0.35 ? { throttle: 0.4, steer: -1, handbrake: true } : holdDrift(c, 0.6)), 4);
+    const fail = evs.find((e) => e.type === 'fail');
+    ok('score crash', !!fail && D.total === 0, `drift into a wall → ${fail ? fail.why + ' (lost ' + Math.round(fail.pts) + ')' : 'no fail!'}, total ${D.total}`);
+  }
+  // linking left → right drifts grows the multiplier (+ transition bonus)
+  {
+    const S = open();
+    set(S, 22);
+    const D = createDrift();
+    const evs = run(S, D, (t, c) => {
+      if (t < 0.35) return { throttle: 0.4, steer: -1, handbrake: true };
+      if (t < 2) return holdDrift(c, 0.55);
+      if (t < 2.35) return { throttle: 0.5, steer: 1, handbrake: true };
+      if (t < 4) return holdDrift(c, -0.55);
+      return { throttle: 0.3 };
+    }, 7);
+    const tr = evs.filter((e) => e.type === 'transition').length;
+    const bankEv = evs.find((e) => e.type === 'bank');
+    ok('score combo', tr >= 1 && bankEv && bankEv.mult >= 2, `left→right flick: ${tr} transition(s), banked at ×${bankEv ? bankEv.mult : 0} = ${D.total} pts`);
+  }
+}
+
+// ---------- 10. speed ----------
 if (want('speed')) {
   const S = createSim(TRACK);
   const r = rng(7);

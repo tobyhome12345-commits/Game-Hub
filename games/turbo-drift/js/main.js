@@ -19,6 +19,10 @@ import { createChaseCam } from './camera.js';
 import { createInput } from './input.js';
 import { createHud } from './hud.js';
 import { createNeonEnv } from '../../neon-strike/js/render/materials.js';
+import { createDrift, stepDrift, resetDrift, bank, bankProgress } from './core/drift.js';
+import { MODES, MODE_LIST } from './core/modes.js';
+import { wallGap } from './core/collide.js';
+import { fmtPts, fmtTime } from './hud.js';
 
 const $ = (id) => document.getElementById(id);
 const TEST = new URLSearchParams(location.search).has('test');
@@ -93,7 +97,9 @@ const cam = createChaseCam(camera, TRACK);
 const hud = createHud();
 const input = createInput({ onPause: togglePause, onReset: manualReset, onMute: toggleSound });
 
-const game = { state: 'loading', paused: false, acc: 0, mode: 'free' };
+const game = { state: 'loading', paused: false, acc: 0, mode: MODES[store.get('mode', 'free')] ? store.get('mode', 'free') : 'free', count: 0, timeLeft: 0, flash: 0, flashKind: '' };
+const D = createDrift();
+const bests = store.get('bests', {}); // { free: n, score: n }
 const prev = { x: car.x, z: car.z, h: car.h };
 const pose = { x: car.x, z: car.z, h: car.h };
 let testInput = null;
@@ -144,11 +150,21 @@ seg('handling-seg', [{ id: 'arcade', label: 'Arcade' }, { id: 'sim', label: 'Sim
 function renderModes() {
   const box = $('modes');
   box.innerHTML = '';
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.className = 'mode on';
-  b.innerHTML = '<b>🌃 Free Roam</b><small>Cruise and drift anywhere, no timer.</small>';
-  box.appendChild(b);
+  for (const m of MODE_LIST) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'mode' + (m.id === game.mode ? ' on' : '');
+    b.innerHTML = `<b>${m.icon} ${m.name}</b><small>${m.blurb}</small>`;
+    b.addEventListener('click', () => {
+      game.mode = m.id;
+      store.set('mode', m.id);
+      renderModes();
+    });
+    box.appendChild(b);
+  }
+  const m = MODES[game.mode];
+  const best = bests[m.id];
+  $('bests').innerHTML = `<div><small>${m.bestLabel}</small><strong>${best ? fmtPts(best) : '—'}</strong></div>`;
 }
 renderModes();
 
@@ -159,6 +175,8 @@ $('reset-btn').addEventListener('click', () => {
   togglePause();
 });
 $('menu-btn').addEventListener('click', () => toMenu());
+$('again-btn').addEventListener('click', () => startDrive());
+$('results-menu-btn').addEventListener('click', () => toMenu());
 $('pause-btn').addEventListener('click', () => togglePause());
 $('sound-btn').addEventListener('click', () => toggleSound());
 function soundLabel() {
@@ -176,13 +194,21 @@ function toast(text, secs = 2) {
 }
 
 function startDrive() {
+  const m = MODES[game.mode];
   restart(sim);
+  resetDrift(D);
   syncPose();
   cam.snap();
   input.reset();
   game.state = 'drive';
   game.paused = false;
   game.acc = 0;
+  game.count = m.count ? 3.4 : 0;
+  game.timeLeft = m.time;
+  game.flash = 0;
+  hud.el.mode.textContent = m.name.toUpperCase();
+  hud.el.timer.hidden = !m.time;
+  hud.el.totalChip.hidden = false;
   show(null);
   $('hud').hidden = false;
   updateTouch();
@@ -190,7 +216,27 @@ function startDrive() {
 function toMenu() {
   game.state = 'menu';
   game.paused = false;
+  renderModes();
   show('menu');
+}
+function finish() {
+  bank(D);
+  handleDrift();
+  game.state = 'results';
+  const m = MODES[game.mode];
+  const score = D[m.best];
+  const isNew = score > (bests[m.id] || 0);
+  if (isNew) {
+    bests[m.id] = score;
+    store.set('bests', bests);
+  }
+  const best = (k) => (k === m.best && isNew ? '<em class="new">NEW BEST!</em>' : '');
+  $('r-stats').innerHTML = `
+    <div><small>Score</small><strong>${fmtPts(D.total)}</strong>${best('total')}</div>
+    <div><small>Best drift</small><strong>${fmtPts(D.best)}</strong>${best('best')}</div>
+    <div><small>Longest slide</small><strong>${D.longest.toFixed(1)} s</strong></div>
+    <div><small>Top combo</small><strong>×${D.maxMult}</strong></div>`;
+  show('results');
 }
 function togglePause() {
   if (game.state !== 'drive') return;
@@ -201,7 +247,14 @@ function togglePause() {
   updateTouch();
 }
 function manualReset() {
-  if (game.state !== 'drive') return;
+  if (game.state !== 'drive' || game.count > 0) return;
+  if (D.chain > 0) {
+    D.events.push({ type: 'fail', why: 'RESET', pts: D.chain });
+    D.chain = 0;
+    D.mult = 1;
+    D.on = false;
+    handleDrift();
+  }
   resetCar(sim);
   syncPose();
   cam.snap();
@@ -227,6 +280,41 @@ function step(dt) {
   prev.h = car.h;
   stepSim(sim, inp, STEP);
   sim.events.length = 0;
+  stepDrift(D, car, STEP, car.drifting ? wallGap(car, TRACK) : 9);
+  handleDrift();
+  if (game.timeLeft > 0) {
+    game.timeLeft -= STEP;
+    if (game.timeLeft <= 0) {
+      game.timeLeft = 0;
+      finish();
+    }
+  }
+}
+
+// drift events → pop-ups (sound comes later)
+function handleDrift() {
+  for (const e of D.events) {
+    if (e.type === 'bank') {
+      hud.popup(`+${fmtPts(e.pts)}`, '#22e5ff');
+      game.flash = 1.3;
+      game.flashKind = 'banked';
+      game.flashPts = e.pts;
+      if (game.mode === 'free' && e.pts > (bests.free || 0)) {
+        bests.free = e.pts;
+        store.set('bests', bests);
+        hud.popup('NEW BEST DRIFT!', '#ffd23f');
+      }
+    } else if (e.type === 'fail') {
+      hud.popup(e.why, '#ff5a6e');
+      game.flash = 1.3;
+      game.flashKind = 'failed';
+      game.flashPts = e.pts;
+    } else if (e.type === 'link') hud.popup(`COMBO ×${e.mult}`, '#ffd23f');
+    else if (e.type === 'transition') hud.popup('TRANSITION!', '#a35bff');
+    else if (e.type === 'close') hud.popup('CLOSE!', '#3dff9a');
+    else if (e.type === 'long') hud.popup('LONG DRIFT!', '#ff8a2b');
+  }
+  D.events.length = 0;
 }
 
 let last = performance.now();
@@ -238,6 +326,10 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 function tick(dt) {
+  if (game.state === 'drive' && !game.paused && game.count > 0) {
+    game.count -= dt;
+    return;
+  }
   if (game.state === 'drive' && !game.paused) {
     game.acc += dt;
     let n = 0;
@@ -263,8 +355,41 @@ function draw(dt) {
     camera.lookAt(pose.x, 0.8, pose.z);
   } else cam.update(car, pose, dt);
   city.sky.position.copy(camera.position);
-  if (game.state === 'drive') hud.dash(car);
+  if (game.state === 'drive') drawHud(dt);
   renderer.render(scene, camera);
+}
+
+function drawHud(dt) {
+  hud.dash(car);
+  const el = hud.el;
+  // countdown
+  const cd = $('countdown');
+  const n = Math.ceil(game.count - 0.4);
+  const txt = game.count > 0.4 ? String(n) : game.count > -0.6 && MODES[game.mode].count ? 'GO!' : '';
+  if (game.count > -0.6 && game.count <= 0) game.count -= dt; // let "GO!" fade
+  if (cd.textContent !== txt) cd.textContent = txt;
+  // timer + total
+  if (game.timeLeft > 0 || MODES[game.mode].time) {
+    const t = fmtTime(Math.ceil(game.timeLeft));
+    if (el.timer.textContent !== t) el.timer.textContent = t;
+    el.timer.classList.toggle('low', game.timeLeft < 10);
+  }
+  el.total.textContent = fmtPts(D.total);
+  // live drift box
+  game.flash = Math.max(0, game.flash - dt);
+  const live = D.chain > 0;
+  el.drift.hidden = !live && game.flash <= 0;
+  if (live) {
+    el.drift.className = 'drift';
+    el.driftPts.textContent = fmtPts(D.chain);
+    el.driftMult.textContent = `×${D.mult}`;
+    el.driftAngle.textContent = `${Math.round(D.angle)}°`;
+    el.driftBar.style.width = `${(bankProgress(D) * 100).toFixed(0)}%`;
+  } else if (game.flash > 0) {
+    el.drift.className = 'drift ' + game.flashKind;
+    el.driftPts.textContent = fmtPts(game.flashPts);
+    el.driftBar.style.width = game.flashKind === 'banked' ? '100%' : '0%';
+  }
 }
 
 // ---------- go ----------
@@ -308,5 +433,11 @@ if (TEST) {
       applyQuality();
     },
     ready: () => game.state !== 'loading',
+    drift: D,
+    mode: (m) => {
+      game.mode = m;
+      renderModes();
+    },
+    finish: () => finish(),
   };
 }

@@ -720,3 +720,10 @@ body.touch-mode .dash-row {
 body.touch-mode .pad.right {
   bottom: max(18px, env(safe-area-inset-bottom));
 }
+
+.mode {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 2px;
+}
