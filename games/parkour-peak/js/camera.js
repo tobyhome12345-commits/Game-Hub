@@ -3,7 +3,7 @@
 // =============================================================
 //  yaw/pitch come from the mouse / right stick / drag. The camera
 //  sits `dist` behind the look point and pulls in when a box is in
-//  the way (ray vs every box). On touch it slowly swings behind the
+//  the way (ray vs every box, and the round wall of a tower level). On touch it slowly swings behind the
 //  way you're running when you haven't looked around for a bit.
 //  Forward on the run stick = the way the camera looks.
 // =============================================================
@@ -22,6 +22,7 @@ export const CAM = {
 };
 
 export function createCamera(camera, course) {
+  const setCourse = (c) => (course = c);
   const st = {
     yaw: 0,
     pitch: CAM.pitch,
@@ -74,6 +75,20 @@ export function createCamera(camera, course) {
         }
       }
       if (!miss && t0 > 0 && t0 < best) best = t0;
+    }
+    // a tower level: the round wall around you (stay 0.35 m inside it)
+    const cy = course.cyl;
+    if (cy) {
+      const px = ox - cy.x;
+      const pz = oz - cy.z;
+      const a = dx * dx + dz * dz;
+      if (a > 1e-9) {
+        const rr = cy.r - 0.35;
+        const bb = px * dx + pz * dz;
+        const cc = px * px + pz * pz - rr * rr;
+        const t = (-bb + Math.sqrt(Math.max(0, bb * bb - a * cc))) / a;
+        if (t > 0 && t < best) best = t;
+      }
     }
     return best;
   }
@@ -139,5 +154,5 @@ export function createCamera(camera, course) {
     st.idle = 9;
   }
 
-  return { st, forward, look, update, snap };
+  return { st, forward, look, update, snap, setCourse };
 }

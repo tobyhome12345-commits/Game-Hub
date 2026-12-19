@@ -15,8 +15,12 @@ A third-person parkour climber. The MOVES come first (they're the whole game); t
 - **PP2 — First climb** (`js/core/course.js`): 9 stages spiralling up, each teaching one move: The Steps → Hurdles → Low Gap → First Ledge → Wall Climb → Wall Run → Chimney → Switchback → The Peak.
 - **PP3 — Playable game:** third-person orbit camera (pulls in at walls, leans in wall runs, wider view at speed), box-built runner with a pose for every state, sunset sky + sea of clouds, stage banners with tips, move pop-ups + flow chains, timer + best time, practise any reached stage, keyboard + mouse, touch (stick, look-drag, JUMP, SLIDE) and gamepad, synth sounds.
 - **Checks:** `tools/routetest.mjs` (a bot beats every stage with the real physics + one full run), `tools/fuzz.mjs` (random mashing finds 0 problems).
+- **PP4 — Levels** (`js/core/levels.js`): the menu has level cards; each level has its own save (best time, reached stage, best height).
+  - **Level 0 · The First Climb** = the tutorial above.
+  - **Level 1 · The Spire** (`js/core/spire.js`): a ~204 m tower climbed from the INSIDE, about 290 easy platforms spiralling round a round wall (r 13 m). Sections: hops, stepping stones, zig-zag, vault walkways, slide roofs, ledges, wall climbs, launch pads, wall runs on the curved wall (glowing panels), rest stops. Built by code from a fixed seed, keeping ≥ 3.5 m of headroom under the lap above. **Fall more than 4.5 m and you're back at the bottom** ("WHOOPS!"); no checkpoints, a height bar with your best height instead of stage dots. Brick wall, height rings + labels every 25 m.
 
 ## Next ideas (pick any)
+- **More levels:** Level 2+ (e.g. a mountain face, a sky city of floating islands, a harder tower with moving parts). Add a builder + an entry in `levels.js` + a bot in `routetest.mjs`.
 - **The real mountain:** a much taller peak (a few hundred metres) made of rock tiers, with several routes up. Course is just boxes, so new stages are a few `box()` / `slab()` lines + a bot plan in `routetest.mjs`.
 - **Moving + crumbling things:** moving platforms, swinging bars (grab + swing + let go), crumbling ledges, zip lines, ropes to climb.
 - **Ghost runs:** record inputs at 60 Hz and replay your best run as a see-through ghost (the physics is deterministic).

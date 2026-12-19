@@ -25,6 +25,12 @@
 //    roll    – landing roll (keeps your speed after a big drop)
 //    stun    – hard landing without a roll
 //
+//  A level can also have a round tower wall (C.cyl = { x, z, r, y0, y1 }):
+//  you're INSIDE it, it pushes you in, and you can wall-run, wall-jump
+//  and climb on it like any wall (its normal follows the curve).
+//  C.fallReset = drop this far below the last ground you stood on and
+//  you go back to the very start (Tower mode).
+//
 //  Every feel number lives in TUNING.
 //  Any deliberate snap (step-up, grab, mantle end) adds to p.smooth
 //  so what you SEE never pops; main.js decays it.
@@ -137,6 +143,7 @@ export function createPlayer(x = 0, y = 0, z = 0, yaw = 0) {
     mantle: null, // { x0..z1, t, T, carry }
     smooth: { x: 0, y: 0, z: 0 },
     fallFrom: 0,
+    groundY: y, // the last ground you stood on (tower falls are measured from it)
     cp: 0,
     events: [],
   };
@@ -158,6 +165,7 @@ export function placePlayer(p, x, y, z, yaw = p.yaw) {
   p.smooth.x = p.smooth.y = p.smooth.z = 0;
   p.bufferT = p.coyoteT = 0;
   p.fallFrom = y;
+  p.groundY = y;
 }
 
 // ---------- box helpers ----------
@@ -167,7 +175,32 @@ function overlaps(b, x0, y0, z0, x1, y1, z1) {
 // is a body-sized box at (x, y, z) with height h free of solids?
 export function freeAt(C, x, y, z, h, R = T.R) {
   for (const b of C.boxes) if (overlaps(b, x - R, y, z - R, x + R, y + h, z + R)) return false;
+  const c = C.cyl;
+  if (c && y < c.y1 && y + h > c.y0 && Math.hypot(x - c.x, z - c.z) > c.r - R + 1e-4) return false;
   return true;
+}
+// the tower wall as a "box" for wall contacts (one face, key CYL_KEY)
+const CYL_KEY = -7;
+const CYL_BOX = { id: -1, kind: 'run', cyl: true };
+// push the body back inside the tower wall
+function cylPush(p, C, hit) {
+  const c = C.cyl;
+  if (!c || p.y >= c.y1 || p.y + p.h <= c.y0) return;
+  const dx = p.x - c.x;
+  const dz = p.z - c.z;
+  const d = Math.hypot(dx, dz);
+  const lim = c.r - T.R;
+  if (d <= lim) return;
+  const nx = dx / d;
+  const nz = dz / d;
+  p.x = c.x + nx * lim;
+  p.z = c.z + nz * lim;
+  const out = p.vx * nx + p.vz * nz;
+  if (out > 0) {
+    p.vx -= nx * out;
+    p.vz -= nz * out;
+  }
+  hit.wall = CYL_BOX;
 }
 function setState(p, s) {
   if (p.state !== s) {
@@ -219,6 +252,7 @@ function move(p, C, hit) {
   for (let i = 0; i < n; i++) {
     moveAxis(p, C, 'x', (p.vx * dt) / n, hit);
     moveAxis(p, C, 'z', (p.vz * dt) / n, hit);
+    cylPush(p, C, hit);
     moveAxis(p, C, 'y', (p.vy * dt) / n, hit);
   }
   if (hit.ground && p.vy < 0) p.vy = 0;
@@ -255,18 +289,51 @@ function wallsAround(C, p, gap = 0.08) {
     const az = p.z + sz * gap;
     for (const b of C.boxes) {
       if (b.kind === 'pad') continue;
+      // a real wall covers you from knee to shoulder (a platform's edge doesn't count)
+      if (b.y0 > p.y + 0.5 || b.y1 < p.y + Math.min(1.3, p.h - 0.1)) continue;
       if (!overlaps(b, ax - R, y0, az - R, ax + R, y1, az + R)) continue;
       // wall normal points back at us
       out.push({ nx: -sx, nz: -sz, b, key: b.id * 4 + SIDES.findIndex((s) => s[0] === sx && s[1] === sz) });
       break;
     }
   }
+  const c = C.cyl;
+  if (c && y1 > c.y0 && y0 < c.y1) {
+    const dx = p.x - c.x;
+    const dz = p.z - c.z;
+    const d = Math.hypot(dx, dz);
+    if (d > c.r - T.R - gap) out.push({ nx: -dx / d, nz: -dz / d, b: CYL_BOX, key: CYL_KEY, cyl: true });
+  }
   return out;
+}
+// the tower wall's normal + tangent where we are (keeps a wall run on the curve)
+function cylFrame(C, p, run) {
+  const c = C.cyl;
+  const dx = p.x - c.x;
+  const dz = p.z - c.z;
+  const d = Math.hypot(dx, dz) || 1;
+  run.nx = -dx / d;
+  run.nz = -dz / d;
+  if (run.sgn !== undefined) {
+    run.tx = -run.nz * run.sgn;
+    run.tz = run.nx * run.sgn;
+  }
 }
 
 // room to wall-run: open space ahead AND the same wall still beside it
 function runRoom(C, p, w, tx, tz) {
   const d = T.runAhead;
+  if (w.cyl) {
+    // walk the same distance round the curve: room there, and the wall still that tall
+    const c = C.cyl;
+    const rr = Math.hypot(p.x - c.x, p.z - c.z) || 1;
+    const phi = Math.atan2(p.z - c.z, p.x - c.x);
+    const sgn = Math.sign(tx * -Math.sin(phi) + tz * Math.cos(phi)) || 1;
+    const a = phi + (sgn * d) / rr;
+    const ax = c.x + Math.cos(a) * (rr - 0.02);
+    const az = c.z + Math.sin(a) * (rr - 0.02);
+    return freeAt(C, ax, p.y, az, p.h) && p.y + 1.2 < c.y1 && p.y + 0.35 > c.y0;
+  }
   const ax = p.x + tx * d;
   const az = p.z + tz * d;
   if (!freeAt(C, ax, p.y, az, p.h)) return false;
@@ -340,6 +407,7 @@ function startHang(p, C, L) {
   p.vx = p.vy = p.vz = 0;
   p.ledge = L;
   p.run = null;
+  p.groundY = Math.max(p.groundY, L.top - T.hangY);
   p.yaw = Math.atan2(-L.nx, -L.nz);
   setState(p, 'hang');
   ev(p, 'grab');
@@ -598,6 +666,7 @@ export function stepPlayer(p, C, inp) {
   // ----- wall run -----
   if (p.state === 'wallrun') {
     const r = p.run;
+    if (r.cyl) cylFrame(C, p, r); // the curve turns the wall under you
     const along = p.vx * r.tx + p.vz * r.tz;
     const s = Math.max(T.runSpeed, along);
     p.vx = r.tx * s - r.nx * 0.6; // hug the wall
@@ -620,6 +689,7 @@ export function stepPlayer(p, C, inp) {
   // ----- wall climb -----
   if (p.state === 'climb') {
     const w = p.run;
+    if (w.cyl) cylFrame(C, p, w);
     p.vx = -w.nx * 1.0;
     p.vz = -w.nz * 1.0;
     p.vy -= T.gravity * T.climbGrav * dt;
@@ -669,6 +739,7 @@ export function stepPlayer(p, C, inp) {
       p.y = g.y1;
       p.vy = 0;
       p.fallFrom = p.y;
+      p.groundY = p.y;
     } else {
       // ran off an edge
       if (p.state !== 'stun') p.coyoteT = T.coyote;
@@ -696,7 +767,7 @@ export function stepPlayer(p, C, inp) {
           w = c;
         }
       }
-      p.wall = { nx: w.nx, nz: w.nz, key: w.key, t: 0 };
+      p.wall = { nx: w.nx, nz: w.nz, key: w.key, t: 0, cyl: w.cyl };
     } else if (p.state === 'wallrun' || p.state === 'climb') {
       // the wall ended
       if (p.state === 'wallrun') p.runUsed.add(p.run.key);
@@ -728,7 +799,7 @@ export function stepPlayer(p, C, inp) {
       } else if (touching && !p.climbUsed && into > 0.7 && p.vy > -3 && hs < 7 && velAlong < 3.2 && walls.length) {
         // run up the wall in front
         p.climbUsed = true;
-        p.run = { nx: w.nx, nz: w.nz, key: w.key };
+        p.run = { nx: w.nx, nz: w.nz, key: w.key, cyl: w.cyl };
         p.vy = Math.max(p.vy, T.climbV);
         setState(p, 'climb');
         ev(p, 'climb');
@@ -748,7 +819,7 @@ export function stepPlayer(p, C, inp) {
       ) {
         // run along the wall
         const sgn = Math.sign(p.vx * -w.nz + p.vz * w.nx) || 1;
-        p.run = { nx: w.nx, nz: w.nz, key: w.key, tx: -w.nz * sgn, tz: w.nx * sgn };
+        p.run = { nx: w.nx, nz: w.nz, key: w.key, tx: -w.nz * sgn, tz: w.nx * sgn, cyl: w.cyl, sgn };
         p.vy = Math.min(Math.max(p.vy, T.runUp), T.runUpMax);
         p.canCut = false;
         setState(p, 'wallrun');
@@ -773,7 +844,11 @@ export function stepPlayer(p, C, inp) {
       // slide sideways onto the face (if the body fits there)
       const ox = p.x;
       const oz = p.z;
-      if (w.nx) p.x = w.nx < 0 ? w.b.x0 - T.R : w.b.x1 + T.R;
+      if (w.cyl) {
+        const c = C.cyl;
+        p.x = c.x - w.nx * (c.r - T.R - 0.001);
+        p.z = c.z - w.nz * (c.r - T.R - 0.001);
+      } else if (w.nx) p.x = w.nx < 0 ? w.b.x0 - T.R : w.b.x1 + T.R;
       else p.z = w.nz < 0 ? w.b.z0 - T.R : w.b.z1 + T.R;
       if (!freeAt(C, p.x, p.y, p.z, p.h)) {
         p.x = ox;
@@ -783,8 +858,8 @@ export function stepPlayer(p, C, inp) {
       p.smooth.x += ox - p.x;
       p.smooth.z += oz - p.z;
       const sgn = Math.sign(velAlong);
-      p.run = { nx: w.nx, nz: w.nz, key: w.key, tx: tx * sgn, tz: tz * sgn };
-      p.wall = { nx: w.nx, nz: w.nz, key: w.key, t: 0 };
+      p.run = { nx: w.nx, nz: w.nz, key: w.key, tx: tx * sgn, tz: tz * sgn, cyl: w.cyl, sgn };
+      p.wall = { nx: w.nx, nz: w.nz, key: w.key, t: 0, cyl: w.cyl };
       p.vy = Math.min(Math.max(p.vy, T.runUp), T.runUpMax);
       p.canCut = false;
       setState(p, 'wallrun');
@@ -822,7 +897,11 @@ function finish(p, C) {
       ev(p, c.finish ? 'finish' : 'checkpoint', { i });
     }
   }
-  if (p.y < C.killY) {
+  // tower mode: a real fall (well below where you last stood) = back to the start
+  if (C.fallReset && p.y < p.groundY - C.fallReset && p.state !== 'hang' && p.state !== 'mantle') {
+    respawn(p, C, 0);
+    ev(p, 'fallreset');
+  } else if (p.y < C.killY) {
     respawn(p, C);
     ev(p, 'respawn');
   }
