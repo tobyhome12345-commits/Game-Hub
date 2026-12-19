@@ -1187,6 +1187,95 @@ body.touch-mode .obj-stats b {
 .road-chip.wet {
   color: #7fd8ff;
 }
+/* garage tuning: one row per option ( − label + ) with step dots */
+.tune-badge {
+  float: right;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: var(--dim);
+}
+.tune-badge.on {
+  color: var(--pink);
+}
+.tune-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+.tune-pre {
+  font: 600 10px var(--font);
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.tune-pre:hover {
+  color: var(--text);
+  border-color: var(--line-hi);
+}
+.tune {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.tune-row {
+  display: grid;
+  grid-template-columns: 1fr 28px 104px 28px;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.tune-row button {
+  height: 26px;
+  font: 700 15px var(--font);
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.tune-row button:hover:not(:disabled) {
+  border-color: var(--cyan);
+}
+.tune-row button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.tune-row em {
+  display: grid;
+  gap: 3px;
+  justify-items: center;
+  font: 600 12px var(--num);
+  font-style: normal;
+  letter-spacing: 0.05em;
+  color: var(--text);
+}
+.tune-row em.mod {
+  color: var(--pink);
+}
+.tune-row em b {
+  display: flex;
+  gap: 3px;
+}
+.tune-row em b i {
+  width: 9px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+}
+.tune-row em b i.zero {
+  background: rgba(255, 255, 255, 0.35);
+}
+.tune-row em b i.on {
+  background: var(--pink);
+  box-shadow: 0 0 6px var(--pink);
+}
 .stats {
   display: grid;
   grid-template-columns: 1fr 1fr;

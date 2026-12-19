@@ -20,6 +20,7 @@
 // =============================================================
 
 import { TUNING, stepCar, createCar, placeCar } from './car.js';
+import { tuneT, tuneKey } from './tune.js';
 
 export const CLASSES = {
   small: { name: 'Small', color: '#7dff3d' },
@@ -395,14 +396,16 @@ export const powerDrift = (T) => !T.jet && T.split < 0.2 && T.mass < 4000;
 export const CAR_LIST = Object.entries(CARS).map(([id, c]) => ({ id, ...c }));
 export const DEFAULT_CAR = 'aurora';
 export const carSpec = (id) => CARS[id] || CARS[DEFAULT_CAR];
+// a vehicle's physics numbers with your garage tune on top (tune.js; no tune = its own T)
+export const carT = (id, picks) => tuneT(carSpec(id).T, picks);
 
 // measured numbers for the garage: 0–100 km/h, top speed, 100–0 braking (straight line, open ground)
 // wet = how wet the road is (0 dry … 1 soaked; no puddles in the way, so it's the road itself)
 const measured = {};
-export function measureCar(id, wet = 0) {
-  const key = `${id}:${wet}`;
+export function measureCar(id, wet = 0, picks = null) {
+  const key = `${id}:${wet}:${tuneKey(picks)}`;
   if (measured[key]) return measured[key];
-  const T = carSpec(id).T;
+  const T = carT(id, picks);
   const c = createCar('arcade', T);
   c.surf = { wet, pud: [0, 0, 0, 0] };
   placeCar(c, 0, 0, 0);

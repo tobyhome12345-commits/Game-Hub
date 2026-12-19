@@ -19,7 +19,7 @@ const SUB = 0.25; // m: never move further than this in one sub-step
 
 export function createSim(track, opts = {}) {
   const carId = opts.car || DEFAULT_CAR;
-  const car = createCar(opts.handling || 'arcade', carSpec(carId).T);
+  const car = createCar(opts.handling || 'arcade', opts.T || carSpec(carId).T); // (opts.T: a garage-tuned copy)
   const S = {
     track,
     car,
@@ -58,9 +58,9 @@ export function stepSim(S, inp, dt = STEP) {
 }
 
 // swap the vehicle (garage): same spot, stopped, new physics numbers
-export function setVehicle(S, id) {
+export function setVehicle(S, id, T = carSpec(id).T) {
   S.carId = id;
-  fitCar(S.car, carSpec(id).T);
+  fitCar(S.car, T);
   const p = safeSpot(S.track, S.car.x, S.car.z, S.car.h, room(S.car));
   placeCar(S.car, p.x, p.z, p.h);
 }

@@ -15,7 +15,8 @@ import { createAudio } from './audio.js';
 import { TRACK, heightAt, whereIs } from './core/track.js';
 import { createSim, stepSim, resetCar, restart, setVehicle, STEP } from './core/sim.js';
 import { wetness } from './core/surface.js';
-import { CARS, CAR_LIST, CLASSES, DEFAULT_CAR, carSpec, measureCar } from './core/cars.js';
+import { CARS, CAR_LIST, CLASSES, DEFAULT_CAR, carSpec, carT, measureCar } from './core/cars.js';
+import { tuneFor, pickOf, isStock, tuneSteps, TUNE_PRESETS } from './core/tune.js';
 import { makeHandling } from './core/handling.js';
 import { createWorld } from './render/world.js';
 import { createReflection } from './render/reflect.js';
@@ -69,6 +70,8 @@ if (!savedGfx) {
 }
 const paint = { hex: store.get('paint', PAINTS[0].hex), glow: store.get('glow', GLOWS[0].hex) };
 let carId = CARS[store.get('car', DEFAULT_CAR)] ? store.get('car', DEFAULT_CAR) : DEFAULT_CAR; // the vehicle (garage)
+const tunes = store.get('tunes', {}) || {}; // garage tuning per car: { carId: { lock: 2, rear: -1, … } } (tune.js)
+const tuneOf = (id) => tunes[id] || {};
 function saveSettings() {
   store.set('gfx', settings);
 }
@@ -239,7 +242,7 @@ moon.position.set(-0.4, 1, -0.6);
 scene.add(moon);
 
 // ---------- game objects ----------
-const sim = createSim(TRACK, { handling: settings.handling, car: carId });
+const sim = createSim(TRACK, { handling: settings.handling, car: carId, T: carT(carId, tuneOf(carId)) });
 const car = sim.car;
 world = createWorld(scene, TRACK, sim.props);
 refl = createReflection(renderer, world.U);
@@ -489,7 +492,7 @@ function renderGarage() {
   $('car-drive').textContent = v.drive;
   $('car-blurb').textContent = v.blurb;
   $('showcase-car').textContent = v.name.toUpperCase();
-  const m = measureCar(carId, sim.wet);
+  const m = measureCar(carId, sim.wet, tuneOf(carId));
   const rd = $('car-road');
   rd.textContent = sim.wet > 0 ? `💧 Wet road (rainy neon night${settings.rain ? '' : ', rain off'}): less grip, longer stops, puddles tug at the tyres` : '☀ Dry road (sunny day): full grip';
   rd.classList.toggle('wet', sim.wet > 0);
@@ -500,19 +503,70 @@ function renderGarage() {
     ['TOP SPEED', `${Math.round(m.top * kmh)} ${unit}`, m.top / 500],
     ['0–100 KM/H', `${m.t100.toFixed(1)} s`, (14 - m.t100) / 12],
     ['BRAKING', `${Math.round(m.brake)} m`, (66 - m.brake) / 30],
-    ['WEIGHT', `${T.mass.toLocaleString('en')} kg`, Math.log(T.mass / 700) / Math.log(8500 / 700)],
+    ['WEIGHT', `${Math.round(T.mass).toLocaleString('en')} kg`, Math.log(T.mass / 700) / Math.log(8500 / 700)],
     ['GRIP', '★'.repeat(v.rate.grip), v.rate.grip / 5],
     ['DRIFT', '★'.repeat(v.rate.drift), v.rate.drift / 5],
   ];
   const st = $('car-stats');
   st.style.setProperty('--cls', cls.color);
   st.innerHTML = rows.map(([k, val, f]) => `<div class="stat"><span>${k}</span><em>${val}</em><i style="--k:${clamp01(f).toFixed(3)}"></i></div>`).join('');
+  renderTune();
 }
+// garage tuning: step buttons per option (tune.js); every change re-fits the car live and re-measures the stats
+function renderTune() {
+  const picks = tuneOf(carId);
+  const n = tuneSteps(picks);
+  $('tune-badge').textContent = n ? `TUNED · ${n} step${n > 1 ? 's' : ''}` : 'STOCK';
+  $('tune-badge').classList.toggle('on', n > 0);
+  $('tune-presets').innerHTML = Object.entries(TUNE_PRESETS)
+    .map(([id, p]) => `<button type="button" class="tune-pre" data-pre="${id}">${p.name}</button>`)
+    .join('');
+  $('tune').innerHTML = tuneFor(carSpec(carId).T)
+    .map((o) => {
+      const v = pickOf(picks, o.id);
+      const dots = Array.from({ length: o.max - o.min + 1 }, (_, i) => `<i class="${i + o.min === 0 ? 'zero' : ''}${(o.min + i <= v && o.min + i > 0) || (o.min + i >= v && o.min + i < 0) ? ' on' : ''}"></i>`).join('');
+      return `<div class="tune-row" title="${o.help}"><span>${o.name}</span><button type="button" data-t="${o.id}" data-d="-1"${v <= o.min ? ' disabled' : ''}>−</button><em class="${v ? 'mod' : ''}">${o.labels[v - o.min]}<b>${dots}</b></em><button type="button" data-t="${o.id}" data-d="1"${v >= o.max ? ' disabled' : ''}>+</button></div>`;
+    })
+    .join('');
+}
+function setTune(picks) {
+  const clean = {};
+  for (const o of tuneFor(carSpec(carId).T)) {
+    const v = pickOf(picks, o.id);
+    if (v) clean[o.id] = v;
+  }
+  if (isStock(clean)) delete tunes[carId];
+  else tunes[carId] = clean;
+  store.set('tunes', tunes);
+  setVehicle(sim, carId, carT(carId, clean));
+  if (carView) {
+    mountCar();
+    carView.setDay(isDay(), isDay() ? dayEnv : env);
+  }
+  cam.setCar(carSpec(carId), car.T);
+  hud.setCar(car.T);
+  fx.clear();
+  syncPose();
+  cam.snap();
+  renderGarage();
+  if (studio) openStudio();
+}
+$('tune').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-t]');
+  if (!b) return;
+  const picks = { ...tuneOf(carId) };
+  picks[b.dataset.t] = pickOf(picks, b.dataset.t) + Number(b.dataset.d);
+  setTune(picks);
+});
+$('tune-presets').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-pre]');
+  if (b) setTune(TUNE_PRESETS[b.dataset.pre].picks);
+});
 function chooseCar(id) {
   if (!CARS[id] || id === carId) return;
   carId = id;
   store.set('car', id);
-  setVehicle(sim, id);
+  setVehicle(sim, id, carT(id, tuneOf(id)));
   mountCar();
   carView.setDay(isDay(), isDay() ? dayEnv : env);
   cam.setCar(carSpec(id), car.T);

@@ -16,7 +16,8 @@ import { wallGap } from '../js/core/collide.js';
 import { drifter } from './drifter.mjs';
 import { OPTIONS, PICKS, makeHandling, matchPicks } from '../js/core/handling.js';
 import { HANDLING } from '../js/core/car.js';
-import { CARS, DEFAULT_CAR } from '../js/core/cars.js';
+import { CARS, DEFAULT_CAR, carT, measureCar } from '../js/core/cars.js';
+import { TUNE, TUNE_PRESETS, tuneT, tuneFor } from '../js/core/tune.js';
 
 // per vehicle: 0–100 km/h (s), top speed (km/h), 100–0 braking (m)
 // + what its drivetrain should do: power = flooring it in a turn kicks the tail out (rear-drive only),
@@ -566,6 +567,79 @@ if (want('tune')) {
   }
   const total = Object.values(probs).reduce((a, b) => a + b, 0);
   ok('tune fuzz', total === 0, `${N} random custom setups × 60 s (${steps} steps): ${total ? JSON.stringify(probs) : '0 problems'}`);
+}
+
+// ---------- 8c. garage tuning: stock = the car itself; any tune drives safely and still drifts ----------
+if (want('cartune')) {
+  console.log('\n— garage tuning (every vehicle) —');
+  const same = [];
+  const probs = {};
+  const add = (k) => (probs[k] = (probs[k] || 0) + 1);
+  const drift = { pass: 0, n: 0, worst: '' };
+  const quick = [];
+  let steps = 0;
+  const allAt = (T, side) => Object.fromEntries(tuneFor(T).map((o) => [o.id, side < 0 ? o.min : o.max]));
+  for (const id of CAR_IDS) {
+    const T = CARS[id].T;
+    // (1) Stock picks hand back the very same numbers object (bit-for-bit the untuned car)
+    if (carT(id, {}) !== T || carT(id, { lock: 0, rear: 0 }) !== T || tuneT(T, null) !== T) same.push(id);
+    if (carT(id, { lock: 2 }) !== carT(id, { lock: 2 })) same.push(id + ' (not cached)');
+    // (2) extremes + presets + random tunes: fuzz in arcade AND sim, dry AND wet
+    const r = rng(9100 + id.length * 31);
+    const sets = [allAt(T, -1), allAt(T, 1), ...Object.values(TUNE_PRESETS).map((p) => p.picks)];
+    for (let k = 0; k < Math.max(2, RUNS >> 2); k++) sets.push(Object.fromEntries(TUNE.map((o) => [o.id, o.min + Math.floor(r() * (o.max - o.min + 1))])));
+    sets.forEach((picks, k) => {
+      for (const wet of SURFACES) {
+        WET = wet;
+        const handling = k % 2 ? 'sim' : 'arcade';
+        const S = createSim(TRACK, { handling, car: id, T: carT(id, picks) });
+        if (V) console.log(`      ${id} ${handling} ${wet ? 'wet' : 'dry'} ${JSON.stringify(picks)}`);
+        steps += fuzzDrive(S, r, 30, add);
+      }
+    });
+    // (3) a full drift setup still holds every arcade handbrake drift
+    WET = 0;
+    CAR = id;
+    for (const v of [16, 22, 28])
+      for (const dir of [1, -1])
+        for (const target of [0.5, 0.7]) {
+          const S = createSim(makeTrack([], [], { spawn: { x: 0, z: 0, h: 0 } }), { handling: 'arcade', car: id, T: carT(id, TUNE_PRESETS.pro.picks) });
+          set(S, v);
+          const c = S.car;
+          let held = 0;
+          let spun = false;
+          for (let i = 0; i < 6 * 120; i++) {
+            const t = i / 120;
+            stepSim(S, t < 0.35 ? { throttle: 0.4, steer: -dir, handbrake: true } : holdDrift(c, dir * target), STEP);
+            const b = dir * c.beta;
+            if (b > 20 / DEG && b < 60 / DEG && c.speed > 6) held += STEP;
+            if (spunOut(c)) spun = true;
+          }
+          let t = 0;
+          while (Math.abs(c.beta) > 6 / DEG && t < 4) {
+            stepSim(S, { throttle: 0.3 }, STEP);
+            t += STEP;
+            if (spunOut(c)) spun = true;
+          }
+          drift.n++;
+          if (held >= 3 && !spun && t < 2.5) drift.pass++;
+          else if (V || !drift.worst) console.log('      miss ' + (drift.worst = `${id} ${v}m/s ${dir} ${(target * DEG).toFixed(0)}°: held ${held.toFixed(1)} s, exit ${t.toFixed(2)} s${spun ? ' SPUN' : ''}`));
+        }
+    // (4) Stage 3 power really is quicker off the line, and nothing breaks the garage stats
+    const a = measureCar(id, 0);
+    const b = measureCar(id, 0, { power: 3 });
+    const lo = measureCar(id, 0, allAt(T, -1));
+    const hi = measureCar(id, 0, allAt(T, 1));
+    if (!(b.t100 < a.t100) || ![lo, hi].every((m) => [m.t100, m.top, m.brake].every(Number.isFinite))) quick.push(`${id}: stock ${a.t100.toFixed(2)} s, stage 3 ${b.t100.toFixed(2)} s`);
+    else if (V) console.log(`      ${id}: 0–100 ${a.t100.toFixed(2)} → ${b.t100.toFixed(2)} s (stage 3), top ${Math.round(a.top)} → ${Math.round(hi.top)} km/h (all max)`);
+  }
+  WET = 0;
+  CAR = DEFAULT_CAR;
+  ok('tune stock', same.length === 0, same.length ? same.join(', ') : 'Stock picks = the very same numbers for every vehicle (drives bit-for-bit as untuned)');
+  const total = Object.values(probs).reduce((x, y) => x + y, 0);
+  ok('tune cars', total === 0, `extreme + preset + random tunes × every vehicle, arcade + sim (${steps} steps): ${total ? JSON.stringify(probs) : '0 problems'}`);
+  ok('tune drift', drift.pass === drift.n, `${drift.pass}/${drift.n} handbrake drifts held with the Pro drift tune ${drift.worst}`);
+  ok('tune power', quick.length === 0, quick.length ? quick.join('; ') : 'Stage 3 is quicker 0–100 on every vehicle; extreme tunes measure fine');
 }
 
 // ---------- 9. drift score ----------

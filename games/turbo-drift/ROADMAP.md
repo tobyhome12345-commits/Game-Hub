@@ -88,3 +88,6 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 ## Done (drift cars)
 - DC1 Two drift cars in a new Drift class: **Kitsune** (featherweight short-wheelbase coupe, 9,200 rpm four, quick rack, ~48° angle kit, riveted overfenders, GT wing, roll cage) and **Riot** (widebody supercharged V8 muscle car, ~60° angle kit, deep slides, blower through the hood, quad lamps, side pipes, ducktail).
 - DC2 Angle-kit physics fields (`lockMax`, `slideLock`, `angle`), drivetest targets, feel checks, medal times for both.
+
+## Done (drift tuning garage)
+- DT1 Tune every vehicle in the garage: steering angle kit, steering speed, rear tyres, front grip, engine stages, gearing, weight reduction, hydro handbrake, ride height (+ Stock / Street drift / Pro drift / Grip presets). Saved per car, stats re-measured live, stock stays bit-for-bit the same; drivetest `cartune`.
