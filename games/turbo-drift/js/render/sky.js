@@ -1,13 +1,16 @@
 // =============================================================
 //  SKY — an overcast night: low clouds lit pink/violet from below by
 //  the city, drifting slowly; lightning flashes light them up.
+//  By day (uDay = 1): a clear blue sky, the sun (same direction as the
+//  sun light + shadows: uSunDir), soft fair-weather clouds with grey
+//  bellies and bright tops, and a pale haze at the horizon.
 // =============================================================
 
 import { Mesh, SphereGeometry, ShaderMaterial, BackSide } from 'three';
 
 export function makeSky(U) {
   const m = new ShaderMaterial({
-    uniforms: { uSkyK: U.uSkyK, uTime: U.uTime, uFlash: U.uFlash, uTop: U.uSkyTop, uHor: U.uSkyHor, uFogCol: U.uFogCol, uRain: U.uRain },
+    uniforms: { uSkyK: U.uSkyK, uTime: U.uTime, uFlash: U.uFlash, uTop: U.uSkyTop, uHor: U.uSkyHor, uFogCol: U.uFogCol, uRain: U.uRain, uDay: U.uDay, uSunDir: U.uSunDir },
     vertexShader: /* glsl */ `
       varying vec3 vD;
       void main(){
@@ -23,13 +26,39 @@ export function makeSky(U) {
       uniform vec3 uFogCol;
       uniform float uRain;
       uniform float uSkyK;
+      uniform float uDay;
+      uniform vec3 uSunDir;
       varying vec3 vD;
       float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
       float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
         return mix(mix(h21(i), h21(i + vec2(1., 0.)), f.x), mix(h21(i + vec2(0., 1.)), h21(i + 1.), f.x), f.y); }
       float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 5; i++){ s += a * noise(p); p = p * 2.02 + 9.7; a *= .5; } return s; }
+      vec3 daySky(vec3 d){
+        float y = d.y;
+        vec3 col = mix(uHor, uTop, pow(clamp(y, 0., 1.), .6));
+        float sd = max(dot(d, uSunDir), 0.);
+        col += vec3(1., .86, .66) * (pow(sd, 6.) * .2 + pow(sd, 48.) * .35);
+        // fair-weather clouds on a high ceiling, drifting slowly
+        vec2 c = d.xz / max(y + .08, .03) * .5 + vec2(uTime * .0035, uTime * .0012);
+        float n = fbm(c);
+        float n2 = fbm(c * 2.4 + 4.3);
+        float cl = smoothstep(.5, .74, n) * smoothstep(0., .18, y);
+        vec3 cc = mix(vec3(.62, .67, .76), vec3(1.12, 1.1, 1.05), smoothstep(.4, .8, n2 + (n - .5) * .6));
+        cc += vec3(1., .9, .72) * pow(sd, 12.) * .7; // bright edges toward the sun
+        col = mix(col, cc, cl * .92);
+        // the sun itself (dimmed when a cloud passes)
+        col += vec3(1., .96, .9) * smoothstep(.99955, .9999, sd) * 40. * (1. - cl * .85);
+        // haze at the horizon (= the fog colour, so the city melts into it)
+        return mix(col, uFogCol, smoothstep(.12, -.02, y));
+      }
       void main(){
         vec3 d = normalize(vD);
+        if (uDay > .5) {
+          gl_FragColor = vec4(daySky(d), 1.);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          return;
+        }
         float y = d.y;
         vec3 col = mix(uHor, uTop, pow(clamp(y, 0., 1.), .5));
         // clouds on a flat ceiling

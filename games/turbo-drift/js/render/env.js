@@ -55,3 +55,57 @@ export function createCityEnv(renderer) {
   });
   return rt.texture;
 }
+
+// =============================================================
+//  …and the same for the SUNNY DAY: blue sky over a pale hazy
+//  horizon, a ring of sunlit / shaded buildings, grey street below,
+//  and the sun itself (where SUN_DIR points), so the paint shows a
+//  bright highlight and the skyline slides across the body.
+// =============================================================
+export function createDayEnv(renderer, sunDir) {
+  const scene = new Scene();
+  const geo = new SphereGeometry(10, 48, 24);
+  const pos = geo.attributes.position;
+  const col = new Float32Array(pos.count * 3);
+  const top = new Color('#2f6fd6');
+  const hor = new Color('#c4d8ec');
+  const bot = new Color('#5a5c60');
+  const c = new Color();
+  for (let i = 0; i < pos.count; i++) {
+    const t = pos.getY(i) / 10;
+    if (t > 0) c.copy(hor).lerp(top, Math.min(1, Math.pow(t, 0.7)));
+    else c.copy(hor).lerp(bot, Math.min(1, -t * 5));
+    col.set([c.r, c.g, c.b], i * 3);
+  }
+  geo.setAttribute('color', new BufferAttribute(col, 3));
+  scene.add(new Mesh(geo, new MeshBasicMaterial({ vertexColors: true, side: BackSide })));
+  // the skyline: blocks round the horizon, lit on the sun's side
+  const sx = sunDir.x;
+  const sz = sunDir.z;
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * Math.PI * 2 + Math.sin(i * 7.1) * 0.08;
+    const w = 1.6 + ((i * 37) % 5) * 0.45;
+    const h = 1.2 + ((i * 53) % 7) * 0.5;
+    const x = Math.sin(a) * 9.2;
+    const z = Math.cos(a) * 9.2;
+    const lit = Math.max(0, -(Math.sin(a) * sx + Math.cos(a) * sz)) * 0.9 + 0.35; // faces toward the sun are bright
+    const shade = ['#8a8f99', '#a39a8c', '#7d8794', '#b0aaa0', '#6f7784'][i % 5];
+    const p = new Mesh(new PlaneGeometry(w, h), new MeshBasicMaterial({ color: new Color(shade).multiplyScalar(lit), side: DoubleSide }));
+    p.position.set(x, h / 2 - 0.2, z);
+    p.lookAt(0, h / 2 - 0.2, 0);
+    scene.add(p);
+  }
+  // only a soft bright patch where the sun is: the sharp sun highlight comes
+  // from the real sun light, so it goes away when the car drives into shade
+  const halo = new Mesh(new SphereGeometry(1.4, 16, 8), new MeshBasicMaterial({ color: new Color('#ffe8c8').multiplyScalar(3) }));
+  halo.position.set(sunDir.x * 9.2, sunDir.y * 9.2, sunDir.z * 9.2);
+  scene.add(halo);
+  const pm = new PMREMGenerator(renderer);
+  const rt = pm.fromScene(scene, 0.02);
+  pm.dispose();
+  scene.traverse((o) => {
+    o.geometry?.dispose();
+    o.material?.dispose();
+  });
+  return rt.texture;
+}

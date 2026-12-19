@@ -96,7 +96,7 @@
       <div class="side">
         <a class="back" href="../../">← GAME HUB</a>
         <div class="logo"><i>TURBO</i><b>DRIFT</b></div>
-        <div class="tagline">NEON BAY · 6 DISTRICTS · NIGHT RAIN</div>
+        <div class="tagline" id="tagline">NEON BAY · 34 DISTRICTS · NIGHT RAIN</div>
         <nav class="tabs" id="menu-tabs">
           <button type="button" data-tab="drive" class="on">DRIVE</button>
           <button type="button" data-tab="garage">GARAGE</button>
@@ -109,6 +109,8 @@
             <div class="set-title">Mode</div>
             <div class="modes" id="modes"></div>
             <div class="bests" id="bests"></div>
+            <div class="set-title">Time of day</div>
+            <div class="modes times" id="times"></div>
             <button class="btn primary big" id="drive-btn" type="button">DRIVE <span>▸</span></button>
             <p class="tip">Tip: tap the handbrake going into a corner, then steer and feather the gas to hold the slide.</p>
           </section>
@@ -132,6 +134,7 @@
               <div><kbd>A</kbd><kbd>D</kbd><kbd>←</kbd><kbd>→</kbd><span>Steer</span></div>
               <div><kbd class="wide">Space</kbd><span>Handbrake — kick the tail out!</span></div>
               <div><kbd>Tab</kbd><span>City map + waypoints</span></div>
+              <div><kbd>N</kbd><span>Neon night ⇄ sunny day</span></div>
               <div><kbd>R</kbd><span>Back on the road</span></div>
               <div><kbd>Esc</kbd><span>Pause</span><kbd>M</kbd><span>Sound on / off</span></div>
               <div class="pad-line"><span>🎮 Gamepad works too: triggers = gas / brake, A = handbrake, Start = pause.</span></div>
@@ -164,6 +167,7 @@
             <div class="buttons column">
               <button class="btn primary" id="resume-btn" type="button">RESUME <span>▸</span></button>
               <button class="btn ghost" id="map-btn" type="button">🗺 City map</button>
+              <button class="btn ghost" id="time-btn" type="button">☀️ Switch to sunny day</button>
               <button class="btn ghost" id="reset-btn" type="button">↺ Back on the road</button>
               <button class="btn ghost" id="menu-btn" type="button">☰ Modes &amp; garage</button>
               <a class="btn ghost" href="../../">← Game Hub</a>

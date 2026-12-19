@@ -8,7 +8,7 @@
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
-export function createInput({ onPause, onReset, onMute, onMap } = {}) {
+export function createInput({ onPause, onReset, onMute, onMap, onTime } = {}) {
   const keys = new Set();
   const touch = { left: false, right: false, gas: false, brake: false, hb: false };
   const state = { throttle: 0, brake: 0, steer: 0, handbrake: false };
@@ -23,6 +23,7 @@ export function createInput({ onPause, onReset, onMute, onMap } = {}) {
     if (e.code === 'KeyR') onReset?.();
     if (e.code === 'KeyM') onMute?.();
     if (e.code === 'Tab') onMap?.();
+    if (e.code === 'KeyN') onTime?.();
   });
   addEventListener('keyup', (e) => keys.delete(e.code));
   addEventListener('blur', () => keys.clear());

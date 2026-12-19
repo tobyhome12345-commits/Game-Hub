@@ -71,6 +71,7 @@ export function createReflection(renderer, U) {
     const vis = hidden.map((o) => o.visible);
     for (const o of hidden) o.visible = false;
     U.uReflOn.value = 0;
+    U.uRefl.value = null; // never read the mirror while drawing INTO it (a GL feedback loop drops the draw)
     U.uClip.value = -0.03;
     U.uSkyK.value = 0.4;
     for (const u of sized) u.value *= scale;

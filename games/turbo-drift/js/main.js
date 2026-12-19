@@ -8,7 +8,7 @@
 // =============================================================
 
 import {
-  WebGLRenderer, PerspectiveCamera, Scene, Fog, HemisphereLight, DirectionalLight, PointLight, Color, NeutralToneMapping, Vector2,
+  WebGLRenderer, PerspectiveCamera, Scene, Fog, HemisphereLight, DirectionalLight, PointLight, Color, NeutralToneMapping, ACESFilmicToneMapping, Vector2,
 } from 'three';
 import { createFx } from './render/fx.js';
 import { createAudio } from './audio.js';
@@ -22,13 +22,15 @@ import { createMarker } from './render/marker.js';
 import { createChaseCam, CAM } from './camera.js';
 import { createInput } from './input.js';
 import { createHud } from './hud.js';
-import { createCityEnv } from './render/env.js';
+import { createCityEnv, createDayEnv } from './render/env.js';
+import { createSun, shadeAt, CASTERS } from './render/sun.js';
+import { SUN_DIR } from './render/worldMat.js';
 import { createDrift, stepDrift, resetDrift, bank, bankProgress } from './core/drift.js';
 import { MODES, MODE_LIST } from './core/modes.js';
 import { wallGap } from './core/collide.js';
 import { fmtPts, fmtTime, fmtDist } from './hud.js';
 import { createMaps } from './ui/map.js';
-import { loadSettings, change, buildPanel, HANDLING_SECTIONS, isHandling } from './ui/settings.js';
+import { loadSettings, change, buildPanel, HANDLING_SECTIONS, isHandling, TIMES } from './ui/settings.js';
 
 const $ = (id) => document.getElementById(id);
 const TEST = new URLSearchParams(location.search).has('test');
@@ -70,7 +72,7 @@ const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: '
 renderer.toneMapping = NeutralToneMapping;
 renderer.toneMappingExposure = 1;
 renderer.info.autoReset = false; // count every pass of a frame (mirror + scene + post)
-const frameInfo = { calls: 0, tris: 0 };
+const frameInfo = { calls: 0, tris: 0, mirror: 0, shadow: 0 };
 const scene = new Scene();
 scene.fog = new Fog('#14132a', 80, 700);
 const camera = new PerspectiveCamera(62, 1, 0.15, 2200);
@@ -89,7 +91,9 @@ addEventListener('resize', resize);
 
 let world = null;
 let refl = null;
+let sun = null;
 let lensPass = null;
+let bloomPass = null;
 let postKey = '';
 let postMods = null;
 let hud = null;
@@ -99,15 +103,48 @@ function pixelRatio() {
   const dpr = devicePixelRatio || 1;
   return settings.res >= 1 ? Math.min(dpr, settings.res) : settings.res * Math.min(dpr, 1);
 }
+// sun-shadow map size → how far round the view it reaches (half width, m)
+const SHADOW_R = { 0: 0, 1024: 110, 2048: 170, 4096: 240 };
+let dayEnv = null;
+const isDay = () => settings.time === 'day';
 function applyGraphics() {
   renderer.setPixelRatio(pixelRatio());
   resize();
+  const day = isDay();
   world.setFar(settings.far);
+  world.setDay(day);
   world.setEffects({ drops: settings.drops, beams: settings.beams, steam: settings.particles !== 'low' });
   world.setRain(settings.rain);
-  world.storm.on = settings.lightning && settings.rain > 0;
-  audio?.setRain(settings.rain);
-  refl.setOn(settings.mirror > 0, settings.mirror);
+  world.storm.on = !day && settings.lightning && settings.rain > 0;
+  audio?.setRain(day ? 0 : settings.rain, !day);
+  // wet-street mirror at night, sun shadows by day
+  refl.setOn(!day && settings.mirror > 0, settings.mirror);
+  sun.setQuality(settings.shadows, SHADOW_R[settings.shadows] ?? 170);
+  sun.setOn(day && settings.shadows > 0);
+  // the car: what its paint reflects + its lights
+  if (day) dayEnv ||= createDayEnv(renderer, SUN_DIR);
+  carView.setDay(day, day ? dayEnv : env);
+  fx?.setDay(day);
+  // night: Neutral keeps neon saturated. Day: ACES = a sunny, contrasty film curve
+  // (Neutral's toe would turn sunny-day shade into navy blue)
+  renderer.toneMapping = day ? ACESFilmicToneMapping : NeutralToneMapping;
+  renderer.toneMappingExposure = day ? 0.86 : 1;
+  scene.fog.color.copy(world.fogColor);
+  if (day) {
+    hemi.color.set('#b8d0f0');
+    hemi.groundColor.set('#8a857a');
+    moon.color.set('#fff1dc');
+    moon.position.copy(SUN_DIR);
+    for (const L of lampLights) L.intensity = 0;
+  } else {
+    hemi.color.copy(skyBase);
+    hemi.groundColor.set('#1a1030');
+    moon.color.set('#d8dcff');
+    moon.position.set(-0.4, 1, -0.6);
+  }
+  $('tagline').textContent = `NEON BAY · 34 DISTRICTS · ${day ? 'SUNNY DAY' : 'NIGHT RAIN'}`;
+  document.body.classList.toggle('day', day);
+  renderTimes();
   // the car + particles use three's fog: keep it matched to the city's
   scene.fog.near = world.fogNear;
   scene.fog.far = world.fogFar;
@@ -134,6 +171,7 @@ async function setupPost() {
   if (composer && postKey === key) {
     composer.setPixelRatio(pixelRatio());
     composer.setSize(innerWidth, innerHeight);
+    tunePost();
     return;
   }
   postMods ||= Promise.all([
@@ -149,7 +187,8 @@ async function setupPost() {
   composer?.dispose();
   composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  if (settings.bloom) composer.addPass(new UnrealBloomPass(new Vector2(innerWidth / 2, innerHeight / 2), 0.6, 0.5, 0.82));
+  bloomPass = settings.bloom ? new UnrealBloomPass(new Vector2(innerWidth / 2, innerHeight / 2), 0.6, 0.5, 0.82) : null;
+  if (bloomPass) composer.addPass(bloomPass);
   lensPass = null;
   if (settings.lens) {
     lensPass = new ShaderPass(LensShader);
@@ -159,6 +198,20 @@ async function setupPost() {
   composer.setPixelRatio(pixelRatio());
   composer.setSize(innerWidth, innerHeight);
   postKey = key;
+  tunePost();
+}
+// by day only really bright things (the sun, glints on glass) glow
+function tunePost() {
+  const day = isDay();
+  if (bloomPass) {
+    bloomPass.strength = day ? 0.35 : 0.6;
+    bloomPass.radius = day ? 0.4 : 0.5;
+    bloomPass.threshold = day ? 1.5 : 0.82;
+  }
+  if (lensPass) {
+    lensPass.uniforms.uAmount.value = day ? 0.6 : 1;
+    lensPass.uniforms.uNight.value = day ? 0 : 1;
+  }
 }
 const env = createCityEnv(renderer);
 const hemi = new HemisphereLight('#bdbbe6', '#1a1030', 1.1);
@@ -175,9 +228,13 @@ refl = createReflection(renderer, world.U);
 refl.skip(world.rain.mesh, world.splash.mesh, world.beams.mesh, world.steam.pts);
 refl.pointSize(world.glow.material.uniforms.uScale);
 refl.onPass = (on) => world.mirrorPass(on, camera.position, settings.mirror < 0.5 ? 300 : settings.mirror < 0.7 ? 420 : 560);
+// sun shadows: the city, every prop and the car cast them
+sun = createSun(renderer, world.U);
+sun.cast(world.city.group, ...world.props.meshes);
 const carView = createCarView(env, { U: world.U, paint: paint.hex });
 carView.setGlow(paint.glow);
 scene.add(carView.root);
+for (const m of carView.casters) m.layers.enable(CASTERS);
 const marker = createMarker();
 scene.add(marker.mesh);
 refl.skip(...carView.beams, ...carView.flares);
@@ -200,7 +257,7 @@ audio.setOn(settings.sound);
 world.storm.thunder = (delay) => audio.thunder(delay);
 hud = createHud();
 const maps = createMaps(TRACK);
-const input = createInput({ onPause: togglePause, onReset: manualReset, onMute: toggleSound, onMap: toggleMap });
+const input = createInput({ onPause: togglePause, onReset: manualReset, onMute: toggleSound, onMap: toggleMap, onTime: () => toggleTime(true) });
 applyGraphics();
 
 const game = { state: 'loading', paused: false, acc: 0, mode: MODES[store.get('mode', 'free')] ? store.get('mode', 'free') : 'free', count: 0, timeLeft: 0, flash: 0, flashKind: '' };
@@ -265,6 +322,32 @@ function onSetting(key, value) {
   if (isHandling(key)) setHandling();
   else if (key !== 'sound') applyGraphics();
 }
+// neon night ⇄ sunny day (menu buttons, pause button, N key)
+function renderTimes() {
+  const box = $('times');
+  if (!box) return;
+  if (!box.children.length) {
+    const blurb = { night: 'Rain, neon, wet streets', day: 'Dry roads, sun + shadows' };
+    const icon = { night: '🌙', day: '☀️' };
+    for (const [id, name] of TIMES) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.time = id;
+      b.className = 'mode time';
+      b.innerHTML = `<b>${icon[id]} ${name.toUpperCase()}</b><small>${blurb[id]}</small>`;
+      b.addEventListener('click', () => onSetting('time', id));
+      box.appendChild(b);
+    }
+  }
+  for (const b of box.children) b.classList.toggle('on', b.dataset.time === settings.time);
+  const tb = $('time-btn');
+  if (tb) tb.textContent = isDay() ? '🌙 Switch to neon night' : '☀️ Switch to sunny day';
+}
+function toggleTime(fromKey = false) {
+  onSetting('time', isDay() ? 'night' : 'day');
+  if (fromKey) toast(isDay() ? '☀️ Sunny day' : '🌙 Neon night', 1.4);
+}
+$('time-btn').addEventListener('click', () => toggleTime());
 const setPanel = buildPanel(setBox, settings, onSetting);
 const handPanel = buildPanel(handBox, settings, onSetting, HANDLING_SECTIONS);
 setHandling(); // (a saved Custom setup)
@@ -564,6 +647,7 @@ function tick(dt) {
   }
 }
 const carLight = [0, 0, 0];
+const shade = { k: 0, target: 0, t: 0 }; // how much the car is in a building's shadow (day)
 const menuCam = { d: 8.6, y: 2.6 };
 let whereT = 0;
 function draw(dt) {
@@ -606,28 +690,45 @@ function draw(dt) {
   carView.root.position.y = heightAt(TRACK, pose.x, pose.z);
   camera.userData.pxScale = innerHeight * renderer.getPixelRatio() * 0.5 / Math.tan((camera.fov * Math.PI) / 360);
   world.update(game.paused ? 0 : dt, camera, car, pose);
-  // the car is lit by the street around it (the city's baked light map)
-  world.lightAt(pose.x, pose.z, carLight);
-  const lsum = carLight[0] + carLight[1] + carLight[2];
-  hemi.intensity = 0.45 + Math.min(1.4, lsum * 0.3) + world.U.uFlash.value * 2;
-  // take on the colour of the street light around (neon shops tint the car)
-  if (lsum > 0.02) hemi.color.copy(skyBase).lerp(tint.setRGB(carLight[0], carLight[1], carLight[2]).multiplyScalar(1 / Math.max(carLight[0], carLight[1], carLight[2])), 0.55);
-  const near = world.beams.near(pose.x, pose.z, 2);
-  for (let i = 0; i < 2; i++) {
-    const L = lampLights[i];
-    const l = near[i];
-    if (l && l.d < 30) {
-      L.position.set(l.x, l.y, l.z);
-      L.color.set(l.color);
-      L.intensity = (l.lantern ? 18 : 80) * (1 - Math.min(1, l.d / 30) ** 2);
-    } else L.intensity = 0;
+  if (world.day) {
+    // by day: the sun lights the car, dimmed while it drives through a building's shadow
+    shade.t -= dt;
+    if (shade.t <= 0 || dt === 0) {
+      shade.t = 0.08;
+      shade.target = shadeAt(TRACK, pose.x, pose.z, 1.1);
+    }
+    shade.k += (shade.target - shade.k) * (dt > 0 ? Math.min(1, dt * 7) : 1);
+    moon.intensity = 3.1 * (1 - shade.k * 0.88);
+    hemi.intensity = 0.4; // (the day env map already lights the car with the sky)
+    carLight[0] = 1 - shade.k * 0.55;
+    carView.setShade(shade.k);
+    fx.setLight(carLight, 0);
+  } else {
+    // the car is lit by the street around it (the city's baked light map)
+    world.lightAt(pose.x, pose.z, carLight);
+    const lsum = carLight[0] + carLight[1] + carLight[2];
+    hemi.intensity = 0.45 + Math.min(1.4, lsum * 0.3) + world.U.uFlash.value * 2;
+    // take on the colour of the street light around (neon shops tint the car)
+    if (lsum > 0.02) hemi.color.copy(skyBase).lerp(tint.setRGB(carLight[0], carLight[1], carLight[2]).multiplyScalar(1 / Math.max(carLight[0], carLight[1], carLight[2])), 0.55);
+    const near = world.beams.near(pose.x, pose.z, 2);
+    for (let i = 0; i < 2; i++) {
+      const L = lampLights[i];
+      const l = near[i];
+      if (l && l.d < 30) {
+        L.position.set(l.x, l.y, l.z);
+        L.color.set(l.color);
+        L.intensity = (l.lantern ? 18 : 80) * (1 - Math.min(1, l.d / 30) ** 2);
+      } else L.intensity = 0;
+    }
+    moon.intensity = 0.8 + world.U.uFlash.value * 6;
+    fx.setLight(carLight, world.U.uWet.value);
   }
-  moon.intensity = 0.8 + world.U.uFlash.value * 6;
   marker.update(dt, camera.position);
-  fx.setLight(carLight, world.U.uWet.value);
   if (game.state === 'drive') drawHud(dt);
+  sun.render(scene, camera);
+  frameInfo.shadow = renderer.info.render.calls;
   refl.render(scene, camera);
-  frameInfo.mirror = renderer.info.render.calls;
+  frameInfo.mirror = renderer.info.render.calls - frameInfo.shadow;
   if (lensPass) lensPass.uniforms.uTime.value = world.U.uTime.value;
   if (composer) composer.render();
   else renderer.render(scene, camera);
@@ -738,6 +839,9 @@ if (TEST) {
     },
     set: onSetting,
     settings,
+    get sun() {
+      return sun;
+    },
     maps,
     map: (on = true) => (on ? openMap() : closeMap()),
     waypoint: (x, z) => maps.setWaypoint(x == null ? null : { x, z }),
