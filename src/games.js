@@ -64,7 +64,6 @@ export const games = [
     status: 'playable',
     url: 'games/wildreach/',
     early: true, // only Chapter 1 (Hearthmeadow) so far: more of the island comes later
-    featured: true,
     touch: false, // mouse-look + keyboard, no on-screen controls
   },
   {
@@ -76,6 +75,8 @@ export const games = [
     colors: ['#ff3d71', '#7b2ff7'],
     status: 'playable',
     url: 'games/neon-strike/',
+    early: true, // still being built
+    featured: true,
     touch: false, // mouse-look + keyboard, no on-screen controls
   },
   {
@@ -87,6 +88,7 @@ export const games = [
     colors: ['#ffb02e', '#ff5e3a'],
     status: 'playable',
     url: 'games/bike-rush/',
+    early: true, // still being built
     touch: true, // on-screen joystick + jump button
   },
   {
@@ -101,6 +103,19 @@ export const games = [
     touch: true, // on-screen steer, gas, brake and drift buttons
     early: true, // driving + drifting first; more modes and cars later
   },
+  {
+    id: 'parkour-peak',
+    title: 'Parkour Peak',
+    genre: 'Adventure',
+    tagline: 'Run, vault, slide, wall-run and wall-jump your way to the summit.',
+    icon: '🧗',
+    colors: ['#f093fb', '#f5576c'],
+    status: 'playable',
+    url: 'games/parkour-peak/',
+    early: true, // the moves + a 9-stage first climb; the big mountain comes later
+    touch: true, // on-screen stick, look-drag, jump + slide buttons
+  },
+  // ---- coming soon ----
   {
     id: 'sky-raiders',
     title: 'Sky Raiders',
@@ -117,15 +132,6 @@ export const games = [
     tagline: 'Hold the base. Survive the night.',
     icon: '🧟',
     colors: ['#7ed957', '#1e6b3a'],
-    status: 'coming-soon',
-  },
-  {
-    id: 'parkour-peak',
-    title: 'Parkour Peak',
-    genre: 'Adventure',
-    tagline: 'Run, wall-jump and climb to the top.',
-    icon: '🧗',
-    colors: ['#f093fb', '#f5576c'],
     status: 'coming-soon',
   },
   {
@@ -146,7 +152,6 @@ export const games = [
     colors: ['#8e7dff', '#24135f'],
     status: 'coming-soon',
   },
-  // ---- two more rows of placeholders: games built to be replayed for ages ----
   {
     id: 'dicey-depths',
     title: 'Dicey Depths',
