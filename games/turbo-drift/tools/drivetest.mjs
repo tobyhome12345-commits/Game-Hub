@@ -23,14 +23,14 @@ import { CARS, DEFAULT_CAR } from '../js/core/cars.js';
 //   simSpin = sim with hands off spins it (rear-drive only), sim = a skilled driver holds sim drifts
 //   (else a handbrake flick must slide and catch cleanly; flick = how long to hold the handbrake, s)
 const TARGETS = {
-  pip: { t100: [6, 9], top: [165, 200], brake: [32, 46], power: false, simSpin: false, sim: false },
-  aurora: { t100: [4.5, 7.5], top: [190, 235], brake: [30, 45], power: true, simSpin: true, sim: true },
-  vandal: { t100: [3.6, 5], top: [260, 310], brake: [30, 45], power: true, simSpin: true, sim: true },
-  zenith: { t100: [2.2, 3.2], top: [340, 400], brake: [28, 42], power: false, simSpin: false, sim: false },
-  brute: { t100: [5.5, 8], top: [175, 215], brake: [38, 55], power: false, simSpin: false, sim: false },
-  titan: { t100: [10, 17], top: [125, 155], brake: [45, 65], power: false, simSpin: false, sim: false, flick: 0.6 },
-  hornet: { t100: [2.2, 3.4], top: [380, 450], brake: [30, 46], power: false, simSpin: false, sim: false },
-  comet: { t100: [2.5, 4], top: [440, 520], brake: [30, 46], power: false, simSpin: false, sim: false },
+  pip: { t100: [6, 9], top: [165, 200], brake: [20, 32], power: false, simSpin: false, sim: false },
+  aurora: { t100: [4.5, 7.5], top: [190, 235], brake: [20, 32], power: true, simSpin: true, sim: true },
+  vandal: { t100: [3.6, 5], top: [260, 310], brake: [20, 32], power: true, simSpin: true, sim: true },
+  zenith: { t100: [2.2, 3.2], top: [340, 400], brake: [18, 30], power: false, simSpin: false, sim: false },
+  brute: { t100: [5.5, 8], top: [175, 215], brake: [22, 36], power: false, simSpin: false, sim: false },
+  titan: { t100: [8, 17], top: [125, 155], brake: [22, 38], power: false, simSpin: false, sim: false, flick: 0.6 },
+  hornet: { t100: [2.2, 3.4], top: [380, 450], brake: [20, 32], power: false, simSpin: false, sim: false },
+  comet: { t100: [2.5, 4], top: [440, 520], brake: [20, 32], power: false, simSpin: false, sim: false },
 };
 
 const args = Object.fromEntries(

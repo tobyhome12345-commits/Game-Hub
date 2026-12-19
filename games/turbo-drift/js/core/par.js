@@ -1,10 +1,10 @@
 // written by tools/racetest.mjs --write: a clean bot's time (s) per race per vehicle
 // (the medal times are multiples of these, see MEDALS in races.js)
-export const PAR = {"downtown":{"pip":162.2,"aurora":161,"vandal":153.6,"zenith":141.8,"brute":163.4,"titan":186.6,"hornet":136.5,"comet":139.6},
-  "market":{"pip":155.8,"aurora":155.5,"vandal":148.8,"zenith":138.1,"brute":156.6,"titan":178.3,"hornet":132.9,"comet":136.2},
-  "canal":{"pip":109.3,"aurora":105.9,"vandal":100,"zenith":90.2,"brute":109.6,"titan":128,"hornet":85.7,"comet":87.7},
-  "harbour":{"pip":126.6,"aurora":119.3,"vandal":111,"zenith":99.6,"brute":126.1,"titan":150.3,"hornet":94,"comet":96.2},
-  "sunset":{"pip":94.7,"aurora":89.1,"vandal":82.9,"zenith":74.2,"brute":94.8,"titan":112.9,"hornet":72.3,"comet":73.5},
-  "chrome":{"pip":132.9,"aurora":131.4,"vandal":125,"zenith":115.3,"brute":133.3,"titan":152.3,"hornet":112.9,"comet":114.9},
-  "works":{"pip":103.1,"aurora":95,"vandal":86.9,"zenith":76.7,"brute":102.4,"titan":124.1,"hornet":73.6,"comet":74.2},
-  "park":{"pip":151.7,"aurora":148.9,"vandal":141.2,"zenith":129.7,"brute":152.3,"titan":175.4,"hornet":127,"comet":129.1}};
+export const PAR = {"downtown":{"pip":160.8,"aurora":160.8,"vandal":153.8,"zenith":142,"brute":162.6,"titan":180.7,"hornet":136.8,"comet":140},
+  "market":{"pip":155.2,"aurora":155.5,"vandal":149,"zenith":138.3,"brute":156.5,"titan":174.9,"hornet":133.2,"comet":136.6},
+  "canal":{"pip":106.6,"aurora":105.1,"vandal":99.8,"zenith":90.1,"brute":107.7,"titan":120.3,"hornet":85.6,"comet":87.7},
+  "harbour":{"pip":120,"aurora":116.1,"vandal":109.7,"zenith":99.2,"brute":119.7,"titan":137.5,"hornet":93.7,"comet":96.2},
+  "sunset":{"pip":91.7,"aurora":88,"vandal":82.5,"zenith":74,"brute":92.2,"titan":104.5,"hornet":72.1,"comet":73.4},
+  "chrome":{"pip":132.1,"aurora":131.3,"vandal":125.1,"zenith":115.4,"brute":132.9,"titan":149.2,"hornet":113.2,"comet":115.5},
+  "works":{"pip":99.1,"aurora":92.7,"vandal":85.3,"zenith":75.6,"brute":97.5,"titan":115.7,"hornet":72.3,"comet":73.2},
+  "park":{"pip":150.3,"aurora":148.5,"vandal":141.2,"zenith":129.8,"brute":151.3,"titan":170.1,"hornet":127.3,"comet":129.6}};

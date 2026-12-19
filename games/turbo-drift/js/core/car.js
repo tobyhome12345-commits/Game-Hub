@@ -66,6 +66,10 @@ export const TUNING = {
   hbGrip: 0.38, // rear sideways grip while the handbrake is on
   drag: 0.64, // air: F = drag · v²
   roll: 16, // rolling: F = roll · v
+  brakeBoost: 0.6, // × g of extra stopping on top of the tyres (game brakes: full stops come quickly, the tyres still decide grip)
+  pull: 1, // top-end pull: on the gas above 40-60 % of the top speed, this share of the air drag is cancelled until close to it,
+  //          so the last 50 km/h come quickly (the top speed itself stays the same: it fades out by 99 % of it)
+  pullFloor: 0.3, // ...and in gear on full gas the car always gains at least this × g until then
   maxSpeed: 90, // m/s safety cap (never reached by driving)
   maxYaw: 5, // rad/s safety cap
   // drivetrain + extras (the other vehicles in js/core/cars.js set these)
@@ -431,6 +435,21 @@ export function stepCar(c, inp, dt) {
   // resistance (never flips the direction of travel) + jet thrust
   const res = T.drag * u * Math.abs(u) + T.roll * u;
   Fx += thrust - res;
+  // game brakes: extra stopping force along the car (fades in the last 2 m/s, so it stops softly)
+  if (brake > 0 && T.brakeBoost) Fx -= sgnU * brake * T.brakeBoost * T.g * T.mass * clamp(Math.abs(u) / 2, 0, 1);
+  // top-end pull: real air drag makes the last 50 km/h take ages; cancel it (and keep a minimum push)
+  // on the gas until close to the car's own top speed, which stays where it was
+  if (T.pull && throttle > 0.05 && u > 3 && !c.rev) {
+    const vt = topSpeed(T);
+    // (fades out over the last few km/h before 99 % of the top speed; all of it only above 40 % of it,
+    //  so launches stay as they were)
+    const f = clamp((0.99 * vt - u) / Math.min(0.04 * vt, 2.5), 0, 1) * clamp((u / vt - 0.4) / 0.2, 0, 1) * throttle * (1 - D) * (1 - hbk);
+    if (f > 0) {
+      let add = T.pull * T.drag * u * u * f;
+      if (c.shiftT <= 0) add = Math.max(add, T.pullFloor * T.g * T.mass * f - Fx);
+      Fx += add;
+    }
+  }
   // puddles: water drags at each wheel in it; more water on one side = the car pulls that way
   if (wet > 0) {
     const P = surf.pud;
@@ -558,6 +577,27 @@ export function stepCar(c, inp, dt) {
   c.rpm += (wantRpm - c.rpm) * Math.min(1, dt * 14);
   c.wheelF += (u / T.wheelR) * dt;
   c.wheelR += (1 - hbk) * ((u + c.spin * 12) / T.wheelR) * dt;
+}
+
+// the car's natural top speed (full gas on a flat dry road, no top-end pull), worked out once per tuning
+const tops = new WeakMap();
+export function topSpeed(T) {
+  let v = tops.get(T);
+  if (v) return v;
+  const c = createCar('arcade', { ...T, pull: 0, pullFloor: 0 });
+  c.surf = { wet: 0, pud: [0, 0, 0, 0] };
+  placeCar(c, 0, 0, 0);
+  let last = 0;
+  for (let i = 1; i <= 120 * 150; i++) {
+    stepCar(c, { throttle: 1 }, 1 / 120);
+    if (i % 240 === 0) {
+      if (i > 720 && c.speed - last < 0.004) break;
+      last = c.speed;
+    }
+  }
+  v = Math.max(10, c.speed);
+  tops.set(T, v);
+  return v;
 }
 
 // put the car somewhere, stopped

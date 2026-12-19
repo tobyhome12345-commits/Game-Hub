@@ -80,3 +80,7 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - TT2 **Checkpoint Rush:** race to random crossings; every checkpoint adds time.
 - TT3 **Drift Zones:** a moving ring; drift points only count inside it.
 - TT4 `tools/racetest.mjs` → RACES OK.
+
+## Done (brakes + top speed)
+- BT1 Game brakes (`brakeBoost`): 100–0 in ~25 m / 2 s for every car.
+- BT2 Top-end pull (`pull`, `pullFloor`): the last 50 km/h now take ~2–5 s (was 12–34 s); top speeds and launches unchanged (the Titan launches a bit quicker). Medal times re-made.
