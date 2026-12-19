@@ -84,3 +84,7 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 ## Done (brakes + top speed)
 - BT1 Game brakes (`brakeBoost`): 100–0 in ~25 m / 2 s for every car.
 - BT2 Top-end pull (`pull`, `pullFloor`): the last 50 km/h now take ~2–5 s (was 12–34 s); top speeds and launches unchanged (the Titan launches a bit quicker). Medal times re-made.
+
+## Done (drift cars)
+- DC1 Two drift cars in a new Drift class: **Kitsune** (featherweight short-wheelbase coupe, 9,200 rpm four, quick rack, ~48° angle kit, riveted overfenders, GT wing, roll cage) and **Riot** (widebody supercharged V8 muscle car, ~60° angle kit, deep slides, blower through the hood, quad lamps, side pipes, ducktail).
+- DC2 Angle-kit physics fields (`lockMax`, `slideLock`, `angle`), drivetest targets, feel checks, medal times for both.

@@ -94,8 +94,8 @@ const MOVES = {
     len: 5,
     flip: 2.0,
     // (a car swings over from a quick tap; a truck or a jet car needs a committed flick:
-    //  steer into the new side for ~1 s, as you would for real. On a wet road the swing is lazier: a longer tap)
-    drive: (t, c, dir) => entry(t, dir) || (t < 2.0 ? { steer: 0, gas: 1 } : t < (c.T.jet || c.T.mass > 2000 ? 3.2 : WET ? 2.8 : 2.55) ? { steer: dir, gas: 1 } : { steer: 0, gas: 1 }),
+    //  steer into the new side for ~1 s, as you would for real (also COMMITTED cars). On a wet road the swing is lazier: a longer tap)
+    drive: (t, c, dir) => entry(t, dir) || (t < 2.0 ? { steer: 0, gas: 1 } : t < (c.T.jet || c.T.mass > 2000 || COMMITTED[CAR] ? 3.2 : WET ? 2.8 : 2.55) ? { steer: dir, gas: 1 } : { steer: 0, gas: 1 }),
     sim: (t, c, dir, st) => entry(t, dir) || bot(t, c, t < 2.0 ? dir : -dir, st, 0.6),
   },
   // straighten out: gas off, wheel straight → grips up without fishtailing
@@ -241,6 +241,10 @@ function run(handling, name, v, dir, trace) {
   return r;
 }
 
+// vehicles that swing sides with a committed ~1 s flick instead of a tap (like the trucks and jets), and why
+const COMMITTED = {
+  riot: 'a long, heavy-tailed muscle drift car: slow to swing, so you commit to the flick',
+};
 // moves a vehicle is excused from, and why (its character, not a bug)
 const EXCUSED = {
   titan: { feather: 'an 8-tonne hauler: lift off mid-drift and the slide is over (keep your foot in)' },

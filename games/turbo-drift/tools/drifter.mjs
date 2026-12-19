@@ -22,9 +22,10 @@ export function drifter(c, target, st) {
   const err = Math.abs(target) - b; // + = needs more angle
   const thr = clamp(0.55 + err * 2.2 - db * 0.35, 0, 1);
   const fade = T.steerFade / (T.steerFade + Math.max(0, c.u));
-  const lock = T.steerHigh + (T.steerMax - T.steerHigh) * fade + c.H.driftSteer;
-  const wheel = b - 0.12 - err * 0.9 + db * 0.15; // rad of countersteer wanted (+ = toward the slide)
   const slideK = clamp((Math.abs(c.beta) - 0.08) / 0.25, 0, 1);
+  // (a drift car's angle kit: more lock while sliding, up to its lockMax)
+  const lock = Math.min(T.steerHigh + (T.steerMax - T.steerHigh) * fade + c.H.driftSteer + (T.slideLock || 0) * slideK, T.lockMax ?? 0.95);
+  const wheel = b - 0.12 - err * 0.9 + db * 0.15; // rad of countersteer wanted (+ = toward the slide)
   const cs = c.H.selfAlign ? b * c.H.countersteer * slideK : 0;
   const x = wheel >= cs ? (wheel - cs) / Math.max(0.05, lock - cs) : (wheel - cs) / (cs + lock);
   return { throttle: thr, steer: s * clamp(x, -1, 1) };

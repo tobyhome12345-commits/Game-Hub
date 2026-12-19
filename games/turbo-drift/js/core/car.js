@@ -45,6 +45,9 @@ export const TUNING = {
   steerHigh: 0.1, // rad, at high speed (in grip)
   steerFade: 12, // m/s: the speed where the steering is halfway between the two
   steerRate: 3.4, // rad/s: how fast the front wheels turn
+  lockMax: 0.95, // rad: the most the front wheels can ever turn (a drift car's angle kit goes further)
+  slideLock: 0, // rad of extra lock while sliding, on top of the handling's driftSteer (drift cars)
+  angle: 1, // × the extra angle the arcade hold gives for steering into a slide, and the most it allows (drift cars go deeper)
   // engine + gears
   idle: 950,
   redline: 7800,
@@ -278,8 +281,8 @@ export function stepCar(c, inp, dt) {
   const fade = T.steerFade / (T.steerFade + Math.max(0, u));
   let lock = T.steerHigh + (T.steerMax - T.steerHigh) * fade;
   const slideK = clamp((Math.abs(beta) - 0.08) / 0.25, 0, 1) * (u > 2 ? 1 : 0);
-  lock += H.driftSteer * slideK;
-  let target = -steerIn * Math.min(lock, 0.95);
+  lock += (H.driftSteer + T.slideLock) * slideK;
+  let target = -steerIn * Math.min(lock, T.lockMax);
   if (u > 2) {
     const auto = -beta * H.countersteer * slideK * (H.selfAlign ? 1 - Math.abs(steerIn) : 1);
     target += auto;
@@ -287,7 +290,7 @@ export function stepCar(c, inp, dt) {
     // (a tap trims the angle instead of yanking the wheels to full lock)
     if (H.counterCap != null && auto * target > 0 && Math.abs(target) > Math.abs(auto) + H.counterCap) target = Math.sign(target) * (Math.abs(auto) + H.counterCap);
   }
-  target = clamp(target, -0.95, 0.95);
+  target = clamp(target, -T.lockMax, T.lockMax);
   const ds = T.steerRate * dt * (1 + slideK * H.slideSteerRate);
   c.steer += clamp(target - c.steer, -ds, ds);
   const d = c.steer;
@@ -503,14 +506,15 @@ export function stepCar(c, inp, dt) {
   }
   if (u > 1 && H.angleSpring) {
     // past maxAngle the car is eased back (soft: grows from 0.15 rad before it, damped)
-    const o = Math.abs(beta) - (H.maxAngle - 0.15);
+    const o = Math.abs(beta) - (H.maxAngle * T.angle - 0.15);
     if (o > 0) torque -= sgB * T.inertia * (H.angleSpring * o + 4 * Math.max(0, sgB * dBeta)) * Math.min(1, o / 0.15);
   }
   // drift hold (arcade): pick an angle from the pedals + steering, steer the slide toward it
   if (H.hold) {
     const thrK = clamp((throttle - 0.2) / 0.8, 0, 1);
     // (steering alone only holds a gentle slide: the angle comes from your foot)
-    const want = clamp(H.holdThrottle * thrK + H.holdSteer * into * (0.3 + 0.7 * thrK), 0, H.maxAngle);
+    // (a drift car's angle kit: steering into the slide goes deeper, × T.angle)
+    const want = clamp(H.holdThrottle * thrK + H.holdSteer * into * (0.3 + 0.7 * thrK) * T.angle, 0, H.maxAngle * T.angle);
     // (front / all-wheel / jet: a lift lowers the angle more slowly, like a real car's lift-off oversteer;
     //  a rear-drive car gets its angle back from wheelspin when the gas comes back)
     c.want += (want - c.want) * Math.min(1, dt * H.holdEase * (notRear && want < c.want ? 0.3 : 1));

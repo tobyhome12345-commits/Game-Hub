@@ -6,10 +6,12 @@
 //    split  share of the push on the FRONT wheels (0 rear, 1 front, ~0.4 all-wheel)
 //    down   downforce (wings: more grip the faster you go)
 //    jet    jet thrust (+ burner = afterburner) that pushes the body, not the tyres
+//    lockMax / slideLock / angle   a drift car's angle kit: more steering lock (and more while
+//           sliding), and the arcade hold aims for + allows deeper angles
 //  The SAME physics runs every vehicle (and both handling presets on top),
 //  so they handle differently only because their numbers are different.
 //  Fields for the garage:
-//    cls    class (small / truck / super / hyper / jet)
+//    cls    class (small / truck / super / hyper / drift / jet)
 //    rate   1..5 star-style ratings the garage can't measure (drift = how easy to slide)
 //    cam    chase-cam distance / height (big vehicles need the camera further back)
 //    sound  engine voice (audio.js): cyl = bangs per turn ÷ 2, tone, turbo whistle, jet roar
@@ -24,6 +26,7 @@ export const CLASSES = {
   truck: { name: 'Truck', color: '#ffaa2b' },
   super: { name: 'Supercar', color: '#22e5ff' },
   hyper: { name: 'Hypercar', color: '#ff3d9a' },
+  drift: { name: 'Drift car', color: '#b46bff' },
   jet: { name: 'Jet car', color: '#ff6a1a' },
 };
 
@@ -221,6 +224,86 @@ export const CARS = {
       drag: 2.9,
       roll: 110,
       maxYaw: 3,
+    },
+  }),
+  kitsune: car({
+    name: 'Kitsune',
+    cls: 'drift',
+    drive: 'Rear-wheel drive · 9,200 rpm four · 6-speed close-ratio',
+    blurb: 'A featherweight drift coupe on a short wheelbase with an angle kit. Not much power, so keep the revs screaming and use momentum: it flicks side to side in a heartbeat.',
+    rate: { grip: 3, drift: 5 },
+    cam: { dist: 6.0, height: 2.2 },
+    sound: { cyl: 2, tone: 1.35, turbo: 0 },
+    T: {
+      mass: 1060,
+      inertia: 1220, // light and short: it changes direction instantly
+      a: 1.17,
+      b: 1.23, // 2.4 m wheelbase, 51 / 49
+      cgH: 0.45,
+      halfL: 2.08,
+      halfW: 0.89,
+      wheelR: 0.31,
+      mu: 1.06,
+      gripF: 0.95,
+      gripR: 1.08, // (a looser rear than most: lift or flick it and the tail comes round)
+      steerMax: 0.84, // angle kit: ~48° of lock in slow corners...
+      steerRate: 5.4, // quick rack: fast hands
+      steerFade: 7, // ...that fades quickly with speed (calm at speed in grip; the slide lock takes over)
+      lockMax: 1.02,
+      slideLock: 0.16,
+      angle: 1.0,
+      idle: 1050,
+      redline: 9200,
+      shiftUp: 8900,
+      shiftDown: 5600, // (keeps it on the boil: peaky engine)
+      shiftTime: 0.11,
+      gears: [3.2, 2.3, 1.78, 1.43, 1.18, 1.0],
+      final: 4.45,
+      torque: [[1000, 150], [3000, 188], [5500, 240], [7800, 276], [9200, 240]],
+      brake: 1.1,
+      drag: 0.5,
+      roll: 13,
+      maxYaw: 6.5,
+    },
+  }),
+  riot: car({
+    name: 'Riot',
+    cls: 'drift',
+    drive: 'Rear-wheel drive · supercharged V8 · 5-speed',
+    blurb: 'A long, wide muscle car built for huge smoky slides. Tons of low-down torque and a giant angle kit: it lights the rear tyres in any gear and holds crazy angles, but it is slow to swing from side to side.',
+    rate: { grip: 3, drift: 5 },
+    cam: { dist: 7.0, height: 2.35 },
+    sound: { cyl: 4, tone: 0.72, turbo: 0.4 },
+    T: {
+      mass: 1540,
+      inertia: 2450, // long and heavy: slides are lazy, steady and LONG
+      a: 1.42,
+      b: 1.48, // 2.9 m wheelbase, front-engined
+      cgH: 0.5,
+      halfL: 2.44,
+      halfW: 1.0,
+      wheelR: 0.35,
+      mu: 1.1,
+      gripF: 0.98,
+      gripR: 1.18, // (fat rear tyres, but the V8 overpowers them anywhere)
+      steerMax: 0.8,
+      steerRate: 4.3,
+      steerFade: 7,
+      lockMax: 1.05, // a huge angle kit: ~60° of lock
+      slideLock: 0.2,
+      angle: 1.1,
+      idle: 750,
+      redline: 6800,
+      shiftUp: 6300,
+      shiftDown: 3000,
+      shiftTime: 0.2,
+      gears: [2.95, 1.95, 1.42, 1.12, 0.9],
+      final: 3.55,
+      torque: [[750, 470], [2000, 700], [3500, 780], [5000, 730], [6800, 580]],
+      brake: 1.1,
+      drag: 0.62,
+      roll: 18,
+      maxYaw: 4.5,
     },
   }),
   hornet: car({
