@@ -112,7 +112,7 @@ export const games = [
     colors: ['#f093fb', '#f5576c'],
     status: 'playable',
     url: 'games/parkour-peak/',
-    early: true, // the moves + a 9-stage first climb; the big mountain comes later
+    early: true, // Level 0 tutorial + Level 1 The Spire (a 200 m tower); more levels to come
     touch: true, // on-screen stick, look-drag, jump + slide buttons
   },
   // ---- coming soon ----

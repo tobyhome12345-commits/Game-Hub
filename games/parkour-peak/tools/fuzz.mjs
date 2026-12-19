@@ -8,15 +8,20 @@
 //   pop     the drawn body (position + smooth offset) jumping
 //   stuck   same spot + state for 20 s while pressing keys
 //   state   a state with missing data (hang without a ledge…)
-//  usage: node games/parkour-peak/tools/fuzz.mjs [runs=40] [secs=90]
+//  usage: node games/parkour-peak/tools/fuzz.mjs [runs=40] [secs=90] [--level=tutorial|spire|all]
+//  (the Spire's runs start on random platforms up the tower; "inside"
+//  also checks the round tower wall)
 // =============================================================
 
-import { COURSE } from '../js/core/course.js';
-import { createPlayer, stepPlayer, respawn, TUNING } from '../js/core/player.js';
+import { getLevel } from '../js/core/levels.js';
+import { createPlayer, stepPlayer, respawn, placePlayer, freeAt, TUNING } from '../js/core/player.js';
 
-const runs = +(process.argv[2] || 40);
-const secs = +(process.argv[3] || 90);
-const C = COURSE;
+const pos = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const runs = +(pos[0] || 40);
+const secs = +(pos[1] || 90);
+const LEVEL = process.argv.find((a) => a.startsWith('--level='))?.split('=')[1] || 'all';
+const LEVELS = LEVEL === 'all' ? ['tutorial', 'spire'] : [LEVEL];
+let C;
 const DT = TUNING.dt;
 const problems = {};
 const add = (k, msg) => {
@@ -42,16 +47,24 @@ function depthInside(p) {
     const dz = Math.min(p.z + R - b.z0, b.z1 - (p.z - R));
     if (dx > 0 && dy > 0 && dz > 0) worst = Math.max(worst, Math.min(dx, dy, dz));
   }
+  if (C.cyl) worst = Math.max(worst, Math.hypot(p.x - C.cyl.x, p.z - C.cyl.z) - (C.cyl.r - R));
   return worst;
 }
 
 let steps = 0;
 let ms = 0;
 const seen = {};
-for (let run = 0; run < runs; run++) {
+for (let run = 0; run < runs * LEVELS.length; run++) {
+  C = getLevel(LEVELS[run % LEVELS.length]);
   const r = mulberry32(run * 7919 + 17);
   const p = createPlayer();
   respawn(p, C, run % C.checkpoints.length);
+  if (C.legs) {
+    let g;
+    do g = C.legs[Math.floor(r() * C.legs.length)];
+    while (!freeAt(C, g.x, g.y + 0.01, g.z, TUNING.height));
+    placePlayer(p, g.x, g.y, g.z, r() * 6.28);
+  }
   const inp = { mx: 0, mz: 0, jump: false, jumpP: false, crouch: false, crouchP: false };
   let hold = 0;
   let still = 0;
@@ -92,13 +105,13 @@ for (let run = 0; run < runs; run++) {
     steps++;
     inp.jumpP = inp.crouchP = false;
     seen[p.state] = (seen[p.state] || 0) + 1;
-    const respawned = p.events.some((e) => e.type === 'respawn');
+    const respawned = p.events.some((e) => e.type === 'respawn' || e.type === 'fallreset');
     // decay the smoothing like main.js does
     const k = Math.exp(-12 * DT);
     p.smooth.x *= k;
     p.smooth.y *= k;
     p.smooth.z *= k;
-    const where = `run ${run} t=${(i * DT).toFixed(2)} ${p.state} (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
+    const where = `${C.id} run ${run} t=${(i * DT).toFixed(2)} ${p.state} (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
     if (![p.x, p.y, p.z, p.vx, p.vy, p.vz, p.yaw].every(Number.isFinite)) {
       add('nan', where);
       break;

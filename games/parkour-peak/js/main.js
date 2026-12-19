@@ -6,13 +6,17 @@
 //  the picture is drawn as often as the screen refreshes, blending
 //  between the last two steps so it always looks smooth.
 //
+//  Levels (core/levels.js): 0 = the tutorial (stages + checkpoints),
+//  1 = The Spire (a tower: one long climb, a real fall = back to the
+//  bottom). Each level keeps its own save (best time, best height…).
+//
 //  A "climb" starts at the bottom with the timer running (best time
-//  saved at the summit). "Practise a stage" drops you at any
-//  checkpoint you've already reached (timer in yellow, no best).
+//  saved at the summit). "Practise a stage" (tutorial only) drops you
+//  at any checkpoint you've already reached (timer in yellow, no best).
 // =============================================================
 
 import { WebGLRenderer, PerspectiveCamera, Scene, Fog, PCFSoftShadowMap, SRGBColorSpace } from 'three';
-import { COURSE } from './core/course.js';
+import { LEVELS, getLevel } from './core/levels.js';
 import { createPlayer, stepPlayer, respawn, placePlayer, TUNING } from './core/player.js';
 import { createWorld } from './render/world.js';
 import { createRunner } from './render/runner.js';
@@ -23,18 +27,30 @@ import { createAudio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 const TEST = new URLSearchParams(location.search).has('test');
-const C = COURSE;
+let C = null; // the level being played (a course object)
 const DT = TUNING.dt;
 
 // ---------- save (never crash if storage is blocked) ----------
 const SAVE_KEY = 'parkour-peak:save';
 const save = (() => {
+  let s = {};
   try {
-    return { best: null, reached: 0, cp: 0, sound: true, ...JSON.parse(localStorage.getItem(SAVE_KEY) || '{}') };
+    s = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}') || {};
   } catch {
-    return { best: null, reached: 0, cp: 0, sound: true };
+    /* blocked or broken — start fresh */
   }
+  s = { level: 'tutorial', sound: true, levels: {}, ...s };
+  // older saves had one course: that's the tutorial now
+  if (s.best !== undefined || s.reached !== undefined) {
+    s.levels.tutorial = { best: s.best ?? null, reached: s.reached || 0, cp: s.cp || 0 };
+    delete s.best;
+    delete s.reached;
+    delete s.cp;
+  }
+  return s;
 })();
+// this level's save slot
+const lv = (id = C.id) => (save.levels[id] ||= { best: null, reached: 0, cp: 0, bestH: 0 });
 function writeSave() {
   if (TEST) return;
   try {
@@ -62,11 +78,11 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 
-const world = createWorld(scene, C);
+const world = createWorld(scene);
 const runner = createRunner();
 scene.add(runner.root);
-const cam = createCamera(camera, C);
-const hud = createHud(C);
+const cam = createCamera(camera, null);
+const hud = createHud();
 const audio = createAudio();
 audio.setOn(save.sound);
 
@@ -79,6 +95,7 @@ const G = {
   time: 0,
   started: false,
   falls: 0,
+  maxH: 0,
   acc: 0,
   clock: 0,
   stepAcc: 0,
@@ -89,7 +106,11 @@ const G = {
 const input = createInput({
   canvas,
   onPause: () => (G.mode === 'play' ? pause() : G.mode === 'paused' ? resume() : null),
-  onRespawn: () => G.mode === 'play' && backToCheckpoint(),
+  onRespawn: () => {
+    if (G.mode !== 'play') return;
+    if (C.cyl) toast('No checkpoints in the Spire — keep climbing!');
+    else backToCheckpoint();
+  },
   onMute: () => toggleSound(),
 });
 input.onModeChange = (touch) => {
@@ -121,6 +142,21 @@ function setMode(m) {
   updateLockHint();
 }
 
+// ---------- levels ----------
+function setLevel(id) {
+  C = getLevel(id);
+  save.level = C.id;
+  world.setCourse(C);
+  cam.setCourse(C);
+  hud.setCourse(C);
+  hud.setBest(lv().best);
+  hud.setBestHeight(lv().bestH);
+  show('cp-btn', !C.cyl);
+  G.finished = false;
+  spawnAt(0);
+}
+const nextLevel = () => LEVELS[LEVELS.findIndex((l) => l.id === C.id) + 1];
+
 // ---------- starting / respawning ----------
 function spawnAt(i) {
   respawn(p, C, i);
@@ -136,7 +172,9 @@ function startRun(fromCp = 0, practice = fromCp > 0) {
   G.time = 0;
   G.started = false;
   G.falls = 0;
+  G.maxH = 0;
   G.acc = 0;
+  G.finished = false;
   spawnAt(fromCp);
   hud.showBanner(fromCp);
   setMode('play');
@@ -148,6 +186,7 @@ function backToCheckpoint() {
   audio.play('respawn');
 }
 function pause() {
+  writeSave();
   setMode('paused');
 }
 function resume() {
@@ -172,26 +211,47 @@ function toast(msg) {
 
 // ---------- menu ----------
 function buildMenu() {
-  $('menu-best').textContent = fmtTime(save.best);
-  hud.setBest(save.best);
+  const S = lv();
+  $('menu-best').textContent = fmtTime(S.best);
+  hud.setBest(S.best);
+  show('menu-height-box', !!C.cyl);
+  $('menu-height').textContent = S.bestH ? `${Math.floor(S.bestH)} m` : '—';
+  $('level-blurb').textContent = C.def.blurb;
+  const lg = $('level-grid');
+  lg.innerHTML = '';
+  for (const L of LEVELS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = L.id === C.id ? 'on' : '';
+    const best = save.levels[L.id]?.best;
+    b.innerHTML = `<small>LEVEL ${L.n} · ${L.tag.toUpperCase()}</small>${L.name}<em>${best != null ? `Best ${fmtTime(best)}` : 'Not climbed yet'}</em>${best != null ? '<span class="tick">⭐</span>' : ''}`;
+    b.onclick = () => {
+      if (L.id === C.id) return;
+      setLevel(L.id);
+      writeSave();
+      buildMenu();
+    };
+    lg.append(b);
+  }
+  show('practice-box', C.stages.length > 0);
   const grid = $('stage-grid');
   grid.innerHTML = '';
   C.stages.forEach((s, i) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.innerHTML = `<small>STAGE ${i + 1}</small>${s.name}`;
-    b.disabled = i > save.reached;
+    b.disabled = i > S.reached;
     b.title = b.disabled ? 'Reach this stage in a climb first' : C.checkpoints[s.cp].tip;
     b.onclick = () => startRun(s.cp, true);
     grid.append(b);
   });
   const cont = $('continue-btn');
-  cont.hidden = !(save.cp > 0 && save.cp < C.checkpoints.length - 1);
-  cont.textContent = `↻ Continue from stage ${save.cp + 1}`;
+  cont.hidden = !(!C.cyl && S.cp > 0 && S.cp < C.checkpoints.length - 1);
+  cont.textContent = `↻ Continue from stage ${S.cp + 1}`;
   $('sound-btn').textContent = `🔊 Sound: ${save.sound ? 'on' : 'off'}`;
 }
 $('play-btn').onclick = () => startRun(0, false);
-$('continue-btn').onclick = () => startRun(save.cp, true);
+$('continue-btn').onclick = () => startRun(lv().cp, true);
 $('pause-btn').onclick = () => pause();
 $('resume-btn').onclick = () => resume();
 $('cp-btn').onclick = () => {
@@ -205,6 +265,13 @@ $('menu-btn').onclick = () => {
   setMode('menu');
 };
 $('again-btn').onclick = () => startRun(0, false);
+$('next-btn').onclick = () => {
+  const n = nextLevel();
+  if (!n) return;
+  setLevel(n.id);
+  writeSave();
+  startRun(0, false);
+};
 $('stay-btn').onclick = () => {
   setMode('play');
   if (!input.isTouch) canvas.requestPointerLock?.()?.catch?.(() => {});
@@ -216,18 +283,20 @@ $('results-menu-btn').onclick = () => {
 
 function finishRun() {
   const t = G.time;
+  const S = lv();
   let sub = G.practice ? 'PRACTICE RUN' : 'SUMMIT TIME';
-  if (!G.practice && (save.best == null || t < save.best)) {
-    sub = save.best == null ? 'FIRST CLIMB!' : 'NEW BEST!';
-    save.best = t;
+  if (!G.practice && (S.best == null || t < S.best)) {
+    sub = S.best == null ? 'FIRST CLIMB!' : 'NEW BEST!';
+    S.best = t;
   }
-  save.cp = 0;
+  S.cp = 0;
   writeSave();
-  hud.setBest(save.best);
+  hud.setBest(S.best);
+  show('next-btn', !!nextLevel());
   $('r-time').textContent = fmtTime(t);
   $('r-sub').textContent = sub;
   $('r-stats').innerHTML =
-    `<div><small>BEST</small><b>${fmtTime(save.best)}</b></div><div><small>FALLS</small><b>${G.falls}</b></div><div><small>HEIGHT</small><b>${Math.round(C.checkpoints.at(-1).y - C.checkpoints[0].y)} m</b></div>`;
+    `<div><small>BEST</small><b>${fmtTime(S.best)}</b></div><div><small>FALLS</small><b>${G.falls}</b></div><div><small>HEIGHT</small><b>${Math.round(C.checkpoints.at(-1).y - C.checkpoints[0].y)} m</b></div>`;
   setMode('done');
 }
 
@@ -241,8 +310,8 @@ function handleEvents() {
         hud.showBanner(e.i);
         hud.setStage(e.i);
         world.setFlags(e.i, e.i + 1);
-        save.reached = Math.max(save.reached, Math.min(e.i, C.stages.length - 1));
-        save.cp = e.i;
+        lv().reached = Math.max(lv().reached, Math.min(e.i, C.stages.length - 1));
+        lv().cp = e.i;
         writeSave();
         break;
       case 'finish':
@@ -262,6 +331,21 @@ function handleEvents() {
         prev.y = p.y;
         prev.z = p.z;
         break;
+      case 'fallreset': {
+        // a tower level: a real fall = back to the bottom
+        G.falls++;
+        audio.play('respawn');
+        const got = Math.floor(G.maxH);
+        G.maxH = 0;
+        hud.flash('WHOOPS!', 'Back to the bottom', `You got to ${got} m · best ${Math.floor(lv().bestH)} m`, 'fell');
+        hud.setBestHeight(lv().bestH);
+        writeSave();
+        cam.snap(p, C.checkpoints[0].yaw);
+        prev.x = p.x;
+        prev.y = p.y;
+        prev.z = p.z;
+        break;
+      }
       case 'land':
         audio.play('land', Math.min(1, e.impact / 14));
         break;
@@ -300,6 +384,15 @@ function physicsStep() {
   p.smooth.y *= k;
   p.smooth.z *= k;
   if (G.started) G.time += DT;
+  // tower: highest you've stood this climb (and ever)
+  if (C.cyl && (p.state === 'ground' || p.state === 'slide' || p.state === 'roll')) {
+    const h = p.y - C.checkpoints[0].y;
+    if (h > G.maxH) G.maxH = h;
+    if (!G.practice && h > (lv().bestH || 0)) {
+      lv().bestH = h;
+      if (Math.floor(h) % 10 === 0) hud.setBestHeight(h);
+    }
+  }
   handleEvents();
 }
 
@@ -360,7 +453,7 @@ function frame(now) {
 }
 
 // ---------- go ----------
-spawnAt(0);
+setLevel(save.level);
 cam.st.yaw = 2.4;
 cam.st.pitch = 0.18;
 buildMenu();
@@ -375,10 +468,17 @@ requestAnimationFrame((t) => {
 if (TEST) {
   window.__pp = {
     ready: () => true,
-    course: C,
+    get course() {
+      return C;
+    },
     p,
     G,
-    start: (cp = 0) => startRun(cp, cp > 0),
+    // start(cp, level): level = 'tutorial' | 'spire' (default: the current one)
+    start: (cp = 0, level) => {
+      if (level && level !== C.id) setLevel(level);
+      startRun(cp, cp > 0);
+    },
+    level: (id) => (setLevel(id), buildMenu()),
     tp: (x, y, z, yaw = p.yaw) => {
       placePlayer(p, x, y, z, yaw);
       prev.x = x;
@@ -399,7 +499,7 @@ if (TEST) {
       if (pitch != null) cam.st.pitch = pitch;
       cam.st.idle = 0;
     },
-    state: () => ({ state: p.state, x: p.x, y: p.y, z: p.z, cp: p.cp, mode: G.mode, time: G.time }),
+    state: () => ({ state: p.state, x: p.x, y: p.y, z: p.z, cp: p.cp, mode: G.mode, time: G.time, level: C.id, falls: G.falls, maxH: G.maxH }),
     draw: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }),
   };
 }

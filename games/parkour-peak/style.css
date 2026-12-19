@@ -126,6 +126,95 @@ button {
   transform: rotate(45deg);
 }
 
+.height-bar {
+  position: relative;
+  width: 190px;
+  height: 14px;
+  padding: 0;
+  border-radius: 999px;
+  overflow: visible;
+}
+.height-bar i {
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  max-width: calc(100% - 6px);
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--pink-2), var(--pink));
+  transition: width 0.15s linear;
+}
+.height-bar b {
+  position: absolute;
+  top: -4px;
+  width: 3px;
+  height: 22px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: #ffe08a;
+  box-shadow: 0 0 6px rgba(255, 224, 138, 0.8);
+}
+
+.level-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.level-grid button {
+  position: relative;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  text-align: left;
+  font-weight: 800;
+  font-size: 1rem;
+  line-height: 1.15;
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    transform 0.15s;
+}
+.level-grid button:hover {
+  transform: translateY(-1px);
+}
+.level-grid button small {
+  display: block;
+  font-size: 0.66rem;
+  letter-spacing: 0.14em;
+  color: var(--pink-2);
+}
+.level-grid button em {
+  display: block;
+  margin-top: 3px;
+  font-style: normal;
+  font-weight: 600;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.level-grid button.on {
+  border-color: var(--pink-2);
+  background: linear-gradient(135deg, rgba(240, 147, 251, 0.28), rgba(245, 87, 108, 0.22));
+  box-shadow: 0 0 0 2px rgba(240, 147, 251, 0.25);
+}
+.level-grid button .tick {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  font-size: 0.8rem;
+}
+.level-blurb {
+  margin: 0 0 10px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  min-height: 1.2em;
+}
+.banner.fell small {
+  color: #ffd166;
+}
+.banner.fell b {
+  color: #ffd1dc;
+}
+
 .pause-btn {
   position: absolute;
   top: max(12px, env(safe-area-inset-top));

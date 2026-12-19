@@ -23,6 +23,7 @@
           <div class="sub"><span id="stage-chip">STAGE 1/9</span><span class="dotsep">·</span><span id="best-chip">BEST —</span></div>
         </div>
         <div class="glass stage-dots" id="stage-dots"></div>
+        <div class="glass height-bar" id="height-bar" hidden><i id="height-fill"></i><b id="height-best" title="Your best height"></b></div>
       </div>
       <button class="pause-btn" id="pause-btn" type="button" aria-label="Pause"><i></i><i></i></button>
 
@@ -50,15 +51,21 @@
         <a class="back" href="../../">← GAME HUB</a>
         <h1 class="logo"><i>PARKOUR</i><b>PEAK</b></h1>
         <p class="tagline">Run · vault · slide · wall-run · wall-jump · climb</p>
+        <div class="set-title">Pick a level</div>
+        <div class="level-grid" id="level-grid"></div>
+        <p class="level-blurb" id="level-blurb"></p>
         <div class="buttons">
           <button class="btn primary" id="play-btn" type="button">▶ CLIMB</button>
           <button class="btn ghost" id="continue-btn" type="button" hidden>↻ Continue</button>
         </div>
         <div class="bests">
-          <div><small>Best time to the summit</small><strong id="menu-best">—</strong></div>
+          <div><small>Best time to the top</small><strong id="menu-best">—</strong></div>
+          <div id="menu-height-box" hidden><small>Highest you've got</small><strong id="menu-height">—</strong></div>
         </div>
-        <div class="set-title">Practise a stage</div>
-        <div class="stage-grid" id="stage-grid"></div>
+        <div id="practice-box">
+          <div class="set-title">Practise a stage</div>
+          <div class="stage-grid" id="stage-grid"></div>
+        </div>
         <div class="controls keys">
           <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Run (camera-relative)</span></div>
           <div><kbd>🖱</kbd><span>Click, then move the mouse to look</span></div>
@@ -102,6 +109,7 @@
         <div class="r-sub" id="r-sub">NEW BEST!</div>
         <div class="stats" id="r-stats"></div>
         <div class="buttons">
+          <button class="btn primary" id="next-btn" type="button" hidden>NEXT LEVEL ▸</button>
           <button class="btn primary" id="again-btn" type="button">CLIMB AGAIN ↺</button>
           <button class="btn ghost" id="stay-btn" type="button">Look around</button>
           <button class="btn ghost" id="results-menu-btn" type="button">☰ Menu</button>

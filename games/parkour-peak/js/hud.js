@@ -1,5 +1,6 @@
 // =============================================================
-//  HUD — timer, stage dots, stage banner, move pop-ups
+//  HUD — timer, stage dots (or the height bar on a tower level),
+//  stage banner, move pop-ups
 // =============================================================
 
 const $ = (id) => document.getElementById(id);
@@ -36,7 +37,8 @@ const POP = {
   grab: 'GRAB',
 };
 
-export function createHud(course) {
+export function createHud() {
+  let course = null;
   const el = {
     hud: $('hud'),
     time: $('time'),
@@ -51,19 +53,38 @@ export function createHud(course) {
     popups: $('popups'),
     speed: $('speed'),
     stateChip: $('state-chip'),
+    hbar: $('height-bar'),
+    hfill: $('height-fill'),
+    hbest: $('height-best'),
   };
-  const n = course.stages.length;
-  el.dots.innerHTML = '';
-  for (let i = 0; i <= n; i++) {
-    const d = document.createElement('i');
-    if (i === n) d.className = 'top';
-    el.dots.append(d);
+  let n = 0;
+  let tower = false;
+  let topY = 1;
+  function setCourse(c) {
+    course = c;
+    tower = !!c.cyl;
+    n = c.stages.length;
+    topY = c.checkpoints.at(-1).y - c.checkpoints[0].y;
+    el.dots.innerHTML = '';
+    for (let i = 0; i <= n; i++) {
+      const d = document.createElement('i');
+      if (i === n) d.className = 'top';
+      el.dots.append(d);
+    }
+    el.dots.hidden = tower;
+    el.hbar.hidden = !tower;
+  }
+  // tower: best height so far (a tick on the bar)
+  function setBestHeight(h) {
+    el.hbest.hidden = !(h > 0);
+    el.hbest.style.left = `${Math.min(100, (100 * (h || 0)) / topY)}%`;
   }
   let bannerT = 0;
   let chain = 0;
   let chainT = 0;
 
   function setStage(cp) {
+    if (tower) return;
     el.stage.textContent = cp >= n ? 'SUMMIT' : `STAGE ${cp + 1}/${n}`;
     [...el.dots.children].forEach((d, i) => {
       d.classList.toggle('done', i < cp);
@@ -72,9 +93,14 @@ export function createHud(course) {
   }
   function showBanner(cp) {
     const c = course.checkpoints[cp];
-    el.bannerK.textContent = c.finish ? 'THE TOP' : `STAGE ${cp + 1}`;
-    el.bannerName.textContent = c.name;
-    el.bannerTip.textContent = c.tip;
+    const k = c.finish ? 'THE TOP' : tower ? `LEVEL ${course.def?.n ?? ''}` : `STAGE ${cp + 1}`;
+    flash(k, c.name, c.tip);
+  }
+  function flash(k, name, tip, cls = '') {
+    el.bannerK.textContent = k;
+    el.bannerName.textContent = name;
+    el.bannerTip.textContent = tip || '';
+    el.banner.className = 'banner ' + cls;
     el.banner.hidden = false;
     el.banner.classList.remove('out');
     // restart the animation
@@ -107,6 +133,11 @@ export function createHud(course) {
     el.timerBox.classList.toggle('practice', practice);
     el.speed.textContent = Math.hypot(p.vx, p.vz).toFixed(1);
     el.stateChip.textContent = STATE_NAME[p.state] || '';
+    if (tower) {
+      const h = Math.max(0, p.y - course.checkpoints[0].y);
+      el.stage.textContent = `${Math.floor(h)} m / ${Math.round(topY)} m`;
+      el.hfill.style.width = `${Math.min(100, (100 * h) / topY)}%`;
+    }
     if (bannerT > 0) {
       bannerT -= dt;
       if (bannerT < 0.7) el.banner.classList.add('out');
@@ -115,5 +146,5 @@ export function createHud(course) {
     if (chainT > 0 && (chainT -= dt) <= 0 && p.state === 'ground') chain = 0;
   }
 
-  return { el, setStage, showBanner, popup, onEvent, update, setBest: (b) => (el.best.textContent = `BEST ${fmtTime(b)}`) };
+  return { el, setCourse, setStage, showBanner, flash, popup, onEvent, update, setBestHeight, setBest: (b) => (el.best.textContent = `BEST ${fmtTime(b)}`) };
 }
