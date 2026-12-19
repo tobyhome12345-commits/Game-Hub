@@ -20,6 +20,7 @@ export default defineConfig({
         sheer: page('./games/sheer/index.html'),
         nobodyGoesOutside: page('./games/nobody-goes-outside/index.html'),
         turboDrift: page('./games/turbo-drift/index.html'),
+        parkourPeak: page('./games/parkour-peak/index.html'),
       },
     },
   },

@@ -123,10 +123,13 @@ export const games = [
     id: 'parkour-peak',
     title: 'Parkour Peak',
     genre: 'Adventure',
-    tagline: 'Run, wall-jump and climb to the top.',
+    tagline: 'Run, vault, slide, wall-run and wall-jump your way to the summit.',
     icon: '🧗',
     colors: ['#f093fb', '#f5576c'],
-    status: 'coming-soon',
+    status: 'playable',
+    url: 'games/parkour-peak/',
+    early: true, // the moves + a 9-stage first climb; the big mountain comes later
+    touch: true, // on-screen stick, look-drag, jump + slide buttons
   },
   {
     id: 'tank-arena',
