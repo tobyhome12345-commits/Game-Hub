@@ -1,7 +1,9 @@
 // =============================================================
 //  FEEL LAB — how smooth and "real" does a drift FEEL?
 // =============================================================
-//  node games/turbo-drift/tools/feel.mjs [--handling=arcade|sim|both] [--only=hold,into,counter,feather,flick,exit,power] [--trace=<name>] [--verbose]
+//  node games/turbo-drift/tools/feel.mjs [--handling=arcade|sim|both] [--car=aurora|all|id,id] [--only=hold,into,counter,feather,flick,exit,power] [--trace=<name>] [--verbose]
+//  Every vehicle runs the arcade moves. Sim moves (a skilled driver holding power drifts) only run for the
+//  vehicles that can really do that (rear-wheel drive, not a jet / heavy truck: powerDrift() in cars.js).
 //
 //  A bot drives like a keyboard player (steering eases in like input.js,
 //  pedals are on/off) through the moves a drifter does all the time, and
@@ -25,6 +27,7 @@ import { createSim, stepSim, STEP } from '../js/core/sim.js';
 import { placeCar, HANDLING } from '../js/core/car.js';
 import { makeTrack } from '../js/core/track.js';
 import { drifter } from './drifter.mjs';
+import { CARS, powerDrift } from '../js/core/cars.js';
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -35,6 +38,8 @@ const args = Object.fromEntries(
 const only = args.only ? String(args.only).split(',') : null;
 const HS = args.handling === 'both' || !args.handling ? Object.keys(HANDLING) : String(args.handling).split(',');
 const V = !!args.verbose;
+const CAR_IDS = !args.car ? ['aurora'] : args.car === 'all' ? Object.keys(CARS) : String(args.car).split(',');
+let CAR = 'aurora';
 const DEG = 180 / Math.PI;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -86,7 +91,9 @@ const MOVES = {
     v: [22, 26],
     len: 5,
     flip: 2.0,
-    drive: (t, c, dir) => entry(t, dir) || (t < 2.0 ? { steer: 0, gas: 1 } : t < 2.55 ? { steer: dir, gas: 1 } : { steer: 0, gas: 1 }),
+    // (a car swings over from a quick tap; a truck or a jet car needs a committed flick:
+    //  steer into the new side for ~1 s, as you would for real)
+    drive: (t, c, dir) => entry(t, dir) || (t < 2.0 ? { steer: 0, gas: 1 } : t < (c.T.jet || c.T.mass > 2000 ? 3.2 : 2.55) ? { steer: dir, gas: 1 } : { steer: 0, gas: 1 }),
     sim: (t, c, dir, st) => entry(t, dir) || bot(t, c, t < 2.0 ? dir : -dir, st, 0.6),
   },
   // straighten out: gas off, wheel straight → grips up without fishtailing
@@ -110,11 +117,20 @@ const MOVES = {
 
 function run(handling, name, v, dir, trace) {
   const m = MOVES[name];
-  const S = createSim(makeTrack([], [], { spawn: { x: 0, z: 0, h: 0 } }), { handling });
+  const S = createSim(makeTrack([], [], { spawn: { x: 0, z: 0, h: 0 } }), { handling, car: CAR });
   const c = S.car;
   placeCar(c, 0, 0, 0);
   c.vz = c.speed = c.u = v;
-  c.gear = v > 30 ? 3 : v > 20 ? 2 : v > 12 ? 1 : 0;
+  // the gear you'd be cruising in (the Aurora: exactly as before), a jet half spun up
+  const T = c.T;
+  if (CAR === 'aurora') c.gear = v > 30 ? 3 : v > 20 ? 2 : v > 12 ? 1 : 0;
+  else {
+    const rpmIn = (g) => (v / T.wheelR) * T.gears[g] * T.final * (60 / (2 * Math.PI));
+    let g = 0;
+    while (g < T.gears.length - 1 && rpmIn(g) > T.shiftUp * 0.8) g++;
+    c.gear = g;
+  }
+  c.spool = T.jet ? 0.4 : 0;
   const key = keyboard();
   const drive = (handling === 'sim' && m.sim) || m.drive;
   const st = {};
@@ -223,12 +239,27 @@ function run(handling, name, v, dir, trace) {
   return r;
 }
 
+// moves a vehicle is excused from, and why (its character, not a bug)
+const EXCUSED = {
+  titan: { feather: 'an 8-tonne hauler: lift off mid-drift and the slide is over (keep your foot in)' },
+};
+
 let fails = 0;
-for (const handling of HS) {
+for (CAR of CAR_IDS) for (const handling of HS) {
   const T = TARGETS[handling] || TARGETS.sim;
-  console.log(`\n== ${handling} ==`);
+  const real = powerDrift(CARS[CAR].T);
+  if (handling === 'sim' && !real) {
+    console.log(`\n== ${CARS[CAR].name} · sim == (skipped: can't hold a power drift for real — handbrake slides only)`);
+    continue;
+  }
+  console.log(`\n== ${CARS[CAR].name} · ${handling} ==`);
   for (const name of Object.keys(MOVES)) {
     if (only && !only.includes(name)) continue;
+    if (name === 'power' && !real) continue; // (flooring it can't kick the tail out of a front / all-wheel / jet car)
+    if (EXCUSED[CAR]?.[name]) {
+      console.log(`  --   ${name.padEnd(8)} (excused: ${EXCUSED[CAR][name]})`);
+      continue;
+    }
     if (MOVES[name].only && MOVES[name].only !== handling) continue;
     if (MOVES[name].info) {
       const rows = [];

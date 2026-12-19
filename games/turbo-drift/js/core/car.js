@@ -374,7 +374,12 @@ export function stepCar(c, inp, dt) {
   // (drift assist: on a front-drive / all-wheel / jet car the gas still loosens the tail mid-drift, as it
   //  would on a rear-drive one, so every vehicle holds a slide on the gas. Sim: no assist, real physics)
   const notRear = T.jet ? 1 : split;
-  if (H.hold && notRear) used = Math.max(used, 0.78 * notRear * H.hold * D * clamp((throttle - 0.2) / 0.8, 0, 1));
+  //  (it follows the drift's memory, c.flow, so a lift or a countersteer tap doesn't end the slide at once)
+  if (H.hold && notRear) {
+    // (swinging through a side switch it stays loose, so the tail carries on into the new drift like a rear-drive car's)
+    const swingNow = c.flow * sstep((Math.abs(c.w) - 0.25) / 0.5);
+    used = Math.max(used, Math.min(0.98, H.hold * Math.max(D, c.flow * 0.85, swingNow) * clamp((throttle - 0.1) / 0.7, 0, 1)));
+  }
   gR *= Math.sqrt(Math.max(0.04, 1 - H.powerSlide * used * used));
   let FyR = -gR * grip(T, alphaR, sg);
   // (never more than what would stop the sideways slide this step: no jitter when slow)
@@ -448,10 +453,17 @@ export function stepCar(c, inp, dt) {
     const thrK = clamp((throttle - 0.2) / 0.8, 0, 1);
     // (steering alone only holds a gentle slide: the angle comes from your foot)
     const want = clamp(H.holdThrottle * thrK + H.holdSteer * into * (0.3 + 0.7 * thrK), 0, H.maxAngle);
-    c.want += (want - c.want) * Math.min(1, dt * H.holdEase);
+    // (front / all-wheel / jet: a lift lowers the angle more slowly, like a real car's lift-off oversteer;
+    //  a rear-drive car gets its angle back from wheelspin when the gas comes back)
+    c.want += (want - c.want) * Math.min(1, dt * H.holdEase * (notRear && want < c.want ? 0.3 : 1));
     const fadeIn = sstep((c.want - 0.08) / 0.17); // tiny targets: let the tyres straighten it naturally
-    const k = H.hold * Dh * fadeIn * (1 - hbk) * (1 - trans);
-    const err = sgB * c.want - beta;
+    // (front / all-wheel / jet on the gas: the hold keeps working while the drift's memory lasts, so the slide
+    //  builds up again after a swing through straight instead of the tyres gripping it away)
+    const k = H.hold * (notRear ? Math.max(Dh, c.flow * thrK * clamp((u - 4) / 4, 0, 1)) : Dh) * fadeIn * (1 - hbk) * (1 - trans);
+    // (front / all-wheel / jet: a fast swing through straight on the gas aims at the NEW side, so a flick
+    //  carries on into the other drift; a rear-drive car does that by itself with wheelspin)
+    const side = notRear && throttle > 0.5 && c.flow > 0.3 && Math.abs(beta) < 0.3 && dBeta * sgB < -1 ? -sgB : sgB;
+    const err = side * c.want - beta;
     // a slow integral so it really reaches the angle (leaks away when the hold isn't working)
     c.holdI = clamp(c.holdI * (1 - dt * (k > 0 ? 0.4 : 4)) + err * k * dt, -0.25, 0.25);
     if (k > 0) torque += k * T.inertia * (H.holdKp * err + H.holdKi * c.holdI - H.holdKd * dBeta);

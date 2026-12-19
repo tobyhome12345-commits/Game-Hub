@@ -87,7 +87,7 @@ export const CARS = {
     sound: { cyl: 4, tone: 0.9, turbo: 1 },
     T: {
       mass: 1380,
-      inertia: 1650,
+      inertia: 1750,
       a: 1.42,
       b: 1.2, // engine in the middle: 54% on the rear
       cgH: 0.44,
@@ -119,7 +119,7 @@ export const CARS = {
     sound: { cyl: 6, tone: 1.25, turbo: 0 },
     T: {
       mass: 1520,
-      inertia: 1900,
+      inertia: 2300,
       a: 1.36,
       b: 1.34,
       cgH: 0.4,
@@ -157,7 +157,7 @@ export const CARS = {
     sound: { cyl: 4, tone: 0.7, turbo: 0 },
     T: {
       mass: 2600,
-      inertia: 4700,
+      inertia: 5000,
       a: 1.55,
       b: 1.75,
       cgH: 0.85,
@@ -233,7 +233,7 @@ export const CARS = {
     sound: { jet: 1.3 },
     T: {
       mass: 1100,
-      inertia: 1250,
+      inertia: 1350,
       a: 1.2,
       b: 1.26,
       cgH: 0.45,
@@ -273,7 +273,7 @@ export const CARS = {
     sound: { jet: 0.8 },
     T: {
       mass: 1650,
-      inertia: 2700,
+      inertia: 2900,
       a: 1.9,
       b: 1.7,
       cgH: 0.4,
@@ -306,6 +306,9 @@ export const CARS = {
     },
   }),
 };
+// can this vehicle hold a drift on the throttle for real (no assists)? Rear-wheel drive with the power
+// to spin its tyres: not a front / all-wheel drive, a jet (thrust doesn't spin the wheels) or a heavy truck
+export const powerDrift = (T) => !T.jet && T.split < 0.2 && T.mass < 4000;
 export const CAR_LIST = Object.entries(CARS).map(([id, c]) => ({ id, ...c }));
 export const DEFAULT_CAR = 'aurora';
 export const carSpec = (id) => CARS[id] || CARS[DEFAULT_CAR];
