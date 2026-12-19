@@ -314,11 +314,14 @@ export const DEFAULT_CAR = 'aurora';
 export const carSpec = (id) => CARS[id] || CARS[DEFAULT_CAR];
 
 // measured numbers for the garage: 0–100 km/h, top speed, 100–0 braking (straight line, open ground)
+// wet = how wet the road is (0 dry … 1 soaked; no puddles in the way, so it's the road itself)
 const measured = {};
-export function measureCar(id) {
-  if (measured[id]) return measured[id];
+export function measureCar(id, wet = 0) {
+  const key = `${id}:${wet}`;
+  if (measured[key]) return measured[key];
   const T = carSpec(id).T;
   const c = createCar('arcade', T);
+  c.surf = { wet, pud: [0, 0, 0, 0] };
   placeCar(c, 0, 0, 0);
   const dt = 1 / 120;
   let t = 0;
@@ -338,5 +341,5 @@ export function measureCar(id) {
   placeCar(c, 0, 0, 0);
   c.vz = c.speed = c.u = 100 / 3.6;
   while (c.speed > 0.2) stepCar(c, { brake: 1 }, dt);
-  return (measured[id] = { t100, top, brake: c.z });
+  return (measured[key] = { t100, top, brake: c.z });
 }

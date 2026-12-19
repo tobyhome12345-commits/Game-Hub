@@ -4,13 +4,15 @@
 //  createSim(track) → S;  stepSim(S, input, dt) moves the car (in small
 //  sub-steps when it's fast so it never skips through a wall), bumps
 //  it off things, knocks cones about and collects events for the
-//  HUD / sound / score.
+//  HUD / sound / score. S.wet = how wet the road is (each sub-step
+//  looks up which wheels are in a puddle).
 // =============================================================
 
 import { createCar, stepCar, placeCar, fitCar } from './car.js';
 import { carSpec, DEFAULT_CAR } from './cars.js';
 import { collideCar, makeProps, stepProps, resetProps } from './collide.js';
 import { safeSpot } from './track.js';
+import { sampleSurface } from './surface.js';
 
 export const STEP = 1 / 120; // physics rate
 const SUB = 0.25; // m: never move further than this in one sub-step
@@ -27,6 +29,7 @@ export function createSim(track, opts = {}) {
     events: [],
     contact: { scrape: 0, impact: 0, x: 0, z: 0, nx: 0, nz: 0 },
     left: 0, // deepest overlap after the last step (tests)
+    wet: opts.wet || 0, // the road: 0 = dry (sunny day) … 1 = soaked (rainy night); see surface.js
   };
   const sp = track.spawn || { x: 0, z: 0, h: 0 };
   placeCar(car, sp.x, sp.z, sp.h);
@@ -42,6 +45,7 @@ export function stepSim(S, inp, dt = STEP) {
   const h = dt / n;
   let left = 0;
   for (let i = 0; i < n; i++) {
+    sampleSurface(c, S.wet);
     stepCar(c, inp, h);
     left = Math.max(left, collideCar(c, S.track, ct));
   }

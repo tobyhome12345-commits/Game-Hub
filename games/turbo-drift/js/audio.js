@@ -26,6 +26,8 @@ export function createAudio() {
   // turbo = whistle loudness, diesel = clatter + air brakes, jet = turbine pitch (no piston engine)
   let snd = { cyl: 2, tone: 1, turbo: 1 };
   let airT = 0;
+  let lastPud = 0; // how deep the tyres were in water last frame (a splash when they hit a puddle)
+  let splashT = 0;
   let lastSpeed = 0;
 
   function noiseBuffer(secs = 2) {
@@ -242,9 +244,20 @@ export function createAudio() {
     eng.bp1.frequency.setTargetAtTime(1300 + sk * 500 + Math.sin(t * 13) * 60, t, 0.05);
     eng.bp2.frequency.setTargetAtTime(2300 + sk * 700, t, 0.05);
     eng.scg.gain.setTargetAtTime(clamp(scrape / 15, 0, 1) * 0.18, t, 0.04);
+    // puddles: a splash as the tyres hit one, then a louder wash while they're in it
+    const P = c.surf?.pud;
+    const pw = P ? (P[0] + P[1] + P[2] + P[3]) / 4 : 0;
+    splashT -= dt;
+    if (pw > 0.3 && lastPud <= 0.3 && c.speed > 6 && splashT <= 0) {
+      const v = clamp(c.speed / 40, 0, 1);
+      burst({ freq: 700 + v * 900, q: 0.7, type: 'bandpass', gain: 0.07 + v * 0.16, len: 0.35 + v * 0.3 });
+      burst({ freq: 260, q: 0.8, gain: 0.05 + v * 0.1, len: 0.3 });
+      splashT = 0.3;
+    }
+    lastPud = pw;
     if (rain) {
       const v = clamp(c.speed / 45, 0, 1);
-      rain.wg.gain.setTargetAtTime(v * v * 0.07 * (0.3 + 0.7 * rainK) * wetK, t, 0.1);
+      rain.wg.gain.setTargetAtTime(v * v * 0.07 * (0.3 + 0.7 * rainK) * wetK * (1 + pw * 2.5), t, 0.1);
       rain.wf.frequency.setTargetAtTime(1200 + v * 1600, t, 0.1);
     }
   }

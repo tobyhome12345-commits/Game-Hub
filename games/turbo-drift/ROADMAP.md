@@ -44,10 +44,17 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - **MV3 — Per-vehicle everything:** chase camera (distance / height / how fast the view widens), engine sound (cylinders, tone, turbo, diesel clatter + air brakes, jet whine + roar + afterburner whump), rev dial (its own rev range; a jet shows thrust % and J / AB), body lean (tall = more), skid marks, a horn on **H** (trucks: air horn).
 - **MV4 — Garage picker:** the 8 vehicles with class colours, stat bars measured from the real physics (top speed, 0–100, braking, weight, grip, drift), blurb + drivetrain. Quick low-poly models for the 7 new vehicles (`render/vehicles.js`), jet flames that grow with the throttle.
 
+## Done (wet vs dry road)
+- **WD1 — The weather changes the driving:** the rainy neon night's streets are wet and the sunny day's are dry, and every vehicle feels it (`js/core/surface.js`). Wet = less grip, slides that run longer, longer stops and slower launches; heavier rain = wetter (Rain setting: Off still leaves the night streets damp).
+- **WD2 — Real puddles:** the puddles you see are the ones the physics feels (the same function on the GPU and in the car code). Hit one and the tyres splash and drag; one side in water pulls the car that way; at high speed the tyres float (aquaplaning) and the car goes light.
+- **WD3 — Help where it fits:** Arcade gets a soft rain traction control (full gas down a wet straight never spins you; drifting still works); Sim gets nothing, so you feather the throttle yourself, like a real car in the rain.
+- **WD4 — You can tell:** a 💧 WET / ☀ DRY tag on the HUD, garage stats measured for the road you're on, puddle spray and a splash sound. Tested with every vehicle on both roads (drive test + feel lab).
+
 ## Next ideas (pick any; each is mostly a new table entry or a new file)
 - **Detailed models:** replace each low-poly body in `render/vehicles.js` with a proper one like the Aurora's (the wheels, lights, flames and glow are shared, so only the body changes).
 - **Garage extras:** a turntable view, per-vehicle paint memory, upgrades (engine / tyres / weight) that tweak the vehicle's `T`.
 - **More vehicles:** a new entry in `CARS` (+ a builder in `vehicles.js`, + `TARGETS` in `drivetest.mjs`).
+- **More surfaces:** gravel / grass verges, painted lines and metal plates that are slippery in the rain, oil spills (each is just a grip number in `ROAD` + a map lookup like `puddleAt`).
 - **More times of day:** sunset / golden hour (a warmer, lower `SUN_DIR` + sky colours in `LOOK`), or a slow day–night cycle.
 - **Handling extras:** saved custom setups with names, a steering sensitivity slider for sticks / wheels, and separate bests for Sim runs.
 - **Time Trial + ghost:** a new entry in `MODES`, checkpoints in `track.js`, and a recorded ghost car (save inputs at 120 Hz and replay them through `stepCar`).

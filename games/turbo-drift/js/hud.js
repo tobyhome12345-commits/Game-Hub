@@ -81,6 +81,7 @@ export function createHud(V = TUNING) {
     whereS: $('where-s'),
     where: $('where'),
     fps: $('fps'),
+    road: $('road-chip'),
   };
   let lastSpeed = -1;
   let lastGear = '';
@@ -165,7 +166,12 @@ export function createHud(V = TUNING) {
       acc = 0;
     }
   }
-  return { el, dash, where, popup, fps, setUnits, setCar };
+  // the road under the tyres: wet (rainy night) or dry (sunny day)
+  function setRoad(wet) {
+    el.road.textContent = wet > 0 ? ' · 💧 WET' : ' · ☀ DRY';
+    el.road.classList.toggle('wet', wet > 0);
+  }
+  return { el, dash, where, popup, fps, setUnits, setCar, setRoad };
 }
 
 export const fmtPts = (n) => Math.round(n).toLocaleString('en-US');

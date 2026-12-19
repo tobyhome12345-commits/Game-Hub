@@ -14,6 +14,7 @@ import { createFx } from './render/fx.js';
 import { createAudio } from './audio.js';
 import { TRACK, heightAt, whereIs } from './core/track.js';
 import { createSim, stepSim, resetCar, restart, setVehicle, STEP } from './core/sim.js';
+import { wetness } from './core/surface.js';
 import { CARS, CAR_LIST, CLASSES, DEFAULT_CAR, carSpec, measureCar } from './core/cars.js';
 import { makeHandling } from './core/handling.js';
 import { createWorld } from './render/world.js';
@@ -108,6 +109,7 @@ function pixelRatio() {
 // sun-shadow map size → how far round the view it reaches (half width, m)
 const SHADOW_R = { 0: 0, 1024: 110, 2048: 170, 4096: 240 };
 let dayEnv = null;
+let roadShown = -1; // the road wetness the HUD + garage show
 const isDay = () => settings.time === 'day';
 function applyGraphics() {
   renderer.setPixelRatio(pixelRatio());
@@ -118,6 +120,16 @@ function applyGraphics() {
   world.setEffects({ drops: settings.drops, beams: settings.beams, steam: settings.particles !== 'low' });
   world.setRain(settings.rain);
   world.storm.on = !day && settings.lightning && settings.rain > 0;
+  // the road under the tyres: soaked on a rainy night, damp with the rain off, dry in the sun
+  // (only time of day + rain decide it, never the graphics quality)
+  const wet = wetness(day, settings.rain);
+  if (wet !== roadShown) {
+    const first = roadShown < 0; // (the first time, the garage isn't built yet: it draws itself a little later)
+    roadShown = wet;
+    sim.wet = wet;
+    hud.setRoad(wet);
+    if (!first) renderGarage();
+  }
   audio?.setRain(day ? 0 : settings.rain, !day);
   // wet-street mirror at night, sun shadows by day
   refl.setOn(!day && settings.mirror > 0, settings.mirror);
@@ -395,8 +407,8 @@ swatches('glows', GLOWS, () => paint.glow, (g) => {
 });
 $('showcase-paint').textContent = paintName();
 
-// garage: the vehicle picker + its stat bars (the numbers are measured with the real physics, once per car)
-const measured = {};
+// garage: the vehicle picker + its stat bars (the numbers are measured with the real physics, once per car
+// and road: on the rainy night's wet road it's slower off the line and needs longer to stop)
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 function renderGarage() {
   const box = $('cars');
@@ -418,7 +430,10 @@ function renderGarage() {
   $('car-drive').textContent = v.drive;
   $('car-blurb').textContent = v.blurb;
   $('showcase-car').textContent = v.name.toUpperCase();
-  const m = (measured[carId] ||= measureCar(carId));
+  const m = measureCar(carId, sim.wet);
+  const rd = $('car-road');
+  rd.textContent = sim.wet > 0 ? `💧 Wet road (rainy neon night${settings.rain ? '' : ', rain off'}): less grip, longer stops, puddles tug at the tyres` : '☀ Dry road (sunny day): full grip';
+  rd.classList.toggle('wet', sim.wet > 0);
   const T = car.T;
   const kmh = settings.units === 'mph' ? 0.621371 : 1;
   const unit = settings.units === 'mph' ? 'mph' : 'km/h';

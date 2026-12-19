@@ -1,7 +1,8 @@
 // =============================================================
 //  FEEL LAB — how smooth and "real" does a drift FEEL?
 // =============================================================
-//  node games/turbo-drift/tools/feel.mjs [--handling=arcade|sim|both] [--car=aurora|all|id,id] [--only=hold,into,counter,feather,flick,exit,power] [--trace=<name>] [--verbose]
+//  node games/turbo-drift/tools/feel.mjs [--handling=arcade|sim|both] [--car=aurora|all|id,id] [--only=hold,into,counter,feather,flick,exit,power] [--wet] [--trace=<name>] [--verbose]
+//  --wet = the rainy neon night's soaked road (puddles and all; the slides carve a little less hard there)
 //  Every vehicle runs the arcade moves. Sim moves (a skilled driver holding power drifts) only run for the
 //  vehicles that can really do that (rear-wheel drive, not a jet / heavy truck: powerDrift() in cars.js).
 //
@@ -38,6 +39,7 @@ const args = Object.fromEntries(
 const only = args.only ? String(args.only).split(',') : null;
 const HS = args.handling === 'both' || !args.handling ? Object.keys(HANDLING) : String(args.handling).split(',');
 const V = !!args.verbose;
+const WET = args.wet ? 1 : 0;
 const CAR_IDS = !args.car ? ['aurora'] : args.car === 'all' ? Object.keys(CARS) : String(args.car).split(',');
 let CAR = 'aurora';
 const DEG = 180 / Math.PI;
@@ -92,8 +94,8 @@ const MOVES = {
     len: 5,
     flip: 2.0,
     // (a car swings over from a quick tap; a truck or a jet car needs a committed flick:
-    //  steer into the new side for ~1 s, as you would for real)
-    drive: (t, c, dir) => entry(t, dir) || (t < 2.0 ? { steer: 0, gas: 1 } : t < (c.T.jet || c.T.mass > 2000 ? 3.2 : 2.55) ? { steer: dir, gas: 1 } : { steer: 0, gas: 1 }),
+    //  steer into the new side for ~1 s, as you would for real. On a wet road the swing is lazier: a longer tap)
+    drive: (t, c, dir) => entry(t, dir) || (t < 2.0 ? { steer: 0, gas: 1 } : t < (c.T.jet || c.T.mass > 2000 ? 3.2 : WET ? 2.8 : 2.55) ? { steer: dir, gas: 1 } : { steer: 0, gas: 1 }),
     sim: (t, c, dir, st) => entry(t, dir) || bot(t, c, t < 2.0 ? dir : -dir, st, 0.6),
   },
   // straighten out: gas off, wheel straight → grips up without fishtailing
@@ -117,7 +119,7 @@ const MOVES = {
 
 function run(handling, name, v, dir, trace) {
   const m = MOVES[name];
-  const S = createSim(makeTrack([], [], { spawn: { x: 0, z: 0, h: 0 } }), { handling, car: CAR });
+  const S = createSim(makeTrack([], [], { spawn: { x: 0, z: 0, h: 0 } }), { handling, car: CAR, wet: WET });
   const c = S.car;
   placeCar(c, 0, 0, 0);
   c.vz = c.speed = c.u = v;
@@ -246,13 +248,16 @@ const EXCUSED = {
 
 let fails = 0;
 for (CAR of CAR_IDS) for (const handling of HS) {
-  const T = TARGETS[handling] || TARGETS.sim;
+  // (wet: the puddles tug at a held slide, so the angle may breathe once more; with no help (sim) a power-over
+  //  on a wet road kicks out further before the driver catches it)
+  const T0 = TARGETS[handling] || TARGETS.sim;
+  const T = WET ? { ...T0, wobble: T0.wobble + 1, over: handling === 'sim' ? T0.over * 2 : T0.over } : T0;
   const real = powerDrift(CARS[CAR].T);
   if (handling === 'sim' && !real) {
     console.log(`\n== ${CARS[CAR].name} · sim == (skipped: can't hold a power drift for real — handbrake slides only)`);
     continue;
   }
-  console.log(`\n== ${CARS[CAR].name} · ${handling} ==`);
+  console.log(`\n== ${CARS[CAR].name} · ${handling}${WET ? ' · wet' : ''} ==`);
   for (const name of Object.keys(MOVES)) {
     if (only && !only.includes(name)) continue;
     if (name === 'power' && !real) continue; // (flooring it can't kick the tail out of a front / all-wheel / jet car)
@@ -289,7 +294,7 @@ for (CAR of CAR_IDS) for (const handling of HS) {
     if (breathe) res.angle += ` (low ${minSide.toFixed(0)}°)`;
     let extra = '';
     // the slides that should bend round the corner
-    if (['hold', 'into', 'feather', 'flick'].includes(name) && res.carve < T.carve) pass = false;
+    if (['hold', 'into', 'feather', 'flick'].includes(name) && res.carve < T.carve * (WET ? 0.84 : 1)) pass = false;
     if (name === 'exit') {
       const g = worst('grip');
       const tail = worst('tail');

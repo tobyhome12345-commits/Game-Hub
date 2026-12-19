@@ -76,9 +76,15 @@ float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 4; i++){ s += a * n
 // 1 inside [a, b] (b > a, both in 0..1), filtered by w
 float sbox(float x, float a, float b, float w){ w = max(w, 1e-4); return clamp((x - a) / w + .5, 0., 1.) - clamp((x - b) / w + .5, 0., 1.); }
 vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }
-// standing water on the road: big irregular puddles (0 dry … 1 deep)
+// standing water on the road: big irregular puddles (0 dry … 1 deep).
+// THE SAME function as puddleAt() in core/surface.js (the physics: grip, drag, aquaplaning), so keep them in step.
+// (its own hash with small multipliers, so the GPU's 32-bit floats give the same puddles as the CPU)
+float ph(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float pn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(ph(i), ph(i + vec2(1., 0.)), f.x), mix(ph(i + vec2(0., 1.)), ph(i + 1.), f.x), f.y); }
+float pfbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 4; i++){ s += a * pn(p); p = p * 2.03 + 17.1; a *= .5; } return s; }
 float puddleAt(vec2 p){
-  float m = fbm(p * .13 + 11.) + (noise(p * 1.1) - .5) * .06 + (noise(p * .03 + 4.) - .5) * .14;
+  float m = pfbm(p * .13 + 11.) + (pn(p * 1.1) - .5) * .06 + (pn(p * .03 + 4.) - .5) * .14;
   return smoothstep(.585, .615, m);
 }
 // interleaved gradient noise: a per-pixel jitter (turns stepped blur taps into a smooth streak)

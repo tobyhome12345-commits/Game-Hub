@@ -55,8 +55,8 @@ export const SECTIONS = [
   {
     title: 'Time & weather',
     rows: [
-      { key: 'time', label: 'Time of day', hint: 'Neon night (rain, neon, wet streets) or a dry, sunny day. N switches it while driving', choices: TIMES },
-      { key: 'rain', label: 'Rain', hint: 'Night only. The streets stay wet either way', choices: [[0, 'Off'], [0.45, 'Light'], [1, 'Heavy']] },
+      { key: 'time', label: 'Time of day', hint: 'Neon night (rain, neon, wet slippery streets) or a dry, grippy sunny day. N switches it while driving', choices: TIMES },
+      { key: 'rain', label: 'Rain', hint: 'Night only. The streets stay wet either way: heavier rain = less grip and deeper puddles', choices: [[0, 'Off'], [0.45, 'Light'], [1, 'Heavy']] },
       { key: 'lightning', label: 'Lightning', hint: 'Night only. Flashes + thunder', choices: [[false, 'Off'], [true, 'On']] },
     ],
   },

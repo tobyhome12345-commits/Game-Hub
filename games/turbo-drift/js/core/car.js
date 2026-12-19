@@ -20,6 +20,8 @@
 //  Input: { throttle 0..1, brake 0..1, steer -1 (left) .. +1 (right), handbrake }
 // =============================================================
 
+import { ROAD } from './surface.js';
+
 export const TUNING = {
   mass: 1250, // kg
   inertia: 1750, // kg·m² (how lazily it turns)
@@ -297,8 +299,33 @@ export function stepCar(c, inp, dt) {
   const FzR = clamp((mg * T.a) / L + shift + dn * (1 - T.downBal), 0.25 * mg * 0.5, mg + dn);
   // (load sensitivity: a tyre pressed down harder grips a little less per kilo, so the weight
   //  shift of braking never takes all the rear's grip away: the car pushes wide instead of spinning)
-  const muF = T.mu * Math.pow(FzF / ((mg * T.b) / L), -T.loadK);
-  const muR = T.mu * Math.pow(FzR / ((mg * T.a) / L), -T.loadK);
+  let muF = T.mu * Math.pow(FzF / ((mg * T.b) / L), -T.loadK);
+  let muR = T.mu * Math.pow(FzR / ((mg * T.a) / L), -T.loadK);
+  // ---- the road: wet tarmac grips less, a puddle less again, and at speed the tyres float on it ----
+  // (c.surf from sim.js: wetness 0..1 + how deep each wheel is in water; dry = nothing changes)
+  const surf = c.surf;
+  const wet = surf ? surf.wet : 0;
+  let sgF = H.slideGrip ?? T.slideGrip;
+  let sgR = sgF;
+  let roadK = 1; // the road's grip (× dry) without puddles: the arcade line aims for what the tyres can do
+  let kF = 1; // ...and with them, per axle
+  let kR = 1;
+  if (wet > 0) {
+    const P = surf.pud;
+    const aqua = sstep((Math.abs(u) - ROAD.aquaFrom) / (ROAD.aquaTo - ROAD.aquaFrom));
+    const water = (p) => 1 - p * wet * (1 - ROAD.puddle * (1 - aqua * (1 - ROAD.aquaGrip)));
+    roadK = 1 - (1 - ROAD.wetMu) * wet;
+    // (each axle feels its own puddle, softened by the whole car's: a rear tyre clipping a puddle
+    //  makes the tail light and twitchy, it doesn't snap it round)
+    const all = (P[0] + P[1] + P[2] + P[3]) / 4;
+    kF = roadK * water(0.6 * ((P[0] + P[1]) / 2) + 0.4 * all);
+    kR = roadK * water(0.6 * ((P[2] + P[3]) / 2) + 0.4 * all);
+    muF *= kF;
+    muR *= kR;
+    const sl = 1 - (1 - ROAD.wetSlide) * wet;
+    sgF *= sl;
+    sgR *= sl;
+  }
 
   // ---- engine / gearbox ----
   const ratio = c.rev ? T.reverse : T.gears[c.gear];
@@ -326,6 +353,11 @@ export function stepCar(c, inp, dt) {
     thrust = T.jet * Math.pow(c.spool, 1.3) + T.burner * c.burn;
     drive = c.rev ? throttle * T.creep : 0;
   } else drive = c.shiftT > 0 ? 0 : throttle * torqueAt(T, Math.min(engRpm, T.redline + 300)) * ratio * T.final * T.eff / T.wheelR;
+  // arcade in the wet: a soft traction control trims the push to what the wet tyres can take, so flooring
+  // it down a rainy straight doesn't spin you (it lets go once you're drifting). Sim: no help, feather it yourself
+  //  (mid-drift, and while a drift's memory carries a swing through straight, it lets go while you're
+  //  really on the gas; easing off still straightens you up)
+  const tc = roadK < 1 && H.hold ? H.hold * (1 - Math.max(D, c.flow) * clamp((throttle - 0.35) / 0.4, 0, 1)) : 0;
   const driveF = c.rev ? -drive : drive; // along the car's forward axis
   // front tyre frame (needed here: active AWD moves the push rearward while the fronts are cornering)
   const latF = lat - c.w * T.a;
@@ -336,7 +368,7 @@ export function stepCar(c, inp, dt) {
 
   // ---- rear axle: drive / handbrake + friction circle ----
   const capR = muR * T.gripR * FzR;
-  let FxR = driveF * (1 - split);
+  let FxR = driveF * (1 - split) * (1 - (1 - kR) * tc);
   let spin = 0;
   if (Math.abs(FxR) > capR) {
     spin = clamp((Math.abs(FxR) - capR) / capR, 0, 1);
@@ -346,7 +378,7 @@ export function stepCar(c, inp, dt) {
   const brakeF = brake * T.brake * mg;
   const sgnU = Math.abs(u) > 0.05 ? Math.sign(u) : 0;
   const fcF = muF * T.gripF * FzF;
-  let FxF = driveF * split;
+  let FxF = driveF * split * (1 - (1 - kF) * tc);
   if (Math.abs(FxF) > fcF) {
     spin = Math.max(spin, clamp((Math.abs(FxF) - fcF) / fcF, 0, 1));
     FxF = Math.sign(FxF) * fcF * 0.92;
@@ -362,10 +394,9 @@ export function stepCar(c, inp, dt) {
   c.lock = hbk > 0.5 && Math.abs(u) > 1 ? 1 : 0;
 
   // ---- sideways tyre forces ----
-  const sg = H.slideGrip ?? T.slideGrip;
   // (braking hard uses some of the front's grip too: you can still steer, a bit less sharply)
   const usedF = Math.min(0.98, Math.abs(FxF) / Math.max(1, fcF));
-  let FyF = -muF * T.gripF * FzF * grip(T, alphaF, sg) * (1 + ((H.frontBite ?? 1) - 1) * D) * Math.sqrt(1 - T.brakeCircle * usedF * usedF); // along the WHEEL's right
+  let FyF = -muF * T.gripF * FzF * grip(T, alphaF, sgF) * (1 + ((H.frontBite ?? 1) - 1) * D) * Math.sqrt(1 - T.brakeCircle * usedF * usedF); // along the WHEEL's right
   const latR = lat + c.w * T.b;
   const alphaR = Math.atan2(latR, Math.max(Math.abs(u), 1.2));
   let gR = muR * T.gripR * FzR * (1 - (1 - T.hbGrip) * hbk);
@@ -381,7 +412,7 @@ export function stepCar(c, inp, dt) {
     used = Math.max(used, Math.min(0.98, H.hold * Math.max(D, c.flow * 0.85, swingNow) * clamp((throttle - 0.1) / 0.7, 0, 1)));
   }
   gR *= Math.sqrt(Math.max(0.04, 1 - H.powerSlide * used * used));
-  let FyR = -gR * grip(T, alphaR, sg);
+  let FyR = -gR * grip(T, alphaR, sgR);
   // (never more than what would stop the sideways slide this step: no jitter when slow)
   const mF = (T.mass * T.b) / L;
   const mR = (T.mass * T.a) / L;
@@ -400,6 +431,14 @@ export function stepCar(c, inp, dt) {
   // resistance (never flips the direction of travel) + jet thrust
   const res = T.drag * u * Math.abs(u) + T.roll * u;
   Fx += thrust - res;
+  // puddles: water drags at each wheel in it; more water on one side = the car pulls that way
+  if (wet > 0) {
+    const P = surf.pud;
+    // (grows with speed until the tyre rides up on the water, then stays about the same)
+    const k = ROAD.splash * wet * (T.mass / 4) * u * Math.min(Math.abs(u), ROAD.aquaTo);
+    Fx -= k * (P[0] + P[1] + P[2] + P[3]);
+    torque += k * (P[0] + P[2] - P[1] - P[3]) * (T.halfW - 0.16);
+  }
 
   // ---- handling help (arcade; sim has it all switched off) ----
   // flow: a drift remembers itself for a moment, so a side-to-side swing passes THROUGH straight
@@ -423,7 +462,7 @@ export function stepCar(c, inp, dt) {
     // line: the slide carves round the corner; steering bends it tighter / wider
     if (H.line) {
       const aPath = (Fx * nf + Fy * nr) / T.mass;
-      const aWant = T.g * (H.lineBase + H.lineSteer * into);
+      const aWant = T.g * (H.lineBase + H.lineSteer * into) * roadK; // (wet: a wider line)
       const help = clamp(aWant - aPath, -0.1 * T.g, H.lineMax * T.g) * Dh * H.line * (1 - 0.4 * hbk) * (1 - trans);
       Fx += help * T.mass * nf;
       Fy += help * T.mass * nr;

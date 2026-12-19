@@ -170,6 +170,8 @@ export function createFx(scene, startQuality = 'medium') {
   const last = WHEELS.map(() => ({ on: false, x: 0, z: 0 }));
   let smokeAcc = 0;
   let sprayAcc = 0;
+  let puddleAcc = 0;
+  const PUD = [2, 3, 0, 1]; // WHEELS order (rear-left, rear-right, front-left, front-right) → c.surf.pud (FL, FR, RL, RR)
 
   function update(c, pose, dt, contact) {
     fitWheels(c.T || T);
@@ -251,6 +253,35 @@ export function createFx(scene, startQuality = 'medium') {
         s1: 1.6 + sp * 1.8,
         a: 0.1 + sp * 0.12,
       });
+    }
+    // puddles: a tyre through standing water throws up a sheet of it (the same puddles the physics feels)
+    const P = c.surf?.pud;
+    const inWater = P ? P[0] + P[1] + P[2] + P[3] : 0;
+    if (inWater > 0.2 && c.speed > 5) {
+      puddleAcc += dt * inWater * Math.min(1.5, c.speed / 25) * (quality === 'low' ? 18 : 40);
+      let tries = 8;
+      while (puddleAcc >= 1 && tries-- > 0) {
+        puddleAcc -= 1;
+        const k = Math.floor(Math.random() * 4);
+        if (P[PUD[k]] < 0.3) continue;
+        const [lx, lz] = WHEELS[k];
+        const [wx, wz] = W2(lx * 1.12, lz - 0.3);
+        const sp = Math.min(1.4, c.speed / 30);
+        const out = 1.5 + Math.random() * 2.5 * sp; // flung out sideways from the tyre
+        spray.spawn({
+          x: wx,
+          y: 0.12,
+          z: wz,
+          vx: c.vx * 0.35 + Math.sign(lx) * chh * out + (Math.random() - 0.5) * 1.5,
+          vy: 1.4 + Math.random() * 2.6 * sp,
+          vz: c.vz * 0.35 - Math.sign(lx) * sh * out + (Math.random() - 0.5) * 1.5,
+          max: 0.5 + Math.random() * 0.45,
+          s0: 0.5,
+          s1: 1.8 + sp * 1.6,
+          a: 0.2 + sp * 0.14,
+        });
+      }
+      if (puddleAcc > 4) puddleAcc = 4;
     }
     // sparks from wall scrapes / hits
     // a scrape sprays a steady stream; a crash throws one big burst

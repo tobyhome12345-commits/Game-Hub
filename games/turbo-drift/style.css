@@ -1090,6 +1090,20 @@ body.touch-mode .obj-stats b {
   line-height: 1.45;
   color: var(--muted);
 }
+.car-road {
+  margin: 0 0 8px;
+  font-size: 11px;
+  color: #ffd27a;
+}
+.car-road.wet {
+  color: #7fd8ff;
+}
+.road-chip {
+  color: #ffd27a;
+}
+.road-chip.wet {
+  color: #7fd8ff;
+}
 .stats {
   display: grid;
   grid-template-columns: 1fr 1fr;

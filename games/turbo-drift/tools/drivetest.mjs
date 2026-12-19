@@ -7,7 +7,8 @@
 //  Prints DRIVE OK when every check passes.
 // =============================================================
 
-import { createSim, stepSim, resetCar, STEP } from '../js/core/sim.js';
+import { createSim as makeSim, stepSim, resetCar, STEP } from '../js/core/sim.js';
+import { wetness } from '../js/core/surface.js';
 import { placeCar } from '../js/core/car.js';
 import { TRACK, makeTrack, blocked, inBounds } from '../js/core/track.js';
 import { createDrift, stepDrift } from '../js/core/drift.js';
@@ -42,6 +43,14 @@ const only = args.only ? String(args.only).split(',') : null;
 const CAR_IDS = args.car ? String(args.car).split(',') : Object.keys(CARS);
 for (const id of CAR_IDS) if (!CARS[id] || !TARGETS[id]) throw new Error(`no vehicle / targets for "${id}"`);
 let CAR = DEFAULT_CAR; // the vehicle under test
+// road surface: --wet = soaked rainy-night road only, --dry = sunny dry road only, default = both
+const SURFACES = args.wet ? [1] : args.dry ? [0] : [0, 1];
+let WET = 0; // how wet the road is for the run in progress (0 dry … 1 soaked)
+const createSim = (track, opts = {}) => makeSim(track, { ...opts, wet: WET });
+// wet targets: same top speed, but slower off the line (wheelspin) and longer stops
+// (top speed a bit lower: water in the puddles drags at the tyres)
+const r1 = (v) => Math.round(v * 10) / 10;
+const wetT = (tg) => ({ ...tg, t100: [tg.t100[0], r1(tg.t100[1] * 1.4)], top: [Math.round(tg.top[0] * 0.8), tg.top[1]], brake: [tg.brake[0], r1(tg.brake[1] * 1.4)] });
 const RUNS = Number(args.runs || 8);
 const V = !!args.verbose;
 const DEG = 180 / Math.PI;
@@ -118,24 +127,31 @@ function fuzzDrive(S, r, secs, add) {
   }
   return i;
 }
+for (const wet of SURFACES) {
+WET = wet;
+console.log(`\n=========== ${wet ? 'WET ROAD (rainy neon night)' : 'DRY ROAD (sunny day)'} ===========`);
 for (CAR of CAR_IDS) {
-const TG = TARGETS[CAR];
+const TG = wet ? wetT(TARGETS[CAR]) : TARGETS[CAR];
 const TT = CARS[CAR].T;
-console.log(`\n— ${CARS[CAR].name} (${CAR}) —`);
+console.log(`\n— ${CARS[CAR].name} (${CAR}${wet ? ', wet' : ''}) —`);
 // ---------- 1. acceleration + top speed ----------
 if (want('accel')) {
   const S = open();
   let t = 0;
   let t100 = 0;
+  let maxB = 0;
   while (t < 75) {
-    stepSim(S, { throttle: 1 }, STEP);
+    // (wet: the puddles tug at the car, so a driver keeps it pointing straight with small corrections)
+    stepSim(S, { throttle: 1, steer: WET ? Math.max(-0.3, Math.min(0.3, S.car.h * 3 + S.car.w * 0.6)) : 0 }, STEP);
+    maxB = Math.max(maxB, Math.abs(S.car.beta));
     t += STEP;
     if (!t100 && S.car.speed > 100 / 3.6) t100 = t;
   }
   const top = S.car.speed * 3.6;
   ok('accel', inR(t100, TG.t100), `0–100 km/h in ${t100.toFixed(2)} s (want ${TG.t100.join('–')})`);
   ok('top speed', inR(top, TG.top), `${top.toFixed(0)} km/h (want ${TG.top.join('–')}), gear ${S.car.gear + 1}`);
-  ok('straight', Math.abs(S.car.x) < 0.05 && Math.abs(S.car.h) < 0.01, `drift off line ${S.car.x.toFixed(3)} m`);
+  if (WET) ok('straight', maxB < 4 / DEG && Math.abs(S.car.h) < 0.05, `through the puddles at full gas: max slip ${(maxB * DEG).toFixed(1)}° (want < 4), heading ${(S.car.h * DEG).toFixed(1)}°`);
+  else ok('straight', Math.abs(S.car.x) < 0.05 && Math.abs(S.car.h) < 0.01, `drift off line ${S.car.x.toFixed(3)} m`);
 }
 
 // ---------- 2. braking ----------
@@ -302,13 +318,13 @@ if (want('sim')) {
       let peak = 0;
       let spun = false;
       let t = 0;
-      for (; t < 5; t += STEP) {
+      for (; t < 7; t += STEP) {
         stepSim(S, t < (TG.flick || 0.4) ? { throttle: 0.4, steer: -dir, handbrake: true } : { throttle: 0.2 }, STEP);
         peak = Math.max(peak, dir * c.beta);
         if (spunOut(c)) spun = true;
         if (t > 0.6 && Math.abs(c.beta) < 6 / DEG) break;
       }
-      const g = peak > 18 / DEG && !spun && t < 4;
+      const g = peak > 18 / DEG && !spun && t < (WET ? 5.5 : 4); // (wet: the slide takes longer to scrub off)
       if (g) good++;
       else worstF = `${v}m/s dir ${dir}: peak ${(peak * DEG).toFixed(0)}°, grip back after ${t.toFixed(1)} s${spun ? ' SPUN' : ''}`;
     }
@@ -380,14 +396,18 @@ function lapBot(S, corners, laps, maxT, careful = false) {
     const travel = c.speed > 3 ? Math.atan2(c.vx, c.vz) : c.h;
     const err = wrap(want - travel);
     // corner speed: the sharpest turn within braking distance
-    const span = Math.round((14 + (c.speed * c.speed) / (2 * 7)) / 2);
+    // (on a wet road the driver brakes earlier and takes corners slower, like anyone would)
+    const span = Math.round((14 + (c.speed * c.speed) / (2 * 7 * (1 - 0.3 * WET))) / 2);
     const d0 = dirAt(idx);
     let turn = 0;
     for (let k = 1; k < span; k++) turn = Math.max(turn, Math.abs(wrap(dirAt(idx + k) - d0)));
-    const vT = 11 + Math.max(0, 1 - turn / (Math.PI / 2)) * 45;
-    const steer = Math.max(-1, Math.min(1, careful ? -err * 2.4 * Math.min(1, 14 / Math.max(c.speed, 1)) + c.w * 0.3 : -err * 2.4 + c.w * 0.2));
+    const vT = (11 + Math.max(0, 1 - turn / (Math.PI / 2)) * 45) * (1 - 0.15 * WET);
+    // (careful on a wet road: also catches slides by steering into them, like a driver feeling the tail go)
+    const steer = Math.max(-1, Math.min(1, careful ? -err * 2.4 * Math.min(1, 14 / Math.max(c.speed, 1)) + c.w * 0.3 + (WET ? c.beta * 1.5 : 0) : -err * 2.4 + c.w * 0.2));
     let throttle = c.speed < vT ? (Math.abs(c.beta) > 0.25 ? 0.35 : 1) : 0;
     if (careful && throttle > 0) throttle = Math.abs(c.beta) > 0.1 ? 0.1 : Math.min(throttle, 1 - 0.75 * Math.abs(steer));
+    if (careful && WET && c.spin > 0.1) throttle = Math.min(throttle, 0.2); // (wet: feels the wheels spin up and backs off)
+    else if (WET && throttle > 0) throttle = Math.min(throttle, 1 - 0.5 * Math.abs(steer)); // (wet: easy on the gas at full lock)
     const inp = { steer, throttle, brake: c.speed > vT + 2 ? 1 : 0 };
     stepSim(S, inp, STEP);
     t += STEP;
@@ -505,6 +525,8 @@ if (want('fuzz')) {
   ok('fuzz', total === 0, `${RUNS} × 90 s random driving, arcade + sim (${steps} steps): ${total ? JSON.stringify(probs) : '0 problems'}`);
 }
 } // (every vehicle)
+} // (every surface)
+WET = 0;
 console.log('\n— handling options + scoring (Aurora GT) —');
 CAR = DEFAULT_CAR;
 
