@@ -71,3 +71,6 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 
 ## Done (garage showroom)
 - **GS1 — 3D showroom:** the Garage tab shows your vehicle on a glowing turntable in a neon studio with a glossy mirror floor, light bars and neon tubes. Drag to spin (it keeps turning after a flick, then spins by itself), scroll / pinch to zoom, paint + glow update live. On phones it's a window at the top of the garage tab.
+
+## Done (map glitch fix)
+- **MG1 — No more ghost walls:** the boundary walls were each one 3 km box in a single chunk, so they vanished near the ends (an invisible wall). They're now 40 m pieces in their own chunks. Building sites got a solid hoarding (they looked open between the columns but were solid), and fuel-pump islands are a raised kerb the size of their hitbox. `tools/mapcheck.mjs` checks the whole map: every hitbox is drawn, and everything drawn has a hitbox.

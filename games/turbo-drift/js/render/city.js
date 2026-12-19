@@ -485,9 +485,23 @@ export function buildCity(track, U) {
       for (const z of [s.cz - 62, s.cz + 9]) g.box(s.cx, z, 0.4, 0.4, 36.5, 37.2, 0, (i) => (i === 'bottom' ? null : O(ST.neon, '#ff2a3a', { em: 6, pat: 2 })));
       light(s.cx, s.cz, 14, '#ffd8a0', 0.25);
     } else if (s.kind === 'wall') {
-      const g = B(s.x, s.z);
-      g.box(s.x, s.z, s.hx, s.hz, 0, 4, s.rot, (i) => (i === 'bottom' ? null : O(ST.curb, '#5a5868')));
-      g.box(s.x, s.z, s.hx + 0.06, s.hz + 0.06, 3.5, 3.75, s.rot, (i) => (typeof i === 'number' ? O(ST.neon, '#a35bff', { em: 2.5 }) : null));
+      // a boundary wall is ~3 km long: cut it into 40 m pieces, each in
+      // the chunk it sits in (one long box lived in its MIDDLE chunk, which
+      // is hidden when you're near the ends → an invisible wall there)
+      const along = s.hx > s.hz; // walls are axis-aligned
+      const L = along ? s.hx : s.hz;
+      const n = Math.ceil((2 * L) / 40);
+      const h = L / n;
+      for (let k = 0; k < n; k++) {
+        const o = -L + h * (2 * k + 1);
+        const x = along ? s.x + o : s.x;
+        const z = along ? s.z : s.z + o;
+        const hx = along ? h : s.hx;
+        const hz = along ? s.hz : h;
+        const g = B(x, z);
+        g.box(x, z, hx, hz, 0, 4, 0, (i) => (i === 'bottom' ? null : O(ST.curb, '#5a5868')), k * 2 * h);
+        g.box(x, z, hx + 0.06, hz + 0.06, 3.5, 3.75, 0, (i) => (typeof i === 'number' ? O(ST.neon, '#a35bff', { em: 2.5 }) : null), k * 2 * h);
+      }
     } else if (s.kind === 'sea') {
       const g = B(s.x, s.z);
       g.box(s.x, s.z, s.hx, s.hz, -2, 1.2, s.rot, (i) => (i === 'bottom' ? null : O(ST.curb, '#6a6878')));
@@ -603,6 +617,10 @@ export function buildCity(track, U) {
         for (let t = -L; t <= L + 0.01; t += (2 * L) / Math.max(1, Math.round((2 * L) / 7.5))) cols.push(a ? [s.x + a * (s.hx - 0.3), s.z + t] : [s.x + t, s.z + b * (s.hz - 0.3)]);
       }
       for (const [cx, cz] of cols) g.box(cx, cz, 0.3, 0.3, 0, s.h + (r() < 0.3 ? 2 : 0), 0, (i) => (i === 'bottom' ? null : con));
+      // a solid wooden hoarding round the ground floor: the whole frame is
+      // solid (its hitbox is one box), so it must LOOK closed between columns
+      g.box(s.x, s.z, s.hx - 0.02, s.hz - 0.02, 0, 2.4, 0, (i) => (typeof i === 'number' ? O(ST.plain, '#a88a5c') : null));
+      g.box(s.x, s.z, s.hx, s.hz, 2.4, 2.55, 0, (i) => (typeof i === 'number' ? O(ST.plain, '#d8d0c0') : null));
       for (let k = 0; k < 9; k++) {
         const y = 3.6 * (1 + Math.floor(r() * Math.max(1, s.floors - 1))) - 0.5;
         const f = Math.floor(r() * 4);
@@ -667,10 +685,12 @@ export function buildCity(track, U) {
       light(s.x, s.z, s.r + 30, '#8ad0ff', 0.7);
     } else if (s.kind === 'pump') {
       const g = B(s.x, s.z);
-      g.box(s.x, s.z, s.hx + 0.3, s.hz + 0.3, 0, 0.2, 0, (i) => (i === 'bottom' ? null : O(ST.curb, '#9a9aa4')));
+      // the raised island = the hitbox (a low plinth looked drivable between the pumps)
+      g.box(s.x, s.z, s.hx, s.hz, 0, 0.45, 0, (i) => (i === 'bottom' ? null : O(ST.curb, '#9a9aa4')));
+      g.box(s.x, s.z, s.hx + 0.02, s.hz + 0.02, 0.3, 0.38, 0, (i) => (typeof i === 'number' ? O(ST.neon, '#ffd23f', { em: 1.6 }) : null));
       for (const t of [-0.5, 0.5]) {
         const pz = s.z + t * s.hz;
-        g.box(s.x, pz, 0.45, 0.32, 0.2, s.h + 0.2, 0, (i) => (i === 'bottom' ? null : O(ST.metal, '#d8dae4')));
+        g.box(s.x, pz, 0.45, 0.32, 0.45, s.h + 0.2, 0, (i) => (i === 'bottom' ? null : O(ST.metal, '#d8dae4')));
         for (const sd of [-1, 1]) g.quad([s.x + sd * 0.46, 1.0, pz + sd * 0.22], [s.x + sd * 0.46, 1.0, pz - sd * 0.22], [s.x + sd * 0.46, 1.4, pz - sd * 0.22], [s.x + sd * 0.46, 1.4, pz + sd * 0.22], O(ST.neon, '#5ae8ff', { em: 1.8 }));
       }
     } else if (s.kind === 'pylon') {
