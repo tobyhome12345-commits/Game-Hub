@@ -35,7 +35,7 @@ export function createChaseCam(camera, track) {
   const pos = new Vector3();
   const look = new Vector3();
   let first = true;
-  const BLOCKS = new Set(['bldg', 'block', 'tower', 'wall', 'container', 'crane']);
+  const BLOCKS = new Set(['bldg', 'block', 'tower', 'wall', 'container', 'crane', 'site', 'mast', 'silo', 'arena', 'stall']);
 
   // how far along the ray from the car (x, z) toward the camera is clear (2D, buildings only)
   function clearDist(x, z, dx, dz, max) {

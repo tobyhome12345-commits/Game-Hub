@@ -12,6 +12,7 @@ import { InstancedMesh, CylinderGeometry, ShaderMaterial, AdditiveBlending, Doub
 
 // the same warm/cool rule as the light map (city.js)
 export function lampColor(p) {
+  if (p.tone) return p.tone; // the district's lamp colour (track.js)
   const warm = ((Math.floor(p.x / 140) * 7 + Math.floor(p.z / 140) * 13) & 3) === 0;
   return warm ? '#ffcf94' : '#eef0ff';
 }

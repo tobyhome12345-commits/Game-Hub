@@ -114,7 +114,7 @@ function models() {
   g.quad([-0.81, 0.98, 0.85], [-0.81, 0.98, -1.25], [-0.81, 1.35, -1.15], [-0.81, 1.35, 0.75], O(ST.plain, '#0a0c14'));
   g.quad([0.85, 0.65, -2.21], [-0.85, 0.65, -2.21], [-0.85, 0.78, -2.21], [0.85, 0.78, -2.21], O(ST.neon, '#ff2030', { em: 0.6 }));
   for (const [x, z] of [[-0.85, 1.4], [0.85, 1.4], [-0.85, -1.4], [0.85, -1.4]]) {
-    const w = new CylinderGeometry(0.33, 0.33, 0.24, 12);
+    const w = new CylinderGeometry(0.33, 0.33, 0.24, 8); // (8 sides: parked cars come by the hundred)
     w.rotateZ(Math.PI / 2);
     g.addGeometry(w, O(ST.plain, '#0c0c10'), (p, n) => [[p[0] + x, p[1] + 0.33, p[2] + z], n]);
   }
@@ -122,8 +122,8 @@ function models() {
   return M;
 }
 
-const RANGE = { lamp: 420, lantern: 260, flood: 600, signal: 360, sign: 200, bin: 200, bench: 200, hydrant: 160, vend: 260, cone: 300, tree0: 420, tree1: 420, parked: 300 };
-const CAP = { lamp: 1400, lantern: 300, flood: 8, signal: 600, sign: 300, bin: 300, bench: 260, hydrant: 160, vend: 220, cone: 120, tree0: 1200, tree1: 1200, parked: 1800 };
+const RANGE = { lamp: 420, lantern: 260, flood: 600, signal: 360, sign: 200, bin: 200, bench: 200, hydrant: 160, vend: 260, cone: 300, tree0: 380, tree1: 380, parked: 260 };
+const CAP = { lamp: 1400, lantern: 700, flood: 8, signal: 600, sign: 300, bin: 300, bench: 260, hydrant: 160, vend: 220, cone: 120, tree0: 1200, tree1: 1200, parked: 1800 };
 const CARS = ['#c8ccd8', '#1a1c24', '#8a1c24', '#2a4a8a', '#e0e0e6', '#4a4a52', '#c8a040', '#2a6a5a', '#6a2a8a', '#d06a20'];
 const VEND = ['#22e5ff', '#ff3d9a', '#a35bff', '#ffd23f', '#3dff9a', '#ff8a2b'];
 
@@ -151,7 +151,7 @@ export function createProps(track, simProps, U) {
   const kindOf = (p) => (p.kind === 'lamp' ? (p.src.style === 'lantern' ? 'lantern' : p.src.style === 'flood' ? 'flood' : 'lamp') : p.kind);
   for (const p of simProps.items) items.push({ kind: kindOf(p), ref: p, x: p.x0, z: p.z0 });
   for (const s of track.shapes) {
-    if (s.kind === 'tree') items.push({ kind: 'tree' + (s.variant || 0), x: s.x, z: s.z, rot: (s.x * 7.3 + s.z) % 6.28, s: s.s || 1 });
+    if (s.kind === 'tree') items.push({ kind: 'tree' + (s.variant || 0), x: s.x, z: s.z, rot: (s.x * 7.3 + s.z) % 6.28, s: s.s || 1, color: s.tint ? new Color().setRGB(...s.tint) : null });
     else if (s.kind === 'parked') items.push({ kind: 'parked', x: s.x, z: s.z, rot: s.flip ? Math.PI : 0, color: new Color(CARS[s.seed % CARS.length]) });
   }
   // grid for picking (64 m cells)

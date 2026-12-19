@@ -268,6 +268,13 @@ vec3 room(vec2 f, vec2 cs, float D, vec3 v, float rnd, int kind){
   return c * (1.2 - .65 * clamp(h.z / D, 0., 1.));
 }
 // warm lamps mostly, some cool white, now and then a colourful one
+// a district's window mood (pat on facades): 1 warm, 2 cool, 3 neon, 0 = keep the mixed colour c
+vec3 moodLight(int m, float r, vec3 c){
+  if (m == 1) return r < .5 ? vec3(1., .6, .28) : r < .85 ? vec3(1., .76, .46) : vec3(1., .48, .32);
+  if (m == 2) return r < .55 ? vec3(.68, .84, 1.) : r < .85 ? vec3(.86, .94, 1.) : vec3(.42, .7, 1.);
+  if (m == 3) return r < .3 ? vec3(1., .3, .7) : r < .55 ? vec3(.66, .4, 1.) : r < .78 ? vec3(.3, .85, 1.) : vec3(1., .72, .45);
+  return c;
+}
 vec3 roomLight(float r){
   if (r < .42) return vec3(1., .6, .3);
   if (r < .66) return vec3(1., .82, .6);
@@ -313,6 +320,7 @@ void main(){
     float lit = step(rnd, chance);
     vec3 lc = mix(vec3(.72, .86, 1.), vec3(1., .82, .58), step(.66, h21(vec2(ri.y * 3.1, seed * 5.))));
     lc = mix(lc, roomLight(fract(rnd * 31.)), step(.86, fract(rnd * 53.)));
+    lc = moodLight(pat, fract(rnd * 71.3), lc);
     float frame = 1. - sbox(f.x, .06, .97, w.x) * sbox(f.y, .14, .98, w.y);
     vec3 e = vec3(0.);
     if (far < .99) {
@@ -334,7 +342,7 @@ void main(){
     float r = h21(c + seed * 13.1);
     float r2 = h21(c * 1.7 + seed * 3.3);
     float lit = step(.5, r);
-    vec3 lc = roomLight(r2);
+    vec3 lc = moodLight(pat, fract(r2 * 3.7), roomLight(r2));
     vec3 e = vec3(0.);
     if (far < .99 && win > 0.) {
       vec3 rm = room(f, cs, 4.2, vin, r + r2, 0);
@@ -377,6 +385,7 @@ void main(){
     float lit = step(.5, rnd);
     vec3 lc = mix(vec3(.62, .82, 1.), vec3(1., .78, .52), step(.5, h21(vec2(ri.y, seed))));
     lc = mix(lc, roomLight(fract(rnd * 31.)), step(.85, fract(rnd * 53.)));
+    lc = moodLight(pat, fract(rnd * 71.3), lc);
     vec3 e = vec3(0.);
     if (far < .99 && win > 0.) {
       vec3 rm = room(fract(uv / rc), rc, 10., vin, rnd, 1);

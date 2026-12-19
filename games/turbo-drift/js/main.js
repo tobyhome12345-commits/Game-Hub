@@ -322,7 +322,7 @@ renderModes();
 
 // ---------- the city map ----------
 const legend = $('map-legend');
-legend.innerHTML = maps.info.districts.map((d) => `<span><i style="background:${d.color};box-shadow:0 0 6px ${d.color}"></i>${d.name.toUpperCase()}</span>`).join('') + '<span><i style="background:#ffd23f;transform:rotate(45deg)"></i>WAYPOINT</span>';
+legend.innerHTML = `<span><i style="background:linear-gradient(90deg,#22e5ff,#ff3d9a,#ffd23f,#3dff9a);box-shadow:0 0 6px #a35bff"></i>${maps.info.districts.length} DISTRICTS</span>` + '<span><i style="background:#ffd23f;transform:rotate(45deg)"></i>WAYPOINT</span>';
 maps.state.onWaypoint = (w) => {
   marker.set(w);
   hud.el.wp.hidden = !w;

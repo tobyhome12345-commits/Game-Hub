@@ -5,7 +5,7 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 ## Done (first build)
 - **TD1 — Physics core** (`js/core/`, DOM-free):
   - car: bicycle model, weight transfer, tyre grip curve, friction circle, handbrake, auto gearbox, reverse
-  - the "Neon Docks District" map as data, with car-vs-wall collision (no tunnelling) and cones
+  - the first map (the small "Neon Docks District") as data, with car-vs-wall collision (no tunnelling) and cones
   - `tools/drivetest.mjs`: bots + fuzz tests
 - **TD2 — Drivable game:** neon city, coupe model, chase cam, keyboard / touch / gamepad, hub card.
 - **TD3 — Drift Score:** chain → link → bank scoring, proximity / transition / long-drift bonuses, multiplier up to ×5, Free Roam + Drift Score (2 min), results screen, saved bests.
@@ -27,6 +27,11 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - **DF3 — Sim:** the plain physics, no hidden help: the throttle sets the angle, YOU countersteer (let go of the wheel and the caster turns it into the slide). Drift points ×1.25. Both modes got real brake balance + tyre load sensitivity, so braking mid-turn pushes wide instead of spinning.
 - **DF4 — Handling tab:** Arcade and Sim are presets (like the graphics ones) of 11 feel options; change any one and it becomes Custom. Less help = more drift points (×1.00 → ×1.25).
 
+## Done (more districts)
+- **MD1 — 34 districts:** the city is split into 34 small neighbourhoods (about 2–4 blocks across each), so the look changes every few streets. Each one is a profile in `DISTRICTS` (heights, building styles, colours, window mood, neon, signs, trees, lamps, block types) placed by the letter map `DISTRICT_MAP`.
+- **MD2 — New places + looks:** statue squares, night-market stalls, sports courts with floodlights, a boat basin, half-built sites with cranes, fuel stops, grain silos and a big Arena. Lamps, trees, pavements and windows (warm / cool / neon) change per district.
+- **MD3 — Map:** the full map tints every district and labels all 34; the HUD shows the district (or the place, like "Night Stalls") you're driving through.
+
 ## Next ideas (pick any; each is mostly a new table entry or a new file)
 - **Handling extras:** saved custom setups with names, a steering sensitivity slider for sticks / wheels, and separate bests for Sim runs.
 - **Time Trial + ghost:** a new entry in `MODES`, checkpoints in `track.js`, and a recorded ghost car (save inputs at 120 Hz and replay them through `stepCar`).
@@ -35,5 +40,5 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - **AI races:** bots driving with the same `stepCar` (the `lapBot` in `drivetest.mjs` is a start).
 - **More cars:** each car is a `TUNING` copy (mass, grip, power) plus a model in `render/car.js`. Add a garage menu and paint colours (`setPaint`).
 - **Manual gearbox:** gear up / down keys and a clutch-kick for drift starts.
-- **More map:** hills or ramps, a mountain-road district, and a proper waterfront.
+- **More map:** hills or ramps, a mountain-road district, and a proper waterfront. A new district is just a `DISTRICTS` profile + letters in `DISTRICT_MAP`.
 - **Online leaderboards:** later, maybe.

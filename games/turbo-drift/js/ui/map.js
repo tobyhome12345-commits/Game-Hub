@@ -73,12 +73,14 @@ function drawPaper(track) {
     const col = DISTRICTS[b.district]?.color || '#888888';
     let fill = '#121022';
     if (b.type === 'park') fill = '#0d2a1c';
-    else if (b.type === 'plaza') fill = '#191038';
+    else if (b.type === 'plaza' || b.type === 'square' || b.type === 'arena') fill = '#191038';
     else if (b.type === 'lot') fill = '#22160c';
-    else if (b.type === 'quay' || b.type === 'yard' || b.type === 'parking') fill = '#141726';
+    else if (b.type === 'court') fill = '#0e2030';
+    else if (b.type === 'stalls') fill = '#22122a';
+    else if (b.type === 'quay' || b.type === 'yard' || b.type === 'parking' || b.type === 'site' || b.type === 'station' || b.type === 'silos') fill = '#141726';
     g.fillStyle = fill;
     g.fillRect(px(b.x0), px(b.z0), (b.x1 - b.x0) * S, (b.z1 - b.z0) * S);
-    g.fillStyle = hexA(col, b.type === 'park' ? 0.1 : 0.07);
+    g.fillStyle = hexA(col, b.type === 'park' ? 0.1 : 0.09);
     g.fillRect(px(b.x0), px(b.z0), (b.x1 - b.x0) * S, (b.z1 - b.z0) * S);
   }
   // buildings
@@ -90,6 +92,32 @@ function drawPaper(track) {
     for (const [x, z] of s.corners) g.lineTo(px(x), px(z));
     g.closePath();
     g.fill();
+  }
+  // everything else that's solid: water basins, stalls, sites, silos, the arena…
+  const dAt = (x, z) => track.blocks.find((b) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1);
+  for (const s of track.shapes) {
+    if (s.kind === 'basin') {
+      g.fillStyle = '#082436';
+      g.fillRect(px(s.x - s.hx), px(s.z - s.hz), s.hx * 2 * S, s.hz * 2 * S);
+      g.strokeStyle = 'rgba(34,229,255,0.45)';
+      g.lineWidth = 1;
+      g.strokeRect(px(s.x - s.hx), px(s.z - s.hz), s.hx * 2 * S, s.hz * 2 * S);
+      continue;
+    }
+    const solid = s.kind === 'site' || s.kind === 'stall' || s.kind === 'pump' || s.kind === 'silo' || s.kind === 'arena' || s.kind === 'statue';
+    if (!solid) continue;
+    const col = DISTRICTS[dAt(s.x, s.z)?.district]?.color || '#9a94c8';
+    g.fillStyle = hexA(col, s.kind === 'statue' ? 0.5 : 0.2);
+    if (s.type === 'circle') {
+      g.beginPath();
+      g.arc(px(s.x), px(s.z), Math.max(1.5, s.r * S), 0, Math.PI * 2);
+      g.fill();
+    } else if (s.corners) {
+      g.beginPath();
+      for (const [x, z] of s.corners) g.lineTo(px(x), px(z));
+      g.closePath();
+      g.fill();
+    }
   }
   // special places
   const lot = track.lotC;
@@ -136,9 +164,12 @@ function places(track) {
     chicane: track.chicane && { x: (track.chicane.x0 + track.chicane.x1) / 2, z: track.chicane.z },
   };
   for (const L of LANDMARKS) if (at[L.id]) marks.push({ ...L, ...at[L.id] });
-  // harbour label sits on the water side
-  const h = districts.find((d) => d.id === 'harbour');
-  if (h) h.z -= 20;
+  // a district label that would sit on a landmark's name (drawn ~80 m below its spot
+  // on the full map) moves to whichever side of it is closer
+  for (const d of districts) for (const m of marks) {
+    const tz = m.z + 80;
+    if (Math.abs(d.x - m.x) < 230 && Math.abs(d.z - tz) < 90) d.z = d.z > tz ? tz + 95 : m.z - 40;
+  }
   return { districts, marks };
 }
 
@@ -287,14 +318,23 @@ export function createMaps(track) {
     // district labels
     bg.textAlign = 'center';
     bg.textBaseline = 'middle';
+    // (34 districts: the labels scale with the zoom; long names go on two lines when small)
+    const fs = Math.max(9 * dpr, Math.min(20 * dpr, sc * 30));
+    bg.font = `700 ${Math.round(fs)}px Outfit, sans-serif`;
+    bg.letterSpacing = `${Math.round(fs * 0.14)}px`;
     for (const d of info.districts) {
       const [sx, sy] = toScreen(d.x, d.z);
-      bg.font = `700 ${Math.round((view.zoom > 2 ? 18 : 14) * dpr)}px Outfit, sans-serif`;
-      bg.letterSpacing = `${4 * dpr}px`;
+      if (sx < -200 || sx > W + 200 || sy < -40 || sy > H + 40) continue;
       bg.shadowColor = d.color;
-      bg.shadowBlur = 14 * dpr;
+      bg.shadowBlur = 10 * dpr;
       bg.fillStyle = d.color;
-      bg.fillText(d.name.toUpperCase(), sx, sy);
+      const name = d.name.toUpperCase();
+      const words = name.split(' ');
+      if (fs < 15 * dpr && name.length > 9 && words.length > 1) {
+        const half = Math.ceil(words.length / 2);
+        bg.fillText(words.slice(0, half).join(' '), sx, sy - fs * 0.55);
+        bg.fillText(words.slice(half).join(' '), sx, sy + fs * 0.55);
+      } else bg.fillText(name, sx, sy);
       bg.shadowBlur = 0;
     }
     bg.letterSpacing = '0px';
