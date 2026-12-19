@@ -13,7 +13,8 @@ import {
 import { createFx } from './render/fx.js';
 import { createAudio } from './audio.js';
 import { TRACK, heightAt, whereIs } from './core/track.js';
-import { createSim, stepSim, resetCar, restart, STEP } from './core/sim.js';
+import { createSim, stepSim, resetCar, restart, setVehicle, STEP } from './core/sim.js';
+import { CARS, CAR_LIST, CLASSES, DEFAULT_CAR, carSpec, measureCar } from './core/cars.js';
 import { makeHandling } from './core/handling.js';
 import { createWorld } from './render/world.js';
 import { createReflection } from './render/reflect.js';
@@ -62,6 +63,7 @@ if (!savedGfx) {
   settings.sound = store.get('sound', true);
 }
 const paint = { hex: store.get('paint', PAINTS[0].hex), glow: store.get('glow', GLOWS[0].hex) };
+let carId = CARS[store.get('car', DEFAULT_CAR)] ? store.get('car', DEFAULT_CAR) : DEFAULT_CAR; // the vehicle (garage)
 function saveSettings() {
   store.set('gfx', settings);
 }
@@ -221,7 +223,7 @@ moon.position.set(-0.4, 1, -0.6);
 scene.add(moon);
 
 // ---------- game objects ----------
-const sim = createSim(TRACK, { handling: settings.handling });
+const sim = createSim(TRACK, { handling: settings.handling, car: carId });
 const car = sim.car;
 world = createWorld(scene, TRACK, sim.props);
 refl = createReflection(renderer, world.U);
@@ -231,13 +233,19 @@ refl.onPass = (on) => world.mirrorPass(on, camera.position, settings.mirror < 0.
 // sun shadows: the city, every prop and the car cast them
 sun = createSun(renderer, world.U);
 sun.cast(world.city.group, ...world.props.meshes);
-const carView = createCarView(env, { U: world.U, paint: paint.hex });
-carView.setGlow(paint.glow);
-scene.add(carView.root);
-for (const m of carView.casters) m.layers.enable(CASTERS);
+let carView = null;
+// build the model for the current vehicle (again when you swap in the garage)
+function mountCar() {
+  carView?.dispose();
+  carView = createCarView(env, { U: world.U, paint: paint.hex, car: carId, T: car.T });
+  carView.setGlow(paint.glow);
+  scene.add(carView.root);
+  for (const m of carView.casters) m.layers.enable(CASTERS);
+  refl.skip(...carView.beams, ...carView.flares);
+}
+mountCar();
 const marker = createMarker();
 scene.add(marker.mesh);
-refl.skip(...carView.beams, ...carView.flares);
 // the car is lit by the 2 nearest street lamps (2 pooled lights, always in the scene → no shader rebuilds)
 const lampLights = [0, 1].map(() => {
   const L = new PointLight('#ffffff', 0, 0, 2);
@@ -255,9 +263,11 @@ fx.setScale(innerHeight * renderer.getPixelRatio());
 audio = createAudio();
 audio.setOn(settings.sound);
 world.storm.thunder = (delay) => audio.thunder(delay);
-hud = createHud();
+hud = createHud(car.T);
+cam.setCar(carSpec(carId), car.T);
+audio.setCar(carSpec(carId).sound);
 const maps = createMaps(TRACK);
-const input = createInput({ onPause: togglePause, onReset: manualReset, onMute: toggleSound, onMap: toggleMap, onTime: () => toggleTime(true) });
+const input = createInput({ onPause: togglePause, onReset: manualReset, onMute: toggleSound, onMap: toggleMap, onTime: () => toggleTime(true), onHorn: () => game.state === 'drive' && !game.paused && audio.sfx.horn(car.T.mass > 2000) });
 applyGraphics();
 
 const game = { state: 'loading', paused: false, acc: 0, mode: MODES[store.get('mode', 'free')] ? store.get('mode', 'free') : 'free', count: 0, timeLeft: 0, flash: 0, flashKind: '' };
@@ -296,7 +306,10 @@ function tabs(navId, onTab) {
   for (const b of nav.children) b.addEventListener('click', () => pick(b.dataset.tab));
   return pick;
 }
-const menuTab = tabs('menu-tabs', (id) => (game.menuTab = id));
+const menuTab = tabs('menu-tabs', (id) => {
+  game.menuTab = id;
+  if (id === 'garage') renderGarage();
+});
 const pauseTab = tabs('pause-tabs');
 
 // the settings + handling panels (built once, moved between the menu and pause screens)
@@ -381,6 +394,62 @@ swatches('glows', GLOWS, () => paint.glow, (g) => {
   store.set('glow', g.hex);
 });
 $('showcase-paint').textContent = paintName();
+
+// garage: the vehicle picker + its stat bars (the numbers are measured with the real physics, once per car)
+const measured = {};
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+function renderGarage() {
+  const box = $('cars');
+  box.innerHTML = '';
+  for (const v of CAR_LIST) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'car-btn' + (v.id === carId ? ' on' : '');
+    b.style.setProperty('--cls', CLASSES[v.cls].color);
+    b.innerHTML = `<b>${v.name}</b><small>${CLASSES[v.cls].name.toUpperCase()}</small>`;
+    b.addEventListener('click', () => chooseCar(v.id));
+    box.appendChild(b);
+  }
+  const v = carSpec(carId);
+  const cls = CLASSES[v.cls];
+  $('car-class').textContent = cls.name.toUpperCase();
+  $('car-class').style.color = cls.color;
+  $('car-title').textContent = v.name.toUpperCase();
+  $('car-drive').textContent = v.drive;
+  $('car-blurb').textContent = v.blurb;
+  $('showcase-car').textContent = v.name.toUpperCase();
+  const m = (measured[carId] ||= measureCar(carId));
+  const T = car.T;
+  const kmh = settings.units === 'mph' ? 0.621371 : 1;
+  const unit = settings.units === 'mph' ? 'mph' : 'km/h';
+  const rows = [
+    ['TOP SPEED', `${Math.round(m.top * kmh)} ${unit}`, m.top / 500],
+    ['0–100 KM/H', `${m.t100.toFixed(1)} s`, (14 - m.t100) / 12],
+    ['BRAKING', `${Math.round(m.brake)} m`, (66 - m.brake) / 30],
+    ['WEIGHT', `${T.mass.toLocaleString('en')} kg`, Math.log(T.mass / 700) / Math.log(8500 / 700)],
+    ['GRIP', '★'.repeat(v.rate.grip), v.rate.grip / 5],
+    ['DRIFT', '★'.repeat(v.rate.drift), v.rate.drift / 5],
+  ];
+  const st = $('car-stats');
+  st.style.setProperty('--cls', cls.color);
+  st.innerHTML = rows.map(([k, val, f]) => `<div class="stat"><span>${k}</span><em>${val}</em><i style="--k:${clamp01(f).toFixed(3)}"></i></div>`).join('');
+}
+function chooseCar(id) {
+  if (!CARS[id] || id === carId) return;
+  carId = id;
+  store.set('car', id);
+  setVehicle(sim, id);
+  mountCar();
+  carView.setDay(isDay(), isDay() ? dayEnv : env);
+  cam.setCar(carSpec(id), car.T);
+  hud.setCar(car.T);
+  audio.setCar(carSpec(id).sound);
+  fx.clear();
+  syncPose();
+  cam.snap();
+  renderGarage();
+}
+renderGarage();
 
 function renderModes() {
   const box = $('modes');
@@ -667,10 +736,13 @@ function draw(dt) {
     // slow orbit round the car on the menu (closer in the garage)
     const t = performance.now() / 1000;
     const garage = game.menuTab === 'garage';
-    menuCam.d += ((garage ? 6.2 : 8.6) - menuCam.d) * Math.min(1, dt * 2.5);
-    menuCam.y += ((garage ? 1.5 : 2.6) - menuCam.y) * Math.min(1, dt * 2.5);
+    // (a bigger vehicle: the camera backs off and rises with its size)
+    const big = Math.max(1, car.T.halfL / 2.2);
+    const tall = Math.max(1, (carSpec(carId).cam?.height ?? 2.35) / 2.35);
+    menuCam.d += ((garage ? 6.2 : 8.6) * big - menuCam.d) * Math.min(1, dt * 2.5);
+    menuCam.y += ((garage ? 1.5 : 2.6) * tall - menuCam.y) * Math.min(1, dt * 2.5);
     camera.position.set(pose.x + Math.sin(t * 0.15) * menuCam.d, menuCam.y, pose.z + Math.cos(t * 0.15) * menuCam.d);
-    camera.lookAt(pose.x, 0.7, pose.z);
+    camera.lookAt(pose.x, 0.7 * tall, pose.z);
   } else cam.update(car, pose, dt);
   // on wide screens the menu sits on the left, so shift the picture right
   const shift = onMenu && innerWidth > 760 ? Math.round(-innerWidth * 0.17) : 0;
@@ -812,6 +884,10 @@ if (TEST) {
     },
     game,
     start: () => startDrive(),
+    vehicle: (id) => chooseCar(id),
+    get carView() {
+      return carView;
+    },
     tp(x, z, h = 0) {
       Object.assign(car, { x, z, h, vx: 0, vz: 0, w: 0 });
       syncPose();

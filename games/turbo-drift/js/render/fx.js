@@ -152,17 +152,27 @@ export function createFx(scene, startQuality = 'medium') {
     }
   }
   // the 4 contact patches (car local: x = left, z = forward)
-  const WHEELS = [
-    [T.halfW - 0.16, -T.b, true],
-    [-(T.halfW - 0.16), -T.b, true],
-    [T.halfW - 0.16, T.a, false],
-    [-(T.halfW - 0.16), T.a, false],
-  ];
+  // (from the vehicle being driven: rebuilt when you swap cars)
+  let WHEELS = [];
+  let wheelsFor = null;
+  const fitWheels = (V) => {
+    if (V === wheelsFor) return;
+    wheelsFor = V;
+    const x = V.halfW - (V.wheelR > 0.42 ? 0.23 : 0.16);
+    WHEELS = [
+      [x, -V.b, true],
+      [-x, -V.b, true],
+      [x, V.a, false],
+      [-x, V.a, false],
+    ];
+  };
+  fitWheels(T);
   const last = WHEELS.map(() => ({ on: false, x: 0, z: 0 }));
   let smokeAcc = 0;
   let sprayAcc = 0;
 
   function update(c, pose, dt, contact) {
+    fitWheels(c.T || T);
     const sh = Math.sin(pose.h);
     const chh = Math.cos(pose.h);
     // local (lx = left, lz = forward) → world

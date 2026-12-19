@@ -7,6 +7,10 @@
 //  • tyres: filtered noise that screeches louder the more you slide
 //  • scraping (noise) and hits (thumps) against walls, cone knocks
 //  • little chimes for drift bank / combo / fail
+//  • every vehicle sounds like itself (setCar(sound)): cylinder count
+//    (firing pitch), tone (filter), turbo whistle, diesel clatter, and
+//    jet cars swap the engine for a turbine whine + roar + afterburner
+//  • horn (H): a beep, or a truck's air horn
 // =============================================================
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -18,6 +22,11 @@ export function createAudio() {
   let eng = null;
   let lastThrottle = 0;
   let blowT = 0;
+  // the vehicle's sound (CARS[id].sound): cyl = firings per turn (cylinders / 2), tone = brightness,
+  // turbo = whistle loudness, diesel = clatter + air brakes, jet = turbine pitch (no piston engine)
+  let snd = { cyl: 2, tone: 1, turbo: 1 };
+  let airT = 0;
+  let lastSpeed = 0;
 
   function noiseBuffer(secs = 2) {
     const b = ctx.createBuffer(1, ctx.sampleRate * secs, ctx.sampleRate);
@@ -114,7 +123,31 @@ export function createAudio() {
     const scg = ctx.createGain();
     scg.gain.value = 0;
     sc.connect(scf).connect(scg).connect(master);
-    eng = { filt, g, o1, o2, o3, tw, twg, sqg, bp1, bp2, scg };
+    // jet turbine: a whine (two detuned sines), a roar (band-passed noise) and the afterburner (low rumble)
+    const jw1 = ctx.createOscillator();
+    const jw2 = ctx.createOscillator();
+    jw1.type = jw2.type = 'sine';
+    const jwg = ctx.createGain();
+    jwg.gain.value = 0;
+    jw1.connect(jwg);
+    jw2.connect(jwg);
+    jwg.connect(master);
+    jw1.start();
+    jw2.start();
+    const jr = ctx.createBiquadFilter();
+    jr.type = 'bandpass';
+    jr.Q.value = 0.8;
+    const jrg = ctx.createGain();
+    jrg.gain.value = 0;
+    loopNoise().connect(jr).connect(jrg).connect(master);
+    const jb = ctx.createBiquadFilter();
+    jb.type = 'lowpass';
+    jb.frequency.value = 260;
+    const jbg = ctx.createGain();
+    jbg.gain.value = 0;
+    loopNoise().connect(jb).connect(jbg).connect(master);
+    eng = { filt, g, g2, o1, o2, o3, tw, twg, sqg, bp1, bp2, scg, jw1, jw2, jwg, jr, jrg, jbg };
+    setCar(snd);
 
     // ---- rain: a hiss (drops) + a soft roar (on roofs and cars) ----
     const r1 = ctx.createBiquadFilter();
@@ -142,27 +175,66 @@ export function createAudio() {
     setRain(rainK);
   }
 
+  function setCar(sound) {
+    snd = { cyl: 2, tone: 1, turbo: 1, ...sound };
+    if (!eng) return;
+    const t = ctx.currentTime;
+    // (diesel: more of the square wave = a rough clatter)
+    eng.g2.gain.setTargetAtTime(snd.diesel ? 0.7 : 0.35, t, 0.05);
+    if (snd.jet) {
+      eng.g.gain.setTargetAtTime(0, t, 0.05);
+      eng.twg.gain.setTargetAtTime(0, t, 0.05);
+    } else {
+      eng.jwg.gain.setTargetAtTime(0, t, 0.05);
+      eng.jrg.gain.setTargetAtTime(0, t, 0.05);
+      eng.jbg.gain.setTargetAtTime(0, t, 0.05);
+    }
+  }
+
   function update(c, dt, scrape = 0) {
     if (!ctx || !eng) return;
     const t = ctx.currentTime;
     const k = 0.06;
-    const f = c.rpm / 30; // 4 cylinders: 2 bangs per turn
-    eng.o1.frequency.setTargetAtTime(f, t, 0.02);
-    eng.o2.frequency.setTargetAtTime(f * 0.5, t, 0.02);
-    eng.o3.frequency.setTargetAtTime(f * 0.5, t, 0.02);
-    eng.filt.frequency.setTargetAtTime(250 + c.throttle * 1500 + c.rpm * 0.18, t, k);
-    eng.g.gain.setTargetAtTime(0.06 + c.throttle * 0.09 + (c.rpm / 8000) * 0.05, t, k);
-    // turbo spools with throttle × rpm
-    const boost = clamp(c.throttle * ((c.rpm - 2500) / 5000), 0, 1);
-    eng.tw.frequency.setTargetAtTime(1800 + c.rpm * 0.35, t, 0.1);
-    eng.twg.gain.setTargetAtTime(boost * 0.012, t, 0.25);
-    // blow-off when lifting at high rpm
-    blowT -= dt;
-    if (lastThrottle > 0.7 && c.throttle < 0.2 && c.rpm > 4200 && blowT <= 0) {
-      blowOff();
-      blowT = 0.8;
+    if (snd.jet) {
+      // turbine: the whine climbs with the spool, the roar opens up, the afterburner rumbles
+      const sp = c.spool || 0;
+      const bn = c.burn || 0;
+      const p = snd.jet;
+      eng.jw1.frequency.setTargetAtTime((900 + sp * 3200) * p, t, 0.08);
+      eng.jw2.frequency.setTargetAtTime((900 + sp * 3200) * p * 1.012 + 3, t, 0.08);
+      eng.jwg.gain.setTargetAtTime(0.006 + sp * 0.016, t, 0.1);
+      eng.jr.frequency.setTargetAtTime((260 + sp * 900) * Math.sqrt(p), t, 0.1);
+      eng.jrg.gain.setTargetAtTime(0.03 + sp * 0.16 + bn * 0.06, t, 0.1);
+      eng.jbg.gain.setTargetAtTime(bn * 0.55, t, 0.12);
+      if (bn > 0.5 && lastThrottle < 0.9 && c.throttle > 0.9) burst({ freq: 180, q: 0.7, gain: 0.35, len: 0.5 }); // the burner lighting: whump
+    } else {
+      // pistons: the firing pitch = rpm / 60 × firings per turn
+      const f = (c.rpm / 60) * snd.cyl;
+      eng.o1.frequency.setTargetAtTime(f, t, 0.02);
+      eng.o2.frequency.setTargetAtTime(f * 0.5, t, 0.02);
+      eng.o3.frequency.setTargetAtTime(f * 0.5, t, 0.02);
+      const rk = c.rpm / Math.max(1, c.T?.redline || 7800); // how far up the rev range
+      eng.filt.frequency.setTargetAtTime((250 + c.throttle * 1500 + rk * 1400) * snd.tone, t, k);
+      eng.g.gain.setTargetAtTime(0.06 + c.throttle * 0.09 + rk * 0.05, t, k);
+      // turbo spools with throttle × rpm
+      const boost = clamp(c.throttle * ((rk - 0.32) / 0.64), 0, 1) * snd.turbo;
+      eng.tw.frequency.setTargetAtTime((1800 + rk * 2700) * (snd.diesel ? 0.6 : 1), t, 0.1);
+      eng.twg.gain.setTargetAtTime(boost * 0.012, t, 0.25);
+      // blow-off when lifting high in the revs
+      blowT -= dt;
+      if (snd.turbo > 0 && lastThrottle > 0.7 && c.throttle < 0.2 && rk > 0.55 && blowT <= 0) {
+        blowOff();
+        blowT = 0.8;
+      }
+      // a big truck's air brakes: a hiss as you brake to a stop
+      airT -= dt;
+      if (snd.diesel && c.brake > 0.3 && c.speed < 0.6 && lastSpeed >= 0.6 && airT <= 0) {
+        burst({ freq: 3000, q: 0.5, type: 'highpass', gain: 0.09, len: 0.7 });
+        airT = 3;
+      }
     }
     lastThrottle = c.throttle;
+    lastSpeed = c.speed;
     // tyres
     const slip = Math.max(c.slipR, c.slipF * 0.8);
     const sk = clamp((slip - 3.5) / 10, 0, 1) * clamp(c.speed / 6, 0, 1);
@@ -249,6 +321,15 @@ export function createAudio() {
     transition() {
       tone(900, 0.1, 0.07, 'triangle', 0, 1.5);
     },
+    // the horn: a car's two-tone beep, or a truck's air horn
+    horn(big) {
+      if (big) {
+        for (const f of [146, 185, 220]) tone(f, 1.1, 0.07, 'sawtooth');
+      } else {
+        tone(420, 0.32, 0.08, 'square');
+        tone(530, 0.32, 0.06, 'square');
+      }
+    },
     count(go) {
       tone(go ? 1046 : 523, go ? 0.4 : 0.18, 0.12, 'square');
     },
@@ -266,7 +347,10 @@ export function createAudio() {
     eng.sqg.gain.setTargetAtTime(0, t, 0.05);
     eng.scg.gain.setTargetAtTime(0, t, 0.05);
     eng.twg.gain.setTargetAtTime(0, t, 0.05);
+    eng.jwg.gain.setTargetAtTime(0, t, 0.05);
+    eng.jrg.gain.setTargetAtTime(0, t, 0.05);
+    eng.jbg.gain.setTargetAtTime(0, t, 0.05);
     rain?.wg.gain.setTargetAtTime(0, t, 0.1);
   }
-  return { start, update, sfx, setOn, quiet, setRain, thunder };
+  return { start, update, sfx, setOn, quiet, setRain, thunder, setCar };
 }

@@ -38,14 +38,22 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - **SD3 — Everything matches:** no rain, no puddles, no thunder, no rain hiss on the tyres; street lamps, headlights, light beams and the hologram koi are off; light grey tyre smoke and steam; a film-like tone curve (ACES) for daylight; HUD labels get a dark backing so they stay readable.
 - Bonus fix: the night mirror pass was reading its own picture while drawing it (the GPU silently skipped those draws), so wet roads now reflect the whole street.
 
+## Done (8 vehicles)
+- **MV1 — Every vehicle drives its own way (`js/core/cars.js`):** Pip (small front-drive hatch), Aurora GT + Vandal V8 (rear-drive supercars), Zenith X (all-wheel-drive hypercar with torque vectoring + downforce), Brute 4x4 (lifted pickup), Titan Hauler (8-tonne diesel truck), Hornet + Comet (jet cars: turbine thrust that spools up, an afterburner, no wheelspin). Each one = its own `TUNING` (size, weight, spin weight, tyres, engine curve, gears, brakes, drag, downforce, drivetrain split).
+- **MV2 — Polished feel per vehicle:** the drive test + feel lab run for EVERY vehicle (arcade + sim). Arcade helps front / all-wheel / jet cars hold and switch slides like a rear-drive car would; trucks and jets need a committed flick (that's their character). Sim stays real physics: only cars that can really power-drift are expected to.
+- **MV3 — Per-vehicle everything:** chase camera (distance / height / how fast the view widens), engine sound (cylinders, tone, turbo, diesel clatter + air brakes, jet whine + roar + afterburner whump), rev dial (its own rev range; a jet shows thrust % and J / AB), body lean (tall = more), skid marks, a horn on **H** (trucks: air horn).
+- **MV4 — Garage picker:** the 8 vehicles with class colours, stat bars measured from the real physics (top speed, 0–100, braking, weight, grip, drift), blurb + drivetrain. Quick low-poly models for the 7 new vehicles (`render/vehicles.js`), jet flames that grow with the throttle.
+
 ## Next ideas (pick any; each is mostly a new table entry or a new file)
+- **Detailed models:** replace each low-poly body in `render/vehicles.js` with a proper one like the Aurora's (the wheels, lights, flames and glow are shared, so only the body changes).
+- **Garage extras:** a turntable view, per-vehicle paint memory, upgrades (engine / tyres / weight) that tweak the vehicle's `T`.
+- **More vehicles:** a new entry in `CARS` (+ a builder in `vehicles.js`, + `TARGETS` in `drivetest.mjs`).
 - **More times of day:** sunset / golden hour (a warmer, lower `SUN_DIR` + sky colours in `LOOK`), or a slow day–night cycle.
 - **Handling extras:** saved custom setups with names, a steering sensitivity slider for sticks / wheels, and separate bests for Sim runs.
 - **Time Trial + ghost:** a new entry in `MODES`, checkpoints in `track.js`, and a recorded ghost car (save inputs at 120 Hz and replay them through `stepCar`).
 - **Drift zones:** marked areas that score ×2, with a judge line to follow (like a drift competition).
 - **Cone challenges:** knock-out or avoid courses in the Drift Lot.
 - **AI races:** bots driving with the same `stepCar` (the `lapBot` in `drivetest.mjs` is a start).
-- **More cars:** each car is a `TUNING` copy (mass, grip, power) plus a model in `render/car.js`. Add a garage menu and paint colours (`setPaint`).
 - **Manual gearbox:** gear up / down keys and a clutch-kick for drift starts.
 - **More map:** hills or ramps, a mountain-road district, and a proper waterfront. A new district is just a `DISTRICTS` profile + letters in `DISTRICT_MAP`.
 - **Online leaderboards:** later, maybe.

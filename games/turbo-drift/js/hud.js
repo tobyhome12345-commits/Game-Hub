@@ -12,23 +12,29 @@ import { DISTRICTS } from './core/track.js';
 
 const $ = (id) => document.getElementById(id);
 const ARC = 75; // the arc's share of the circle (270°)
-const MAX_RPM = 9000;
 
-function buildGauge(box) {
+// the rev gauge for one vehicle (V = its tuning): the scale runs to the next 1,000 past its redline;
+// a jet car's dial shows turbine thrust in % instead (the red zone = afterburner)
+function buildGauge(box, V) {
+  const jet = !!V.jet;
+  const MAX_RPM = jet ? V.redline : Math.max(3000, Math.ceil((V.redline + 400) / 1000) * 1000);
+  const STEP_R = jet ? V.redline / 10 : 1000;
+  const redAt = jet ? V.idle + (V.redline - V.idle) * 0.92 : V.redline - 500;
   const ticks = [];
-  for (let r = 0; r <= MAX_RPM; r += 1000) {
+  for (let i = 0; i * STEP_R <= MAX_RPM + 1; i++) {
+    const r = i * STEP_R;
     const a = ((135 + (r / MAX_RPM) * 270) * Math.PI) / 180;
     const c = Math.cos(a);
     const s = Math.sin(a);
-    const red = r >= TUNING.redline - 500;
+    const red = r >= redAt - 1;
     ticks.push(`<line x1="${100 + c * 72}" y1="${100 + s * 72}" x2="${100 + c * 79}" y2="${100 + s * 79}" class="tick${red ? ' red' : ''}"/>`);
-    ticks.push(`<text x="${100 + c * 61}" y="${100 + s * 61}" class="tick-n${red ? ' red' : ''}">${r / 1000}</text>`);
-    if (r < MAX_RPM) {
-      const a2 = ((135 + ((r + 500) / MAX_RPM) * 270) * Math.PI) / 180;
+    ticks.push(`<text x="${100 + c * 61}" y="${100 + s * 61}" class="tick-n${red ? ' red' : ''}">${jet ? (i % 2 ? '' : i * 10) : r / 1000}</text>`);
+    if (r < MAX_RPM - 1) {
+      const a2 = ((135 + ((r + STEP_R / 2) / MAX_RPM) * 270) * Math.PI) / 180;
       ticks.push(`<line x1="${100 + Math.cos(a2) * 75}" y1="${100 + Math.sin(a2) * 75}" x2="${100 + Math.cos(a2) * 79}" y2="${100 + Math.sin(a2) * 79}" class="tick small"/>`);
     }
   }
-  const red0 = ((TUNING.redline - 500) / MAX_RPM) * ARC;
+  const red0 = (redAt / MAX_RPM) * ARC;
   box.innerHTML = `
     <svg viewBox="0 0 200 200" aria-hidden="true">
       <defs>
@@ -45,11 +51,12 @@ function buildGauge(box) {
       <div class="g-speed" id="speed">0</div>
       <div class="g-unit" id="unit">KM/H</div>
     </div>
-    <div class="g-gear"><small>GEAR</small><b id="gear">1</b></div>`;
+    <div class="g-gear"><small>${jet ? 'JET' : 'GEAR'}</small><b id="gear">1</b></div>`;
+  return MAX_RPM;
 }
 
-export function createHud() {
-  buildGauge($('gauge'));
+export function createHud(V = TUNING) {
+  let maxRpm = buildGauge($('gauge'), V);
   const el = {
     speed: $('speed'),
     unit: $('unit'),
@@ -79,6 +86,20 @@ export function createHud() {
   let lastGear = '';
   let lastRpm = -1;
   let units = 'kmh';
+  let veh = V;
+  // a different vehicle: rebuild the dial for its rev range (or turbine)
+  function setCar(T) {
+    veh = T;
+    maxRpm = buildGauge(el.gauge, T);
+    el.speed = $('speed');
+    el.unit = $('unit');
+    el.gear = $('gear');
+    el.rpm = $('g-fill');
+    lastSpeed = -1;
+    lastGear = '';
+    lastRpm = -1;
+    setUnits(units);
+  }
   function setUnits(u) {
     units = u;
     el.unit.textContent = u === 'mph' ? 'MPH' : 'KM/H';
@@ -90,17 +111,18 @@ export function createHud() {
       el.speed.textContent = v;
       lastSpeed = v;
     }
-    const g = c.rev ? 'R' : String(c.gear + 1);
+    // (a jet car: J, AB with the afterburner lit)
+    const g = c.rev ? 'R' : veh.jet ? (c.burn > 0.5 ? 'AB' : 'J') : String(c.gear + 1);
     if (g !== lastGear) {
       el.gear.textContent = g;
       lastGear = g;
     }
-    const k = Math.min(1, Math.max(0, c.rpm / MAX_RPM));
+    const k = Math.min(1, Math.max(0, c.rpm / maxRpm));
     const q = Math.round(k * 400);
     if (q !== lastRpm) {
       lastRpm = q;
       el.rpm.setAttribute('stroke-dasharray', `${((q / 400) * ARC).toFixed(2)} 100`);
-      el.gauge.classList.toggle('redline', c.rpm > TUNING.shiftUp - 200);
+      el.gauge.classList.toggle('redline', veh.jet ? c.burn > 0.5 : c.rpm > veh.shiftUp - 200);
     }
   }
   // where am I (district colour + street)
@@ -143,7 +165,7 @@ export function createHud() {
       acc = 0;
     }
   }
-  return { el, dash, where, popup, fps, setUnits };
+  return { el, dash, where, popup, fps, setUnits, setCar };
 }
 
 export const fmtPts = (n) => Math.round(n).toLocaleString('en-US');

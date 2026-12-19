@@ -16,6 +16,9 @@
 //    contact shadow and the underglow
 //  Front wheels steer, all wheels spin, the body rolls / pitches with
 //  the weight shift, the tail bar flares when braking.
+//  Every other vehicle (opts.car) gets a quick low-poly body from
+//  vehicles.js on the same wheels / lights / glow / shadow; jet cars
+//  add nozzle flames driven by the turbine spool + afterburner.
 // =============================================================
 
 import {
@@ -25,6 +28,7 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TUNING } from '../core/car.js';
+import { buildLowPoly, hasLowPoly } from './vehicles.js';
 
 const T = TUNING;
 
@@ -261,6 +265,9 @@ function archLiner(az, x0, x1) {
 
 export function createCarView(env, opts = {}) {
   const U = opts.U || null;
+  const id = opts.car || 'aurora';
+  const CT = opts.T || TUNING; // this vehicle's size / wheels
+  const low = id !== 'aurora' && hasLowPoly(id);
   const root = new Group(); // placed at the car's position + heading
   const body = new Group(); // rolls / pitches
   root.add(body);
@@ -324,6 +331,28 @@ export function createCarView(env, opts = {}) {
     return out;
   };
 
+  // lights (unlit + bright: bloom and the glow sprites make them shine)
+  const lampMat = new MeshBasicMaterial({ vertexColors: true });
+  const tailMat = new MeshBasicMaterial({ color: new Color('#ff1e3c') });
+  const revMat = new MeshBasicMaterial({ color: new Color('#ffffff').multiplyScalar(0.15) });
+  let heads = [];
+  let tails = []; // [x, y, z] of each tail flare
+  let nozzles = [];
+  if (low) {
+    const L = buildLowPoly(id, { put, paint: paintMat, glass: glassMat, chrome: chromeMat, trim: trimMat, lamp: lampMat });
+    const HEADC = new Color('#eef6ff').multiplyScalar(2.4);
+    for (const [x, y, z] of L.heads) {
+      put(new BoxGeometry(0.3, 0.1, 0.03), lampMat, x, y, z, 0, 0, 0, HEADC);
+      heads.push([x, y, z + 0.04]);
+    }
+    for (const [x, y, z, w] of L.tails) {
+      put(new BoxGeometry(w, 0.06, 0.03), tailMat, x, y, z);
+      tails.push([x, y, z - 0.06]);
+    }
+    for (const [x, y, z] of L.revs) put(new BoxGeometry(0.12, 0.04, 0.03), revMat, x, y, z);
+    nozzles = L.nozzles || [];
+    bake(body);
+  } else {
   // ---- body + cabin ----
   const [bodyGeo, capGeo] = buildBody();
   put(bodyGeo, paintMat);
@@ -361,11 +390,9 @@ export function createCarView(env, opts = {}) {
     put(new BoxGeometry(0.04, 0.24, 0.12), trimMat, sx * 0.45, 1.0, -1.95, 0, 0, 0, CARBON); // posts
   }
 
-  // ---- lights (unlit + bright: bloom and the glow sprites make them shine) ----
-  const lampMat = new MeshBasicMaterial({ vertexColors: true });
+  // ---- lights ----
   const HEAD = new Color('#eef6ff').multiplyScalar(2.4);
   const DRL = new Color('#cfe8ff').multiplyScalar(1.8);
-  const heads = [];
   for (const sx of [-1, 1]) {
     const hx = sx * 0.6;
     const hz = 2.06;
@@ -376,17 +403,18 @@ export function createCarView(env, opts = {}) {
     heads.push([hx, hy, hz + 0.1]);
   }
   // full-width tail-light bar + reverse lights
-  const tailMat = new MeshBasicMaterial({ color: new Color('#ff1e3c') });
   const tailZ = -2.285;
   put(new BoxGeometry(1.5, 0.035, 0.02), tailMat, 0, 0.74, tailZ);
   for (const sx of [-1, 1]) put(new BoxGeometry(0.02, 0.035, 0.12), tailMat, sx * 0.77, 0.74, -2.23, 0, sx * 0.5, 0);
-  const revMat = new MeshBasicMaterial({ color: new Color('#ffffff').multiplyScalar(0.15) });
   for (const sx of [-0.45, 0.45]) put(new BoxGeometry(0.12, 0.03, 0.02), revMat, sx, 0.4, -2.275);
   put(new BoxGeometry(0.36, 0.1, 0.012), trimMat, 0, 0.5, -2.29, 0, 0, 0, PLASTIC); // plate recess
   bake(body);
+  tails = [-0.5, 0, 0.5].map((x) => [x, 0.74, tailZ - 0.06]);
+  }
 
   // ---- wheels: 3 meshes each (tyre, rim, brake) ----
-  const R = T.wheelR;
+  const R = CT.wheelR;
+  const wideK = R > 0.42 ? 1.45 : 1; // (truck tyres: wider)
   const tyrePts = [];
   for (let k = 0; k <= 12; k++) {
     const a = -Math.PI / 2 + (k / 12) * Math.PI;
@@ -421,10 +449,11 @@ export function createCarView(env, opts = {}) {
     wheelGeo[sx] = { spinG, brakeG };
   }
   const wheels = [];
-  for (const [z, front] of [[T.a, true], [-T.b, false]]) {
+  for (const [z, front] of [[CT.a, true], [-CT.b, false]]) {
     for (const sx of [-1, 1]) {
       const pivot = new Group(); // steers
-      pivot.position.set(sx * (T.halfW - 0.16), R, z);
+      pivot.position.set(sx * (CT.halfW - 0.16 * wideK), R, z);
+      pivot.scale.x = wideK;
       const spin = new Group(); // rolls
       for (const [mat, g] of wheelGeo[sx].spinG) spin.add(new Mesh(g, mat));
       pivot.add(new Mesh(wheelGeo[sx].brakeG, brakeMat));
@@ -436,13 +465,13 @@ export function createCarView(env, opts = {}) {
 
   // ---- ground: soft contact shadow + underglow ----
   const glowTex = glowTexture();
-  const shadow = new Mesh(new PlaneGeometry(5.4, 3.0), new MeshBasicMaterial({ map: glowTex, color: '#000000', transparent: true, opacity: 0.75, depthWrite: false }));
+  const shadow = new Mesh(new PlaneGeometry(CT.halfW * 3.1, CT.halfL * 2.5), new MeshBasicMaterial({ map: glowTex, color: '#000000', transparent: true, opacity: 0.75, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.022;
   shadow.renderOrder = 1;
   root.add(shadow);
   const accent = new Color(opts.accent || '#22e5ff');
-  const under = new Mesh(new PlaneGeometry(4.6, 2.6), new MeshBasicMaterial({ map: glowTex, color: accent.clone().multiplyScalar(0.55), transparent: true, blending: AdditiveBlending, depthWrite: false }));
+  const under = new Mesh(new PlaneGeometry(CT.halfW * 2.8, CT.halfL * 2.2), new MeshBasicMaterial({ map: glowTex, color: accent.clone().multiplyScalar(0.55), transparent: true, blending: AdditiveBlending, depthWrite: false }));
   under.rotation.x = -Math.PI / 2;
   under.position.y = 0.03;
   under.renderOrder = 2;
@@ -461,10 +490,29 @@ export function createCarView(env, opts = {}) {
     f.position.set(x, y, z + 0.05);
     return f;
   });
-  const tailFlares = [-0.5, 0, 0.5].map((x) => {
+  const tailFlares = tails.map(([x, y, z]) => {
     const f = flare('#ff2040', 0.7);
-    f.position.set(x, 0.74, tailZ - 0.06);
+    f.position.set(x, y, z);
     return f;
+  });
+
+  // ---- jet flames: an orange outer cone + a hot blue-white core per nozzle ----
+  const flameMats = [];
+  const flames = nozzles.map(([x, y, z, r]) => {
+    const g = new Group();
+    g.position.set(x, y, z);
+    for (const [hex, rk] of [['#ff7a2a', 1], ['#bfe2ff', 0.55]]) {
+      const geo = new CylinderGeometry(r * rk * 0.2, r * rk, 1, 14, 1, true).rotateX(-Math.PI / 2).translate(0, 0, -0.5);
+      const m = new MeshBasicMaterial({ color: new Color(hex), transparent: true, opacity: 0, blending: AdditiveBlending, depthWrite: false, side: DoubleSide });
+      flameMats.push(m);
+      const mesh = new Mesh(geo, m);
+      mesh.renderOrder = 5;
+      g.add(mesh);
+    }
+    body.add(g);
+    const f = flare('#ff9a50', r * 3);
+    f.position.set(x, y, z - 0.1);
+    return { g, f };
   });
 
   // ---- headlight beams (show up in rain / haze) ----
@@ -507,6 +555,7 @@ export function createCarView(env, opts = {}) {
   });
 
   let pulse = 0;
+  const leanK = Math.min(2.2, CT.cgH / TUNING.cgH);
   let dayK = 1; // 1 = night; by day the glows (underglow, flares) are much fainter
   // c = car state (physics), pose = { x, z, h } drawn position, dt = frame time
   function update(c, pose, dt) {
@@ -514,8 +563,9 @@ export function createCarView(env, opts = {}) {
     root.position.z = pose.z;
     root.rotation.y = pose.h;
     // body roll / pitch from the (filtered) accelerations
-    const pitch = Math.max(-0.05, Math.min(0.05, -c.ax * 0.005));
-    const roll = Math.max(-0.06, Math.min(0.06, -c.ay * 0.0055));
+    // (a tall vehicle leans more: scaled by how high its centre of mass sits)
+    const pitch = Math.max(-0.05, Math.min(0.05, -c.ax * 0.005 * leanK));
+    const roll = Math.max(-0.06 * leanK, Math.min(0.06 * leanK, -c.ay * 0.0055 * leanK));
     body.rotation.set(pitch, 0, roll);
     body.position.y = Math.min(0.025, Math.abs(c.ay) * 0.0018);
     for (const w of wheels) {
@@ -530,6 +580,20 @@ export function createCarView(env, opts = {}) {
       f.scale.setScalar(braking ? 1.05 : 0.6);
     }
     pulse += dt;
+    // jet flames: grow with the turbine spool, roar long + blue with the afterburner
+    for (let i = 0; i < flames.length; i++) {
+      const sp = c.spool || 0;
+      const bn = c.burn || 0;
+      const flick = 0.9 + Math.sin(pulse * 61 + i * 2) * 0.06 + Math.sin(pulse * 37 + i) * 0.05;
+      const len = (0.2 + sp * 0.7 + bn * 1.5) * flick;
+      flames[i].g.scale.set(1 + bn * 0.15, 1 + bn * 0.15, len);
+      flames[i].f.material.opacity = Math.min(0.55, 0.06 + sp * 0.2 + bn * 0.3) * (dayK < 1 ? 0.6 : 1);
+      flames[i].f.scale.setScalar(nozzles[i][3] * (1.6 + sp * 0.8 + bn * 1.2));
+    }
+    // (outer cone, then core: kept dim — they're additive and bloom makes them glow)
+    const sp = c.spool || 0;
+    const bn = c.burn || 0;
+    for (let i = 0; i < flameMats.length; i++) flameMats[i].opacity = i % 2 ? 0.12 + sp * 0.2 + bn * 0.25 : 0.05 + sp * 0.12 + bn * 0.18;
     under.material.opacity = (0.7 + Math.sin(pulse * 3) * 0.1 + Math.min(0.25, c.speed * 0.005)) * dayK;
   }
   function setPaint(hex) {
@@ -563,8 +627,20 @@ export function createCarView(env, opts = {}) {
   // the parts that cast a sun shadow (no glow sprites, beams or ground decals)
   const casters = [];
   root.traverse((o) => {
-    if (o.isMesh && o !== shadow && o !== under && !beams.includes(o)) casters.push(o);
+    if (o.isMesh && o !== shadow && o !== under && !beams.includes(o) && !flameMats.includes(o.material)) casters.push(o);
   });
+  // free everything (swapping vehicles in the garage)
+  function dispose() {
+    root.removeFromParent();
+    const mats = new Set();
+    root.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) for (const m of [].concat(o.material)) mats.add(m);
+    });
+    for (const m of mats) m.dispose();
+    glowTex.dispose();
+  }
 
-  return { root, body, update, paintMat, setPaint, setGlow, setLights, setDay, setShade, casters, beams, flares: [...headFlares, ...tailFlares] };
+  const flameParts = flames.flatMap((f) => [f.f, ...f.g.children]);
+  return { root, body, update, paintMat, setPaint, setGlow, setLights, setDay, setShade, casters, beams, flares: [...headFlares, ...tailFlares, ...flameParts], dispose };
 }

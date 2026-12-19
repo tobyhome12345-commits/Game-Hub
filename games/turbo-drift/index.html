@@ -115,7 +115,11 @@
             <p class="tip">Tip: tap the handbrake going into a corner, then steer and feather the gas to hold the slide.</p>
           </section>
           <section class="tab" data-tab="garage" hidden>
-            <div class="car-name"><small>YOUR CAR</small><b>AURORA GT</b><span>Rear-wheel drive · 6-speed · 224 km/h</span></div>
+            <div class="set-title">Vehicle</div>
+            <div class="cars" id="cars"></div>
+            <div class="car-name"><small id="car-class">SUPERCAR</small><b id="car-title">AURORA GT</b><span id="car-drive">Rear-wheel drive · 6-speed</span></div>
+            <p class="car-blurb" id="car-blurb"></p>
+            <div class="stats" id="car-stats"></div>
             <div class="set-title">Paint</div>
             <div class="swatches" id="paints"></div>
             <div class="set-title">Underglow</div>
@@ -135,6 +139,7 @@
               <div><kbd class="wide">Space</kbd><span>Handbrake — kick the tail out!</span></div>
               <div><kbd>Tab</kbd><span>City map + waypoints</span></div>
               <div><kbd>N</kbd><span>Neon night ⇄ sunny day</span></div>
+              <div><kbd>H</kbd><span>Horn</span></div>
               <div><kbd>R</kbd><span>Back on the road</span></div>
               <div><kbd>Esc</kbd><span>Pause</span><kbd>M</kbd><span>Sound on / off</span></div>
               <div class="pad-line"><span>🎮 Gamepad works too: triggers = gas / brake, A = handbrake, Start = pause.</span></div>
@@ -148,7 +153,7 @@
         </div>
       </div>
       <div class="showcase" id="showcase">
-        <small>AURORA GT</small>
+        <small id="showcase-car">AURORA GT</small>
         <b id="showcase-paint">Pearl White</b>
       </div>
     </div>

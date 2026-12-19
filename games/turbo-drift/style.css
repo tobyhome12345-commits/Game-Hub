@@ -1039,6 +1039,100 @@ body.touch-mode .obj-stats b {
   box-shadow: 0 0 14px rgba(34, 229, 255, 0.3);
 }
 
+/* vehicle picker + stat bars */
+.cars {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.car-btn {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.03);
+  padding: 7px 6px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  color: var(--muted);
+  border-top: 3px solid var(--cls, var(--cyan));
+  text-align: left;
+  min-width: 0;
+}
+.car-btn b {
+  font-family: var(--num);
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.car-btn small {
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: var(--cls, var(--muted));
+}
+.car-btn:hover {
+  border-color: var(--line-hi);
+  border-top-color: var(--cls, var(--cyan));
+}
+.car-btn.on {
+  border-color: var(--cls, var(--cyan));
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--cls, var(--cyan)) 35%, transparent);
+}
+.car-blurb {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 16px;
+  margin-bottom: 6px;
+}
+.stat {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--dim);
+}
+.stat em {
+  font-style: normal;
+  font-family: var(--num);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  color: var(--text);
+}
+.stat i {
+  grid-column: 1 / -1;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.stat i::after {
+  content: '';
+  display: block;
+  height: 100%;
+  width: calc(var(--k) * 100%);
+  background: linear-gradient(90deg, var(--cls, var(--cyan)), #fff);
+  border-radius: 3px;
+  transition: width 0.25s;
+}
+@media (max-width: 560px) {
+  .cars {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
 /* controls list */
 .controls {
   display: grid;

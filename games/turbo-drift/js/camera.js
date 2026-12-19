@@ -35,6 +35,8 @@ export function createChaseCam(camera, track) {
   const pos = new Vector3();
   const look = new Vector3();
   let first = true;
+  // this vehicle's camera (setCar): a truck sits further back and higher, a jet car's view widens later
+  const fit = { dist: CAM.dist, height: CAM.height, lookUp: CAM.lookUp, fovSpeed: CAM.fovSpeed };
   const BLOCKS = new Set(['bldg', 'block', 'tower', 'wall', 'container', 'crane', 'site', 'mast', 'silo', 'arena', 'stall']);
 
   // how far along the ray from the car (x, z) toward the camera is clear (2D, buildings only)
@@ -96,17 +98,17 @@ export function createChaseCam(camera, track) {
     yaw += yawV * h;
     const fx = Math.sin(yaw);
     const fz = Math.cos(yaw);
-    const sp = clamp(c.speed / CAM.fovSpeed, 0, 1);
-    const want = CAM.dist + sp * 1.4;
+    const sp = clamp(c.speed / fit.fovSpeed, 0, 1);
+    const want = fit.dist + sp * 1.4;
     const clear = clearDist(pose.x, pose.z, -fx, -fz, want + 0.5) - 0.5;
     const target = clamp(clear, 2.2, want);
     dist += (target - dist) * Math.min(1, (target < dist ? 14 : 3) * dt);
-    pos.set(pose.x - fx * dist, CAM.height + sp * 0.3 + (want - dist) * 0.15, pose.z - fz * dist);
+    pos.set(pose.x - fx * dist, fit.height + sp * 0.3 + (want - dist) * 0.15, pose.z - fz * dist);
     if (c.impact > 3) shake = Math.min(0.5, shake + c.impact * 0.02);
     shake *= Math.exp(-dt * 7);
     if (shake > 0.002 && CAM.shake) pos.add(new Vector3((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake * 0.6, (Math.random() - 0.5) * shake));
     camera.position.copy(pos);
-    look.set(pose.x + Math.sin(pose.h) * CAM.lookAhead * 0.5 + fx * CAM.lookAhead * 0.5, CAM.lookUp, pose.z + Math.cos(pose.h) * CAM.lookAhead * 0.5 + fz * CAM.lookAhead * 0.5);
+    look.set(pose.x + Math.sin(pose.h) * CAM.lookAhead * 0.5 + fx * CAM.lookAhead * 0.5, fit.lookUp, pose.z + Math.cos(pose.h) * CAM.lookAhead * 0.5 + fz * CAM.lookAhead * 0.5);
     camera.lookAt(look);
     const wantFov = CAM.fov + (CAM.fovFast - CAM.fov) * sp * sp + (c.drifting ? 3 : 0);
     fov += (wantFov - fov) * Math.min(1, dt * 3);
@@ -115,5 +117,13 @@ export function createChaseCam(camera, track) {
       camera.updateProjectionMatrix();
     }
   }
-  return { update, snap: () => (first = true), bump: (k) => (shake = Math.min(0.6, shake + k)) };
+  // spec = CARS[id] (cam: { dist, height }), V = its tuning (maxSpeed)
+  function setCar(spec, V) {
+    fit.dist = spec.cam?.dist ?? CAM.dist;
+    fit.height = spec.cam?.height ?? CAM.height;
+    fit.lookUp = CAM.lookUp * Math.max(1, fit.height / CAM.height);
+    fit.fovSpeed = Math.max(CAM.fovSpeed, (V?.maxSpeed || 0) * 0.55);
+    dist = fit.dist;
+  }
+  return { update, setCar, snap: () => (first = true), bump: (k) => (shake = Math.min(0.6, shake + k)) };
 }
