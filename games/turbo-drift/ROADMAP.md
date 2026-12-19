@@ -51,7 +51,6 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - **WD4 — You can tell:** a 💧 WET / ☀ DRY tag on the HUD, garage stats measured for the road you're on, puddle spray and a splash sound. Tested with every vehicle on both roads (drive test + feel lab).
 
 ## Next ideas (pick any; each is mostly a new table entry or a new file)
-- **Detailed models:** replace each low-poly body in `render/vehicles.js` with a proper one like the Aurora's (the wheels, lights, flames and glow are shared, so only the body changes).
 - **Garage extras:** a turntable view, per-vehicle paint memory, upgrades (engine / tyres / weight) that tweak the vehicle's `T`.
 - **More vehicles:** a new entry in `CARS` (+ a builder in `vehicles.js`, + `TARGETS` in `drivetest.mjs`).
 - **More surfaces:** gravel / grass verges, painted lines and metal plates that are slippery in the rain, oil spills (each is just a grip number in `ROAD` + a map lookup like `puddleAt`).
@@ -64,3 +63,8 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - **Manual gearbox:** gear up / down keys and a clutch-kick for drift starts.
 - **More map:** hills or ramps, a mountain-road district, and a proper waterfront. A new district is just a `DISTRICTS` profile + letters in `DISTRICT_MAP`.
 - **Online leaderboards:** later, maybe.
+
+## Done (detailed models)
+- **DM1 — Car kit:** the Aurora's loft tools moved to `render/carkit.js` and made per-vehicle (stations, roundness, monotone smoothing, arches where each car's wheels are, cabins with painted pillars, tubes, turned parts, fins). The Aurora's geometry is bit-for-bit unchanged.
+- **DM2 — Seven detailed bodies:** Pip (round lamps, flared arches, roof spoiler), Vandal V8 (louvred deck, NACA intakes, quad tail lamps, wing), Zenith X (fender pods, teardrop canopy, spine fin, swan-neck wing, electric-blue LEDs), Brute 4x4 (crew cab, bull bar, winch, snorkel, light bar, roll bar, spare in the bed), Titan Hauler (long-nose tractor, chrome grille, sleeper + fairing, stacks, fuel tanks, fifth wheel, tandem axle), Hornet (bubble canopy, wishbones + coilovers, jet pods with fan blades), Comet (needle nose, T-tail, side intakes, wheel covers on struts, big nozzle).
+- **DM3 — Wheels per vehicle:** spoke / chrome disc / beadlock rims, colours, twin spokes, mud-tyre tread blocks.

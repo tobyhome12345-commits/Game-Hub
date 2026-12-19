@@ -16,8 +16,9 @@
 //    contact shadow and the underglow
 //  Front wheels steer, all wheels spin, the body rolls / pitches with
 //  the weight shift, the tail bar flares when braking.
-//  Every other vehicle (opts.car) gets a quick low-poly body from
-//  vehicles.js on the same wheels / lights / glow / shadow; jet cars
+//  Every other vehicle (opts.car) gets its own detailed body from
+//  vehicles.js (same kit: carkit.js) on the shared wheels / lights /
+//  glow / shadow (rim style + extra axles from the model); jet cars
 //  add nozzle flames driven by the turbine spool + afterburner.
 // =============================================================
 
@@ -28,7 +29,8 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TUNING } from '../core/car.js';
-import { buildLowPoly, hasLowPoly } from './vehicles.js';
+import { buildModel, hasModel } from './vehicles.js';
+import { makeShell, archLiner } from './carkit.js';
 
 const T = TUNING;
 
@@ -70,19 +72,6 @@ function glowTexture() {
   return t;
 }
 
-// ---------- smooth interpolation through key stations ----------
-const cr = (p0, p1, p2, p3, t) => 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
-function interp(keys, z) {
-  let i = 0;
-  while (i < keys.length - 2 && z > keys[i + 1][0]) i++;
-  const k0 = keys[Math.max(0, i - 1)];
-  const k1 = keys[i];
-  const k2 = keys[i + 1];
-  const k3 = keys[Math.min(keys.length - 1, i + 2)];
-  const t = Math.max(0, Math.min(1, (z - k1[0]) / (k2[0] - k1[0])));
-  return k1.map((_, j) => (j === 0 ? z : cr(k0[j], k1[j], k2[j], k3[j], t)));
-}
-
 // body stations, tail → nose: [z, half width, floor y, shoulder y, top-centre y, fender bulge]
 const BODY = [
   [-2.28, 0.78, 0.34, 0.72, 0.78, 0],
@@ -100,102 +89,11 @@ const BODY = [
   [2.18, 0.78, 0.21, 0.47, 0.55, 0.02],
   [2.27, 0.5, 0.3, 0.38, 0.45, 0],
 ];
-const NT = 2.4; // top half: soft round shoulders
-const NB = 6; // bottom half: near-vertical sides
-const pw = (v, n) => Math.sign(v) * Math.pow(Math.abs(v), 2 / n);
-const bump = (ax, w) => Math.exp(-(((ax / w - 0.8) / 0.18) ** 2));
-
-// a point on the body ring at angle a (0 = right side, π/2 = top, -π/2 = bottom)
-function ringPt(st, a) {
-  const [, w, y0, ys, yt, fb] = st;
-  const c = Math.cos(a);
-  const s = Math.sin(a);
-  if (s >= 0) {
-    const x = w * pw(c, NT);
-    return [x, ys + (yt - ys) * pw(s, NT) + fb * bump(Math.abs(x), w) * pw(s, NT)];
-  }
-  return [w * pw(c, NB), ys + (ys - y0) * pw(s, NB)];
-}
-// height of the body's top surface at (x, z)
-function bodyTop(z, x) {
-  const st = interp(BODY, z);
-  const [, w, , ys, yt, fb] = st;
-  const c = Math.min(1, Math.abs(x) / w) ** (NT / 2);
-  const s = Math.sqrt(Math.max(0, 1 - c * c));
-  return ys + (yt - ys) * pw(s, NT) + fb * bump(Math.abs(x), w) * pw(s, NT);
-}
-
 const ARCH_R = 0.42;
 const AXLES = [T.a, -T.b];
-const inArch = (x, y, z) => Math.abs(x) > 0.55 && y < T.wheelR + ARCH_R + 0.02 && AXLES.some((az) => (z - az) ** 2 + (y - T.wheelR) ** 2 < ARCH_R * ARCH_R);
-
-// generic grid → geometry (rows × cols, optional wrap across cols), keep(quad) / group(quad)
-function gridGeometry(P, rows, cols, wrap, keep, group, groups = 1, flip = false) {
-  const pos = new Float32Array(P.length * 3);
-  P.forEach((p, i) => pos.set(p, i * 3));
-  const lists = Array.from({ length: groups }, () => []);
-  const C = wrap ? cols : cols - 1;
-  for (let r = 0; r < rows - 1; r++)
-    for (let c = 0; c < C; c++) {
-      const a = r * cols + c;
-      const b = r * cols + ((c + 1) % cols);
-      const d = (r + 1) * cols + c;
-      const e = (r + 1) * cols + ((c + 1) % cols);
-      const m = [P[a], P[b], P[d], P[e]];
-      const cx = (m[0][0] + m[1][0] + m[2][0] + m[3][0]) / 4;
-      const cy = (m[0][1] + m[1][1] + m[2][1] + m[3][1]) / 4;
-      const cz = (m[0][2] + m[1][2] + m[2][2] + m[3][2]) / 4;
-      if (keep && !keep(cx, cy, cz)) continue;
-      const gi = group ? group(cx, cy, cz, r, c) : 0;
-      if (flip) lists[gi].push(a, d, b, b, d, e);
-      else lists[gi].push(a, b, d, b, e, d); // outward for rings that go bottom → right → top
-    }
-  const g = new BufferGeometry();
-  g.setAttribute('position', new BufferAttribute(pos, 3));
-  const idx = [];
-  lists.forEach((l, i) => {
-    g.addGroup(idx.length, l.length, i);
-    idx.push(...l);
-  });
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
-
-function buildBody() {
-  const ROWS = 120;
-  const COLS = 96;
-  const z0 = BODY[0][0];
-  const z1 = BODY[BODY.length - 1][0];
-  const P = [];
-  for (let r = 0; r < ROWS; r++) {
-    const s = r / (ROWS - 1);
-    const z = z0 + (z1 - z0) * (0.75 * s + 0.25 * (0.5 - 0.5 * Math.cos(Math.PI * s)));
-    const st = interp(BODY, z);
-    for (let c = 0; c < COLS; c++) {
-      const a = -Math.PI / 2 + (c / COLS) * Math.PI * 2;
-      const [x, y] = ringPt(st, a);
-      P.push([x, y, z]);
-    }
-  }
-  const g = gridGeometry(P, ROWS, COLS, true, (x, y, z) => !inArch(x, y, z));
-  // end caps (tail + nose): fans to the middle
-  const caps = [];
-  for (const [r, flip] of [[0, true], [ROWS - 1, false]]) {
-    const ring = P.slice(r * COLS, (r + 1) * COLS);
-    const cy = ring.reduce((s, p) => s + p[1], 0) / COLS;
-    for (let c = 0; c < COLS; c++) {
-      const p = ring[c];
-      const q = ring[(c + 1) % COLS];
-      const m = [0, cy, p[2]];
-      caps.push(...(flip ? [m, q, p] : [m, p, q]));
-    }
-  }
-  const cg = new BufferGeometry();
-  cg.setAttribute('position', new BufferAttribute(new Float32Array(caps.flat()), 3));
-  cg.computeVertexNormals();
-  return [g, cg];
-}
+// the Aurora's shell (the shared loft tools live in carkit.js)
+const AURORA = makeShell({ keys: BODY, NT: 2.4, NB: 6, arches: { axles: AXLES, y: T.wheelR, r: ARCH_R, x: 0.55 } });
+const bodyTop = (z, x) => AURORA.top(z, x);
 
 // cabin stations: [z, half width at the base, half width at the roof edge, roof height]
 const CABIN = [
@@ -210,64 +108,14 @@ const CABIN = [
   [0.8, 0.79, 0.58, 0.92],
   [1.02, 0.78, 0.6, 0.8],
 ];
-function buildCabin() {
-  const ROWS = 60;
-  const SIDE = 10; // segments up each side
-  const ROOF = 14;
-  const COLS = SIDE * 2 + ROOF + 1;
-  const P = [];
-  const z0 = CABIN[0][0];
-  const z1 = CABIN[CABIN.length - 1][0];
-  for (let r = 0; r < ROWS; r++) {
-    const z = z0 + ((z1 - z0) * r) / (ROWS - 1);
-    const [, wb, wt, yr] = interp(CABIN, z);
-    const yb = bodyTop(z, wb) - 0.012;
-    const yt = Math.max(yr, yb + 0.004);
-    const row = [];
-    for (let k = 0; k <= SIDE; k++) {
-      const t = k / SIDE;
-      const bulge = Math.sin(t * Math.PI) * 0.03 * Math.min(1, (yt - yb) * 4);
-      row.push([-(wb + (wt - wb) * t + bulge), yb + (yt - yb) * t, z]);
-    }
-    for (let k = 1; k < ROOF; k++) {
-      const x = -wt + (2 * wt * k) / ROOF;
-      row.push([x, yt + 0.035 * (1 - (x / wt) ** 2) * Math.min(1, (yt - yb) * 3), z]);
-    }
-    for (let k = SIDE; k >= 0; k--) {
-      const t = k / SIDE;
-      const bulge = Math.sin(t * Math.PI) * 0.03 * Math.min(1, (yt - yb) * 4);
-      row.push([wb + (wt - wb) * t + bulge, yb + (yt - yb) * t, z]);
-    }
-    P.push(...row);
-  }
-  // material: 0 = glass, 1 = paint (roof panel + the strip under the windows)
-  return gridGeometry(P, ROWS, COLS, false, null, (x, y, z, r, c) => {
-    const side = c < SIDE || c >= SIDE + ROOF;
-    const k = c < SIDE ? c : COLS - 2 - c; // 0 at the base
-    if (side) return k < 2 ? 1 : 0;
-    return z > -1.05 && z < 0.42 ? 1 : 0;
-  }, 2, true);
-}
-
-// a dark wheel-well liner: an arch strip from x0 to x1 (inside the body)
-function archLiner(az, x0, x1) {
-  const pts = [];
-  const N = 22;
-  const R = ARCH_R - 0.01;
-  for (let k = 0; k <= N; k++) {
-    const a = -0.25 + (k / N) * (Math.PI + 0.5); // from front-low over the top to back-low
-    const z = az + Math.cos(a) * R;
-    const y = T.wheelR + Math.sin(a) * R;
-    pts.push([x0, y, z], [x1, y, z]);
-  }
-  return gridGeometry(pts, N + 1, 2, false);
-}
+// material: 0 = glass, 1 = paint (roof panel + the strip under the windows)
+const buildCabin = () => AURORA.cabin(CABIN, { paint: (z, k, side) => (side ? k < 2 : z > -1.05 && z < 0.42) });
 
 export function createCarView(env, opts = {}) {
   const U = opts.U || null;
   const id = opts.car || 'aurora';
   const CT = opts.T || TUNING; // this vehicle's size / wheels
-  const low = id !== 'aurora' && hasLowPoly(id);
+  const model = id !== 'aurora' && hasModel(id);
   const root = new Group(); // placed at the car's position + heading
   const body = new Group(); // rolls / pitches
   root.add(body);
@@ -338,30 +186,26 @@ export function createCarView(env, opts = {}) {
   let heads = [];
   let tails = []; // [x, y, z] of each tail flare
   let nozzles = [];
-  if (low) {
-    const L = buildLowPoly(id, { put, paint: paintMat, glass: glassMat, chrome: chromeMat, trim: trimMat, lamp: lampMat });
-    const HEADC = new Color('#eef6ff').multiplyScalar(2.4);
-    for (const [x, y, z] of L.heads) {
-      put(new BoxGeometry(0.3, 0.1, 0.03), lampMat, x, y, z, 0, 0, 0, HEADC);
-      heads.push([x, y, z + 0.04]);
-    }
-    for (const [x, y, z, w] of L.tails) {
-      put(new BoxGeometry(w, 0.06, 0.03), tailMat, x, y, z);
-      tails.push([x, y, z - 0.06]);
-    }
-    for (const [x, y, z] of L.revs) put(new BoxGeometry(0.12, 0.04, 0.03), revMat, x, y, z);
-    nozzles = L.nozzles || [];
+  let extraAxles = [];
+  let wheelLook = {};
+  if (model) {
+    const M = buildModel(id, { put, T: CT, paint: paintMat, glass: glassMat, chrome: chromeMat, trim: trimMat, lamp: lampMat, tail: tailMat, rev: revMat, well: wellMat });
+    heads = M.heads;
+    tails = M.tails;
+    nozzles = M.nozzles || [];
+    extraAxles = M.axles || [];
+    wheelLook = M.wheel || {};
     bake(body);
   } else {
   // ---- body + cabin ----
-  const [bodyGeo, capGeo] = buildBody();
+  const [bodyGeo, capGeo] = AURORA.geometry();
   put(bodyGeo, paintMat);
   put(capGeo, paintMat);
   body.add(new Mesh(buildCabin(), [glassMat, paintMat]));
-  for (const az of AXLES) for (const sx of [-1, 1]) put(archLiner(az, sx * 0.4, sx * 0.97), wellMat);
+  for (const az of AXLES) for (const sx of [-1, 1]) put(archLiner(az, T.wheelR, ARCH_R - 0.01, sx * 0.4, sx * 0.97), wellMat);
   // arch lips (a thin rounded edge on each opening)
   const lip = new TorusGeometry(ARCH_R, 0.022, 6, 28, Math.PI + 0.5);
-  for (const az of AXLES) for (const sx of [-1, 1]) put(lip, paintMat, sx * (interp(BODY, az)[1] - 0.012), T.wheelR, az, 0, Math.PI / 2, -0.25);
+  for (const az of AXLES) for (const sx of [-1, 1]) put(lip, paintMat, sx * (AURORA.at(az)[1] - 0.012), T.wheelR, az, 0, Math.PI / 2, -0.25);
 
   // ---- aero + trim ----
   put(new BoxGeometry(1.42, 0.03, 0.26), trimMat, 0, 0.17, 2.08, 0, 0, 0, CARBON); // front splitter
@@ -431,25 +275,61 @@ export function createCarView(env, opts = {}) {
   const disc = new CylinderGeometry(R * 0.6, R * 0.6, 0.025, 24).rotateZ(Math.PI / 2);
   const caliper = new BoxGeometry(0.07, 0.12, 0.2);
   // one spinning geometry set + one brake set per side (shared by front + rear)
+  // rim looks (a model's `wheel`): style 'spoke' (default) / 'disc' (chrome truck face) / 'beadlock',
+  // spokes, spoke / lip / caliper colours, twin (paired spokes), tread (mud-tyre blocks round the tyre)
+  const W = wheelLook;
+  const style = W.style || 'spoke';
+  const spokes = W.spokes || 10;
   const wheelGeo = {};
   for (const sx of [-1, 1]) {
     const out = sx * 0.1; // the outer face of the rim
     put(tyre, tyreMat);
     put(barrel, tyreMat);
     put(face, tyreMat, -sx * 0.09); // dark backing, behind the brakes
-    put(lipG, wheelMat, out + sx * 0.01, 0, 0, 0, 0, 0, CHROME);
-    for (let k = 0; k < 10; k++) put(spokeG, wheelMat, out, 0, 0, (k / 10) * Math.PI * 2, 0, sx * 0.12, '#2b2e38');
+    put(lipG, wheelMat, out + sx * 0.01, 0, 0, 0, 0, 0, W.lip || CHROME);
+    if (style === 'spoke') {
+      for (let k = 0; k < spokes; k++) {
+        const a = (k / spokes) * Math.PI * 2;
+        if (W.twin) for (const d of [-0.07, 0.07]) put(spokeG, wheelMat, out, 0, 0, a + d, 0, sx * 0.12, W.spoke || '#2b2e38');
+        else put(spokeG, wheelMat, out, 0, 0, a, 0, sx * 0.12, W.spoke || '#2b2e38');
+      }
+    } else {
+      // a solid face: chrome dish (disc) or dark rim (beadlock), with lug nuts / bolts round it
+      put(new CylinderGeometry(R * 0.68, R * 0.68, 0.03, 28).rotateZ(Math.PI / 2), wheelMat, out - sx * 0.01, 0, 0, 0, 0, 0, W.spoke || CHROME);
+      const n = style === 'disc' ? 8 : 6;
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2;
+        put(new CylinderGeometry(R * 0.09, R * 0.09, 0.034, 10).rotateZ(Math.PI / 2), wheelMat, out, Math.cos(a) * R * 0.44, Math.sin(a) * R * 0.44, 0, 0, 0, '#08080b'); // holes
+      }
+      const bolts = style === 'disc' ? 10 : 18;
+      const br = style === 'disc' ? R * 0.2 : R * 0.64;
+      for (let k = 0; k < bolts; k++) {
+        const a = (k / bolts) * Math.PI * 2;
+        put(new CylinderGeometry(0.014, 0.014, 0.03, 6).rotateZ(Math.PI / 2), wheelMat, out + sx * 0.012, Math.cos(a) * br, Math.sin(a) * br, 0, 0, 0, CHROME);
+      }
+      if (style === 'beadlock') put(new TorusGeometry(R * 0.64, 0.016, 5, 32).rotateY(Math.PI / 2), wheelMat, out + sx * 0.008, 0, 0, 0, 0, 0, '#3a3d46');
+    }
+    if (W.tread) {
+      const blk = new BoxGeometry(0.11, 0.04, R * 0.2);
+      for (let k = 0; k < W.tread; k++) {
+        const a = (k / W.tread) * Math.PI * 2;
+        for (const side of [-1, 1]) {
+          const aa = a + (side > 0 ? Math.PI / W.tread : 0);
+          put(blk, tyreMat, side * 0.065, Math.cos(aa) * (R - 0.008), Math.sin(aa) * (R - 0.008), -aa + Math.PI / 2, 0, 0);
+        }
+      }
+    }
     put(hub, wheelMat, out + sx * 0.01, 0, 0, 0, 0, 0, CHROME);
     const spinG = [...bins].map(([mat, list]) => [mat, mergeGeometries(list)]);
     bins = newBins();
     put(disc, brakeMat, -sx * 0.02, 0, 0, 0, 0, 0, '#6a6c74');
-    put(caliper, brakeMat, sx * 0.012, 0.12, -0.12, 0.6, 0, 0, '#e0202c');
+    put(caliper, brakeMat, sx * 0.012, 0.12, -0.12, 0.6, 0, 0, W.caliper || '#e0202c');
     const brakeG = mergeGeometries(bins.get(brakeMat));
     bins = newBins();
     wheelGeo[sx] = { spinG, brakeG };
   }
   const wheels = [];
-  for (const [z, front] of [[CT.a, true], [-CT.b, false]]) {
+  for (const [z, front] of [[CT.a, true], [-CT.b, false], ...extraAxles.map((az) => [az, false])]) {
     for (const sx of [-1, 1]) {
       const pivot = new Group(); // steers
       pivot.position.set(sx * (CT.halfW - 0.16 * wideK), R, z);
