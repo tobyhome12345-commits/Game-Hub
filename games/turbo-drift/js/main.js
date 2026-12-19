@@ -25,6 +25,7 @@ import { createChaseCam, CAM } from './camera.js';
 import { createInput } from './input.js';
 import { createHud } from './hud.js';
 import { createCityEnv, createDayEnv } from './render/env.js';
+import { createGarage } from './render/garage.js';
 import { createSun, shadeAt, CASTERS } from './render/sun.js';
 import { SUN_DIR } from './render/worldMat.js';
 import { createDrift, stepDrift, resetDrift, bank, bankProgress } from './core/drift.js';
@@ -320,8 +321,41 @@ function tabs(navId, onTab) {
 }
 const menuTab = tabs('menu-tabs', (id) => {
   game.menuTab = id;
-  if (id === 'garage') renderGarage();
+  if (id === 'garage') renderGarage(), openStudio();
 });
+
+// garage studio: a neon showroom with your car on a turntable (built the first time you open the garage)
+let studio = null;
+let studioCar = null;
+function openStudio() {
+  if (!studio) {
+    studio = createGarage(renderer, env);
+    studio.bind($('studio-drag'));
+    studio.bind($('stage'));
+  }
+  if (studioCar !== carId) {
+    studioCar = carId;
+    studio.setCar(carId, car.T, paint.hex, paint.glow);
+  }
+}
+const studioOn = () => !!studio && game.state === 'menu' && game.menuTab === 'garage' && !$('menu').hidden;
+const studioRect = { x: 0, y: 0, w: 0, h: 0 };
+function placeStudio() {
+  if (innerWidth > 760) {
+    const r = $('menu').querySelector('.side').getBoundingClientRect();
+    studioRect.x = r.right;
+    studioRect.y = innerHeight * 0.02;
+    studioRect.w = innerWidth - r.right;
+    studioRect.h = innerHeight * 0.9;
+  } else {
+    const r = $('stage').getBoundingClientRect();
+    studioRect.x = r.left;
+    studioRect.y = r.top;
+    studioRect.w = r.width;
+    studioRect.h = r.height;
+  }
+  return studioRect;
+}
 const pauseTab = tabs('pause-tabs');
 
 // the settings + handling panels (built once, moved between the menu and pause screens)
@@ -397,12 +431,14 @@ const paintName = () => (PAINTS.find((p) => p.hex === paint.hex) || PAINTS[0]).n
 swatches('paints', PAINTS, () => paint.hex, (p) => {
   paint.hex = p.hex;
   carView.setPaint(p.hex);
+  studio?.setPaint(p.hex);
   store.set('paint', p.hex);
   $('showcase-paint').textContent = p.name;
 });
 swatches('glows', GLOWS, () => paint.glow, (g) => {
   paint.glow = g.hex;
   carView.setGlow(g.hex);
+  studio?.setGlow(g.hex);
   store.set('glow', g.hex);
 });
 $('showcase-paint').textContent = paintName();
@@ -463,6 +499,7 @@ function chooseCar(id) {
   syncPose();
   cam.snap();
   renderGarage();
+  if (studio) openStudio();
 }
 renderGarage();
 
@@ -775,6 +812,16 @@ function draw(dt) {
     else camera.lookAt(pose.x, 0.6, pose.z);
   }
   carView.root.position.y = heightAt(TRACK, pose.x, pose.z);
+  // the garage tab: draw the showroom instead of the city
+  const inStudio = studioOn();
+  $('menu').classList.toggle('studio', inStudio);
+  if (inStudio) {
+    const inf = studio.render(dt, placeStudio());
+    frameInfo.calls = inf.calls;
+    frameInfo.tris = inf.tris;
+    frameInfo.mirror = frameInfo.shadow = 0;
+    return;
+  }
   camera.userData.pxScale = innerHeight * renderer.getPixelRatio() * 0.5 / Math.tan((camera.fov * Math.PI) / 360);
   world.update(game.paused ? 0 : dt, camera, car, pose);
   if (world.day) {
@@ -900,6 +947,9 @@ if (TEST) {
     game,
     start: () => startDrive(),
     vehicle: (id) => chooseCar(id),
+    get studio() {
+      return studio;
+    },
     get carView() {
       return carView;
     },
