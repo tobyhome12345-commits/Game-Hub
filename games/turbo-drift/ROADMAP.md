@@ -56,7 +56,7 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - **More surfaces:** gravel / grass verges, painted lines and metal plates that are slippery in the rain, oil spills (each is just a grip number in `ROAD` + a map lookup like `puddleAt`).
 - **More times of day:** sunset / golden hour (a warmer, lower `SUN_DIR` + sky colours in `LOOK`), or a slow day–night cycle.
 - **Handling extras:** saved custom setups with names, a steering sensitivity slider for sticks / wheels, and separate bests for Sim runs.
-- **Time Trial + ghost:** a new entry in `MODES`, checkpoints in `track.js`, and a recorded ghost car (save inputs at 120 Hz and replay them through `stepCar`).
+- **Ghost car for Time Trial:** save inputs at 120 Hz and replay them through `stepCar`.
 - **Drift zones:** marked areas that score ×2, with a judge line to follow (like a drift competition).
 - **Cone challenges:** knock-out or avoid courses in the Drift Lot.
 - **AI races:** bots driving with the same `stepCar` (the `lapBot` in `drivetest.mjs` is a start).
@@ -74,3 +74,9 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 
 ## Done (map glitch fix)
 - **MG1 — No more ghost walls:** the boundary walls were each one 3 km box in a single chunk, so they vanished near the ends (an invisible wall). They're now 40 m pieces in their own chunks. Building sites got a solid hoarding (they looked open between the columns but were solid), and fuel-pump islands are a raised kerb the size of their hitbox. `tools/mapcheck.mjs` checks the whole map: every hitbox is drawn, and everything drawn has a hitbox.
+
+## Done (time trials + modes)
+- TT1 **Time Trial:** 8 street races across the city — 4 wet (rainy night) and 4 dry (sunny day). Gates + laps, a time score + drift bonus, gold / silver / bronze medal times per car (from a race bot), splits vs your best.
+- TT2 **Checkpoint Rush:** race to random crossings; every checkpoint adds time.
+- TT3 **Drift Zones:** a moving ring; drift points only count inside it.
+- TT4 `tools/racetest.mjs` → RACES OK.

@@ -30,6 +30,9 @@ import { createSun, shadeAt, CASTERS } from './render/sun.js';
 import { SUN_DIR } from './render/worldMat.js';
 import { createDrift, stepDrift, resetDrift, bank, bankProgress } from './core/drift.js';
 import { MODES, MODE_LIST } from './core/modes.js';
+import { RACES, RACE_BY_ID, MEDALS, ZONES, raceRoute, medalFor, paceFor, createRace, stepRace, createRush, stepRush, createZones, stepZones } from './core/races.js';
+import { PAR } from './core/par.js';
+import { placeCar } from './core/car.js';
 import { wallGap } from './core/collide.js';
 import { fmtPts, fmtTime, fmtDist } from './hud.js';
 import { createMaps } from './ui/map.js';
@@ -259,6 +262,9 @@ function mountCar() {
 mountCar();
 const marker = createMarker();
 scene.add(marker.mesh);
+// Drift Zones: a wide, low ring of pink light round the zone
+const zoneRing = createMarker('#ff3d9a', { r: ZONES.r, h: 14, seg: 72 });
+scene.add(zoneRing.mesh);
 // the car is lit by the 2 nearest street lamps (2 pooled lights, always in the scene → no shader rebuilds)
 const lampLights = [0, 1].map(() => {
   const L = new PointLight('#ffffff', 0, 0, 2);
@@ -285,7 +291,20 @@ applyGraphics();
 
 const game = { state: 'loading', paused: false, acc: 0, mode: MODES[store.get('mode', 'free')] ? store.get('mode', 'free') : 'free', count: 0, timeLeft: 0, flash: 0, flashKind: '' };
 const D = createDrift();
-const bests = store.get('bests', {}); // { free: n, score: n }
+const bests = store.get('bests', {}); // { free: n, score: n, rush: n, zones: n }
+// time trials: trials[raceId][carId] = { t: best time (s), bonus: best drift bonus, splits: [gate times of the best run] }
+const trials = store.get('trials', {});
+const ROUTES = Object.fromEntries(RACES.map((r) => [r.id, raceRoute(TRACK, r)]));
+game.raceId = RACE_BY_ID[store.get('race', '')] ? store.get('race', '') : RACES[0].id;
+game.race = game.rush = game.zones = null;
+game.timeBefore = null; // the time of day to go back to after a race forced its own
+const fmtRace = (t) => {
+  t = Math.max(0, t);
+  const m = Math.floor(t / 60);
+  const r = t - m * 60;
+  return `${m}:${r < 10 ? '0' : ''}${r.toFixed(1)}`;
+};
+const parOf = (raceId) => PAR[raceId]?.[carId] || 0;
 const prev = { x: car.x, z: car.z, h: car.h };
 const pose = { x: car.x, z: car.z, h: car.h };
 let testInput = null;
@@ -403,6 +422,10 @@ function renderTimes() {
   if (tb) tb.textContent = isDay() ? '🌙 Switch to neon night' : '☀️ Switch to sunny day';
 }
 function toggleTime(fromKey = false) {
+  if (game.race && game.state === 'drive') {
+    toast(game.race.route.race.road === 'wet' ? '💧 This race is on the wet night road' : '☀ This race is on the dry day road', 1.6);
+    return;
+  }
   onSetting('time', isDay() ? 'night' : 'day');
   if (fromKey) toast(isDay() ? '☀️ Sunny day' : '🌙 Neon night', 1.4);
 }
@@ -519,8 +542,37 @@ function renderModes() {
     box.appendChild(b);
   }
   const m = MODES[game.mode];
+  const isRace = m.kind === 'race';
+  $('time-box').hidden = isRace; // a race picks its own road (wet night / dry day)
+  const rb = $('races');
+  rb.hidden = !isRace;
+  if (isRace) {
+    rb.innerHTML = '';
+    for (const r of RACES) {
+      const route = ROUTES[r.id];
+      const mine = trials[r.id]?.[carId];
+      const md = mine && medalFor(mine.t, parOf(r.id));
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'race' + (r.id === game.raceId ? ' on' : '');
+      b.innerHTML = `<span class="road ${r.road}">${r.road === 'wet' ? '💧 WET · NIGHT' : '☀ DRY · DAY'}</span><b>${r.name}</b><small>${r.area} · ${(route.length / 1000).toFixed(1)} km · ${r.loop ? `${route.laps} laps` : 'sprint'}</small><em>${mine ? `${md ? md.icon + ' ' : ''}${fmtRace(mine.t)}` : '—'}</em>`;
+      b.title = r.blurb;
+      b.addEventListener('click', () => {
+        game.raceId = r.id;
+        store.set('race', r.id);
+        renderModes();
+      });
+      rb.appendChild(b);
+    }
+    const r = RACE_BY_ID[game.raceId];
+    const mine = trials[r.id]?.[carId];
+    const par = parOf(r.id);
+    const med = MEDALS.map(([id, k, icon]) => `<div class="medal${mine && mine.t <= par * k ? ' got' : ''}"><small>${icon} ${id}</small><strong>${fmtRace(par * k)}</strong></div>`).join('');
+    $('bests').innerHTML = `<div><small>Best time · ${carSpec(carId).name}</small><strong>${mine ? fmtRace(mine.t) : '—'}</strong></div><div><small>Drift bonus</small><strong>${mine?.bonus ? fmtPts(mine.bonus) : '—'}</strong></div>${med}`;
+    return;
+  }
   const best = bests[m.id];
-  $('bests').innerHTML = `<div><small>${m.bestLabel}</small><strong>${best ? fmtPts(best) : '—'}</strong></div>`;
+  $('bests').innerHTML = `<div><small>${m.bestLabel}</small><strong>${best ? (m.kind === 'rush' ? best : fmtPts(best)) : '—'}</strong></div>`;
 }
 renderModes();
 
@@ -528,7 +580,7 @@ renderModes();
 const legend = $('map-legend');
 legend.innerHTML = `<span><i style="background:linear-gradient(90deg,#22e5ff,#ff3d9a,#ffd23f,#3dff9a);box-shadow:0 0 6px #a35bff"></i>${maps.info.districts.length} DISTRICTS</span>` + '<span><i style="background:#ffd23f;transform:rotate(45deg)"></i>WAYPOINT</span>';
 maps.state.onWaypoint = (w) => {
-  marker.set(w);
+  if (!game.race && !game.rush) marker.set(w); // (in a race / rush the beam shows the next checkpoint)
   hud.el.wp.hidden = !w;
 };
 function toggleMap() {
@@ -589,11 +641,47 @@ function toast(text, secs = 2) {
   toastT = setTimeout(() => t.classList.remove('on'), secs * 1000);
 }
 
+// a race is set on its own road: switch the time of day for it, and back afterwards
+function restoreTime() {
+  if (game.timeBefore == null) return;
+  const t = game.timeBefore;
+  game.timeBefore = null;
+  if (settings.time !== t) onSetting('time', t);
+}
 function startDrive() {
   const m = MODES[game.mode];
+  const race = m.kind === 'race' ? RACE_BY_ID[game.raceId] : null;
+  if (race) {
+    const want = race.road === 'wet' ? 'night' : 'day';
+    if (game.timeBefore == null) game.timeBefore = settings.time;
+    if (settings.time !== want) onSetting('time', want);
+  } else restoreTime();
   restart(sim);
   resetDrift(D);
   fx.clear();
+  game.race = game.rush = game.zones = null;
+  marker.color('#ffd23f');
+  marker.set(maps.state.waypoint);
+  zoneRing.set(null);
+  maps.state.route = maps.state.target = null;
+  if (race) {
+    const route = ROUTES[race.id];
+    placeCar(car, route.start.x, route.start.z, route.start.h);
+    game.race = createRace(route);
+    marker.color('#22e5ff');
+    marker.set(route.gates[0]);
+  } else if (m.kind === 'rush') {
+    game.rush = createRush(TRACK, paceFor(TRACK, PAR, carId), (Math.random() * 2e9) | 0);
+    stepRush(game.rush, TRACK, car, 0); // picks the first checkpoint
+    game.rush.events.length = 0;
+    marker.set(game.rush.gate);
+  } else if (m.kind === 'zones') {
+    game.zones = createZones(TRACK, (Math.random() * 2e9) | 0);
+    stepZones(game.zones, car, 0);
+    game.zones.events.length = 0;
+    zoneRing.set(game.zones.zone);
+  }
+  $('time-btn').hidden = !!race;
   syncPose();
   cam.snap();
   input.reset();
@@ -607,13 +695,27 @@ function startDrive() {
   hud.el.objText.textContent = m.time ? 'Bank as many drift points as you can before time runs out' : 'Cruise Neon Bay · chain drifts for points';
   hud.el.bestLabel.textContent = m.bestLabel.toUpperCase();
   hud.el.best.textContent = bests[m.id] ? fmtPts(bests[m.id]) : '—';
-  hud.el.timer.hidden = !m.time;
+  $('total-label').textContent = race ? 'DRIFT BONUS' : m.kind === 'rush' ? 'CHECKPOINTS' : 'SCORE';
+  if (race) {
+    const mine = trials[race.id]?.[carId];
+    hud.el.best.textContent = mine ? fmtRace(mine.t) : fmtRace(parOf(race.id) * MEDALS[0][1]) + ' 🥇';
+    hud.el.bestLabel.textContent = mine ? 'BEST TIME' : 'GOLD TIME';
+  } else if (m.kind === 'rush') hud.el.best.textContent = bests.rush || '—';
+  hud.el.timer.hidden = !m.time && !race && m.kind !== 'rush';
+  game.objT = 0;
   show(null);
   $('hud').hidden = false;
   updateTouch();
 }
 function toMenu() {
   maps.close();
+  restoreTime();
+  game.race = game.rush = game.zones = null;
+  marker.color('#ffd23f');
+  marker.set(maps.state.waypoint);
+  zoneRing.set(null);
+  maps.state.route = maps.state.target = null;
+  $('time-btn').hidden = false;
   game.state = 'menu';
   game.paused = false;
   renderModes();
@@ -625,6 +727,13 @@ function finish() {
   handleDrift();
   game.state = 'results';
   const m = MODES[game.mode];
+  marker.set(null);
+  zoneRing.set(null);
+  maps.state.route = maps.state.target = null;
+  if (m.kind === 'race') return finishRace();
+  if (m.kind === 'rush') return finishRush();
+  $('r-title').textContent = 'TIME UP';
+  $('r-stats').classList.remove('four');
   const score = D[m.best];
   const isNew = score > (bests[m.id] || 0);
   if (isNew) {
@@ -638,6 +747,49 @@ function finish() {
     <div><small>Best drift</small><strong>${fmtPts(D.best)}</strong>${best('best')}</div>
     <div><small>Longest</small><strong>${D.longest.toFixed(1)}s</strong></div>
     <div><small>Top combo</small><strong>×${D.maxMult}</strong></div>`;
+  show('results');
+}
+function finishRace() {
+  const R = game.race;
+  const race = R.route.race;
+  const par = parOf(race.id);
+  const box = (trials[race.id] ||= {});
+  const rec = box[carId];
+  const t = R.t;
+  const done = R.done;
+  const isNew = done && (!rec || t < rec.t);
+  const bonusNew = done && D.total > (rec?.bonus || 0);
+  if (done) {
+    box[carId] = { t: isNew ? t : rec.t, bonus: Math.max(D.total, rec?.bonus || 0), splits: isNew ? R.splits.slice() : rec.splits };
+    store.set('trials', trials);
+  }
+  const md = done && medalFor(t, par);
+  $('r-title').textContent = done ? 'FINISHED' : 'DID NOT FINISH';
+  $('r-stats').classList.add('four');
+  $('r-big').textContent = fmtRace(t);
+  const bestT = box[carId]?.t;
+  $('r-sub').innerHTML = `${md ? `<em class="medal-${md.id}">${md.icon} ${md.id.toUpperCase()}</em> · ` : ''}${isNew ? '<em>NEW BEST TIME!</em>' : bestT ? `BEST ${fmtRace(bestT)}` : race.name.toUpperCase()}`;
+  const tag = (on) => (on ? '<em class="new">NEW BEST</em>' : '');
+  $('r-stats').innerHTML = `
+    <div><small>Drift bonus</small><strong>${fmtPts(D.total)}</strong>${tag(bonusNew)}</div>
+    ${MEDALS.map(([id, k, icon]) => `<div class="${done && t <= par * k ? 'got' : 'miss'}"><small>${icon} ${id}</small><strong>${fmtRace(par * k)}</strong></div>`).join('')}`;
+  show('results');
+}
+function finishRush() {
+  const R = game.rush;
+  const isNew = R.n > (bests.rush || 0);
+  if (isNew) {
+    bests.rush = R.n;
+    store.set('bests', bests);
+  }
+  $('r-title').textContent = 'OUT OF TIME';
+  $('r-stats').classList.remove('four');
+  $('r-big').textContent = String(R.n);
+  $('r-sub').innerHTML = `CHECKPOINTS · ${isNew ? '<em>NEW BEST!</em>' : `BEST ${bests.rush || 0}`}`;
+  $('r-stats').innerHTML = `
+    <div><small>Drift bonus</small><strong>${fmtPts(D.total)}</strong></div>
+    <div><small>Time driven</small><strong>${fmtTime(R.t)}</strong></div>
+    <div><small>Best drift</small><strong>${fmtPts(D.best)}</strong></div>`;
   show('results');
 }
 function togglePause() {
@@ -696,8 +848,23 @@ function step(dt) {
     } else if (e.type === 'cone' || e.type === 'prop') audio.sfx.cone();
   }
   sim.events.length = 0;
-  stepDrift(D, car, STEP, car.drifting ? wallGap(car, TRACK) : 9);
+  // Drift Zones: only drifts inside the zone count (leaving it banks what you have)
+  const Zs = game.zones;
+  if (Zs) {
+    stepZones(Zs, car, STEP);
+    handleZones();
+  }
+  if (!Zs || Zs.inside) stepDrift(D, car, STEP, car.drifting ? wallGap(car, TRACK) : 9);
+  else if (D.chain > 0) bank(D);
   handleDrift();
+  if (game.race) {
+    stepRace(game.race, car, STEP);
+    handleRace();
+  }
+  if (game.rush) {
+    stepRush(game.rush, TRACK, car, STEP);
+    handleRush();
+  }
   if (game.timeLeft > 0) {
     game.timeLeft -= STEP;
     if (game.timeLeft <= 0) {
@@ -705,6 +872,64 @@ function step(dt) {
       finish();
     }
   }
+}
+
+// race / rush / zone events → pop-ups, sounds, the beam
+function handleRace() {
+  const R = game.race;
+  if (!R) return;
+  for (const e of R.events) {
+    if (e.type === 'finish') {
+      audio.sfx.bank(5000);
+      R.events.length = 0;
+      finish();
+      return;
+    }
+    const rec = trials[R.route.race.id]?.[carId];
+    const was = rec?.splits?.[R.splits.length - 1];
+    if (was != null) {
+      const d = e.t - was;
+      hud.popup(`${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(1)} s`, d <= 0 ? '#3dff9a' : '#ff5a6e');
+    } else hud.popup(fmtRace(e.t), '#22e5ff');
+    if (e.type === 'lap') {
+      hud.popup(`LAP ${e.lap + 1} / ${R.route.laps}`, '#ffd23f');
+      audio.sfx.link(3);
+    } else audio.sfx.close();
+    marker.set(R.route.gates[R.next]);
+  }
+  R.events.length = 0;
+}
+function handleRush() {
+  const R = game.rush;
+  if (!R) return;
+  for (const e of R.events) {
+    if (e.type === 'out') {
+      audio.sfx.fail();
+      R.events.length = 0;
+      finish();
+      return;
+    }
+    if (e.n) {
+      hud.popup(`+${e.add.toFixed(1)} s`, '#3dff9a');
+      audio.sfx.close();
+    }
+    marker.set(e.gate);
+  }
+  R.events.length = 0;
+}
+function handleZones() {
+  const Zs = game.zones;
+  for (const e of Zs.events) {
+    if (e.type === 'zone') {
+      zoneRing.set(e.zone);
+      if (!e.first) {
+        toast('🎯 The zone moved! Follow the pink ring', 2.2);
+        audio.sfx.transition();
+      }
+    } else if (e.type === 'enter') hud.popup('IN THE ZONE', '#ff3d9a');
+    else if (e.type === 'exit') hud.popup('ZONE EXIT', '#a35bff');
+  }
+  Zs.events.length = 0;
 }
 
 // drift events → pop-ups (sound comes later)
@@ -858,6 +1083,7 @@ function draw(dt) {
     fx.setLight(carLight, world.U.uWet.value);
   }
   marker.update(dt, camera.position);
+  zoneRing.update(dt, camera.position);
   if (game.state === 'drive') drawHud(dt);
   sun.render(scene, camera);
   frameInfo.shadow = renderer.info.render.calls;
@@ -899,13 +1125,35 @@ function drawHud(dt) {
     if (txt) audio.sfx.count(txt === 'GO!');
     cd.textContent = txt;
   }
+  // race / rush / zones: what to do next + the minimap route
+  const R = game.race;
+  const Ru = game.rush;
+  const Zs = game.zones;
+  game.objT -= dt;
+  if (game.objT <= 0 && (R || Ru || Zs)) {
+    game.objT = 0.2;
+    let txt = '';
+    if (R) {
+      const n = R.route.gates.length;
+      txt = `Checkpoint ${Math.min(n, R.next + 1)} / ${n}${R.route.laps > 1 ? ` · Lap ${Math.min(R.route.laps, R.lap + 1)} / ${R.route.laps}` : ''} · drift for bonus points`;
+    } else if (Ru && Ru.gate) txt = `Checkpoint ${Ru.n + 1} · ${fmtDist(Math.hypot(Ru.gate.x - pose.x, Ru.gate.z - pose.z), settings.units)} · follow the yellow beam`;
+    else if (Zs && Zs.zone) txt = Zs.inside ? `In the zone: drift! · moves in ${Math.ceil(Zs.stay)} s` : `Get to the pink zone · ${fmtDist(Math.max(0, Math.hypot(Zs.zone.x - pose.x, Zs.zone.z - pose.z) - Zs.zone.r), settings.units)} · moves in ${Math.ceil(Zs.stay)} s`;
+    if (el.objText.textContent !== txt) el.objText.textContent = txt;
+  }
+  maps.state.route = R && !R.done ? R.route.gates.slice(R.next, R.next + 6) : null;
+  const tg = R && !R.done ? R.route.gates[R.next] : Ru?.gate || Zs?.zone || null;
+  maps.state.target = tg ? { x: tg.x, z: tg.z, r: Zs ? Zs.zone.r : 0, color: R ? '#22e5ff' : Zs ? '#ff3d9a' : '#ffd23f' } : null;
   // timer + total
-  if (game.timeLeft > 0 || MODES[game.mode].time) {
+  if (R || Ru) {
+    const t = R ? fmtRace(R.t) : fmtTime(Math.ceil(Ru.time));
+    if (el.timer.textContent !== t) el.timer.textContent = t;
+    el.timer.classList.toggle('low', !!Ru && Ru.time < 6);
+  } else if (game.timeLeft > 0 || MODES[game.mode].time) {
     const t = fmtTime(Math.ceil(game.timeLeft));
     if (el.timer.textContent !== t) el.timer.textContent = t;
     el.timer.classList.toggle('low', game.timeLeft < 10);
   }
-  el.total.textContent = fmtPts(D.total);
+  el.total.textContent = Ru ? String(Ru.n) : fmtPts(D.total);
   // live drift box
   game.flash = Math.max(0, game.flash - dt);
   const live = D.chain > 0;
@@ -996,5 +1244,13 @@ if (TEST) {
       renderModes();
     },
     finish: () => finish(),
+    race: (id) => {
+      game.raceId = id;
+      renderModes();
+    },
+    get run() {
+      return { race: game.race, rush: game.rush, zones: game.zones };
+    },
+    trials,
   };
 }

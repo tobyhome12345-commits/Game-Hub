@@ -176,7 +176,8 @@ function places(track) {
 export function createMaps(track) {
   const paper = drawPaper(track);
   const info = places(track);
-  const state = { waypoint: null, onWaypoint: null };
+  // route = the gates still to drive (time trial), target = the next gate / zone { x, z, color }
+  const state = { waypoint: null, onWaypoint: null, route: null, target: null };
 
   // ===== minimap =====
   const mini = document.getElementById('minimap');
@@ -211,6 +212,53 @@ export function createMaps(track) {
     mg.scale(k, k);
     mg.drawImage(paper, -px(pose.x), -px(pose.z));
     mg.restore();
+    // race route (next few gates) + the target
+    const toMini = (x, z) => {
+      const dx = (x - pose.x) * S * k;
+      const dz = (z - pose.z) * S * k;
+      const c = Math.cos(rot);
+      const s = Math.sin(rot);
+      return [R + dx * c - dz * s, R + dx * s + dz * c];
+    };
+    if (state.route && state.route.length) {
+      mg.save();
+      mg.beginPath();
+      mg.arc(R, R, R, 0, Math.PI * 2);
+      mg.clip();
+      mg.strokeStyle = 'rgba(34, 229, 255, 0.85)';
+      mg.lineWidth = 4 * (miniPx / 180);
+      mg.lineJoin = 'round';
+      mg.beginPath();
+      mg.moveTo(R, R);
+      for (const g of state.route) mg.lineTo(...toMini(g.x, g.z));
+      mg.stroke();
+      mg.restore();
+    }
+    const tg = state.target;
+    if (tg) {
+      let [sx, sy] = toMini(tg.x, tg.z);
+      sx -= R;
+      sy -= R;
+      const d = Math.hypot(sx, sy);
+      const edge = R - 12 * (miniPx / 180);
+      mg.save();
+      mg.translate(R, R);
+      if (d > edge) {
+        mg.translate((sx * edge) / d, (sy * edge) / d);
+        mg.rotate(Math.atan2(sy, sx) + Math.PI / 2);
+        tri(mg, 10 * (miniPx / 180), tg.color);
+      } else {
+        mg.translate(sx, sy);
+        if (tg.r > 10) {
+          mg.strokeStyle = tg.color;
+          mg.lineWidth = 3 * (miniPx / 180);
+          mg.beginPath();
+          mg.arc(0, 0, tg.r * S * k, 0, Math.PI * 2);
+          mg.stroke();
+        } else diamond(mg, 8 * (miniPx / 180), tg.color);
+      }
+      mg.restore();
+    }
     // waypoint
     const w = state.waypoint;
     if (w) {

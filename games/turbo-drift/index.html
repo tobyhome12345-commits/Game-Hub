@@ -26,7 +26,7 @@
           </div>
           <div class="obj-text" id="obj-text">Cruise Neon Bay · chain drifts for points</div>
           <div class="obj-stats">
-            <div><small>SCORE</small><b id="total">0</b></div>
+            <div><small id="total-label">SCORE</small><b id="total">0</b></div>
             <div><small id="best-label">BEST DRIFT</small><b id="best">—</b></div>
             <div id="wp-stat" hidden><small>WAYPOINT</small><b id="wp-dist">0 m</b></div>
           </div>
@@ -108,9 +108,12 @@
           <section class="tab" data-tab="drive">
             <div class="set-title">Mode</div>
             <div class="modes" id="modes"></div>
+            <div class="races" id="races" hidden></div>
             <div class="bests" id="bests"></div>
-            <div class="set-title">Time of day</div>
-            <div class="modes times" id="times"></div>
+            <div id="time-box">
+              <div class="set-title">Time of day</div>
+              <div class="modes times" id="times"></div>
+            </div>
             <button class="btn primary big" id="drive-btn" type="button">DRIVE <span>▸</span></button>
             <p class="tip">Tip: tap the handbrake going into a corner, then steer and feather the gas to hold the slide.</p>
           </section>
@@ -196,7 +199,7 @@
     <!-- ===== Results ===== -->
     <div class="screen results" id="results" hidden>
       <div class="panel">
-        <div class="ptitle">TIME UP</div>
+        <div class="ptitle" id="r-title">TIME UP</div>
         <div class="r-big" id="r-big">0</div>
         <div class="r-sub" id="r-sub">TOTAL SCORE</div>
         <div class="stats" id="r-stats"></div>
