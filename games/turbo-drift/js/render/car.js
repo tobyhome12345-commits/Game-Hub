@@ -507,6 +507,7 @@ export function createCarView(env, opts = {}) {
   });
 
   let pulse = 0;
+  let dayK = 1; // 1 = night; by day the glows (underglow, flares) are much fainter
   // c = car state (physics), pose = { x, z, h } drawn position, dt = frame time
   function update(c, pose, dt) {
     root.position.x = pose.x;
@@ -525,11 +526,11 @@ export function createCarView(env, opts = {}) {
     tailMat.color.set('#ff1e3c').multiplyScalar(braking ? 3.4 : 1.2);
     revMat.color.set('#ffffff').multiplyScalar(c.rev ? 2.5 : 0.15);
     for (const f of tailFlares) {
-      f.material.opacity = braking ? 1 : 0.45;
+      f.material.opacity = (braking ? 1 : 0.45) * (dayK < 1 ? (braking ? 0.55 : 0.12) : 1);
       f.scale.setScalar(braking ? 1.05 : 0.6);
     }
     pulse += dt;
-    under.material.opacity = 0.7 + Math.sin(pulse * 3) * 0.1 + Math.min(0.25, c.speed * 0.005);
+    under.material.opacity = (0.7 + Math.sin(pulse * 3) * 0.1 + Math.min(0.25, c.speed * 0.005)) * dayK;
   }
   function setPaint(hex) {
     paintMat.color.set(hex);
@@ -545,5 +546,25 @@ export function createCarView(env, opts = {}) {
     for (const f of headFlares) f.visible = on;
   }
 
-  return { root, body, update, paintMat, setPaint, setGlow, setLights, beams, flares: [...headFlares, ...tailFlares] };
+  // neon night ⇄ sunny day: swap what the paint / glass / chrome reflect, dim the glows
+  const envMats = [paintMat, glassMat, chromeMat, trimMat, wheelMat, brakeMat];
+  const envBase = envMats.map((m) => m.envMapIntensity);
+  // k: 0 = in the sun … 1 = in a building's shade (the bright sky reflects less)
+  function setShade(k) {
+    envMats.forEach((m, i) => (m.envMapIntensity = envBase[i] * (1 - k * 0.45)));
+  }
+  function setDay(on, envTex) {
+    dayK = on ? 0.3 : 1;
+    for (const m of envMats) m.envMap = envTex;
+    if (!on) setShade(0);
+    shadow.material.opacity = on ? 0.55 : 0.75;
+    setLights(!on);
+  }
+  // the parts that cast a sun shadow (no glow sprites, beams or ground decals)
+  const casters = [];
+  root.traverse((o) => {
+    if (o.isMesh && o !== shadow && o !== under && !beams.includes(o)) casters.push(o);
+  });
+
+  return { root, body, update, paintMat, setPaint, setGlow, setLights, setDay, setShade, casters, beams, flares: [...headFlares, ...tailFlares] };
 }

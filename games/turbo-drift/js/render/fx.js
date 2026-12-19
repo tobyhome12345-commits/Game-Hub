@@ -115,6 +115,8 @@ export function createFx(scene, startQuality = 'medium') {
   let wet = 1;
   const baseSmoke = new Color('#cbc4ea');
   const baseSpray = new Color('#aab2cc');
+  const daySmoke = new Color('#e4e2de'); // in the sun, tyre smoke is a bright warm white
+  let day = false;
 
   // ---- skid marks ----
   const QUADS = 2400;
@@ -315,6 +317,10 @@ export function createFx(scene, startQuality = 'medium') {
   // the street light around the car tints the smoke + spray; w = how wet the road is
   function setLight(rgb, w = 1) {
     wet = w;
+    if (day) {
+      smoke.pts.material.uniforms.uColor.value.copy(daySmoke).multiplyScalar(0.55 + 0.75 * (rgb[0] ?? 1));
+      return;
+    }
     const L = Math.min(1.6, 0.35 + (rgb[0] + rgb[1] + rgb[2]) * 0.25);
     smoke.pts.material.uniforms.uColor.value.copy(baseSmoke).multiplyScalar(L);
     spray.pts.material.uniforms.uColor.value.copy(baseSpray).multiplyScalar(L);
@@ -327,5 +333,9 @@ export function createFx(scene, startQuality = 'medium') {
     spray.setLimit(q === 'low' ? 120 : q === 'high' ? 420 : 260);
   }
   setQuality(quality);
-  return { update, clear, setScale, setLight, setQuality, noMirror: [smoke.pts, spray.pts, skids], pointSizes: [sparks.pts.material.uniforms.uScale], stats: () => ({ smoke: smoke.alive(), spray: spray.alive(), sparks: sparks.alive() }) };
+  // by day setLight([k]) takes k = how sunny it is where the car is (1 sun, 0 shade)
+  function setDay(on) {
+    day = !!on;
+  }
+  return { update, clear, setScale, setLight, setQuality, setDay, noMirror: [smoke.pts, spray.pts, skids], pointSizes: [sparks.pts.material.uniforms.uScale], stats: () => ({ smoke: smoke.alive(), spray: spray.alive(), sparks: sparks.alive() }) };
 }

@@ -5,8 +5,11 @@
 //  chunked city, the light map, the props, the far lamp glow and the
 //  sky. update() feeds the shaders the time, the car (headlights)
 //  and lightning, hides far chunks and streams props near the camera.
+//  setDay(on) flips the whole look between the rainy neon night and a
+//  dry sunny day (sky, light, haze, rain, lamp glow, holograms…).
 // =============================================================
 
+import { Color } from 'three';
 import { sharedUniforms } from './worldMat.js';
 import { makeSignAtlas } from './signs.js';
 import { buildCity } from './city.js';
@@ -44,9 +47,17 @@ export function createWorld(scene, track, simProps) {
   let far = 700;
   let rainK = 1;
   let rainCount = 5500;
+  let day = false;
+  let beamsOn = true;
+  // the two looks: sky, haze and ambient colours (sRGB hex → linear)
+  const LOOK = {
+    night: { amb: new Color('#2c2a4a'), fog: new Color('#14132a'), top: new Color('#04040b'), hor: new Color('#2a1a48') },
+    day: { amb: new Color('#bfcde2').multiplyScalar(1.45), fog: new Color('#b7cadb'), top: new Color('#2f6fd6'), hor: new Color('#b6d0ec') },
+  };
   function fog() {
-    // rain thickens the haze a little
-    U.uFog.value.set(Math.min(110, far * 0.15) * (1 - rainK * 0.3), far * (1 - rainK * 0.08));
+    // rain thickens the haze a little; by day it's a long, pale haze
+    if (day) U.uFog.value.set(Math.min(240, far * 0.3), far);
+    else U.uFog.value.set(Math.min(110, far * 0.15) * (1 - rainK * 0.3), far * (1 - rainK * 0.08));
   }
   function setFar(f) {
     far = f;
@@ -55,17 +66,37 @@ export function createWorld(scene, track, simProps) {
   // k: 0 = dry night … 1 = downpour (roads stay damp even when it stops)
   function setRain(k) {
     rainK = k;
-    U.uRain.value = k;
-    U.uWet.value = 0.45 + 0.55 * Math.min(1, k * 1.6);
-    rain.setAmount(k, rainCount);
-    splash.setAmount(k, rainCount * 0.25);
+    const r = day ? 0 : k; // sunny days are dry: no rain, no wet road, no puddles
+    U.uRain.value = r;
+    U.uWet.value = day ? 0 : 0.45 + 0.55 * Math.min(1, k * 1.6);
+    rain.setAmount(r, rainCount);
+    splash.setAmount(r, rainCount * 0.25);
     fog();
   }
   // how many drops / whether lamp beams show (graphics quality)
   function setEffects({ drops = 5500, beams: b = true, steam: st = true } = {}) {
     rainCount = drops;
-    beams.mesh.visible = b;
+    beamsOn = b;
+    beams.mesh.visible = b && !day;
     steam.pts.visible = st;
+    setRain(rainK);
+  }
+  // neon night ⇄ sunny day
+  function setDay(on) {
+    day = !!on;
+    const L = day ? LOOK.day : LOOK.night;
+    U.uDay.value = day ? 1 : 0;
+    U.uAmb.value.copy(L.amb);
+    U.uFogCol.value.copy(L.fog);
+    U.uSkyTop.value.copy(L.top);
+    U.uSkyHor.value.copy(L.hor);
+    U.uHead.value.w = day ? 0 : 1; // headlights off by day
+    // street lamps are off by day, and the holograms only show up at night
+    glow.visible = !day;
+    holo.mesh.visible = !day;
+    beams.mesh.visible = beamsOn && !day;
+    storm.t = -1;
+    U.uFlash.value = 0;
     setRain(rainK);
   }
   setRain(1);
@@ -126,5 +157,5 @@ export function createWorld(scene, track, simProps) {
     glow.material.uniforms.uScale.value = camera.userData.pxScale || 400;
     steam.uniforms.uScale.value = camera.userData.pxScale || 400;
   }
-  return { U, update, mirrorPass, lightAt, setFar, setRain, setEffects, get fogNear() { return U.uFog.value.x; }, get fogFar() { return U.uFog.value.y; }, stats, storm, props, city, sky, glow, rain, splash, beams, holo, steam };
+  return { U, update, mirrorPass, lightAt, setFar, setRain, setEffects, setDay, get day() { return day; }, get fogColor() { return U.uFogCol.value; }, get fogNear() { return U.uFog.value.x; }, get fogFar() { return U.uFog.value.y; }, stats, storm, props, city, sky, glow, rain, splash, beams, holo, steam };
 }

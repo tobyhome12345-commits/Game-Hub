@@ -953,6 +953,10 @@ body.touch-mode .obj-stats b {
   background: var(--cyan);
   box-shadow: 0 0 10px var(--cyan);
 }
+.modes.times {
+  grid-template-columns: 1fr 1fr;
+  margin-bottom: 14px;
+}
 .bests {
   display: flex;
   gap: 22px;
@@ -1401,4 +1405,20 @@ body.touch-mode .obj-stats b {
     padding-left: 2px;
     padding-right: 2px;
   }
+}
+
+/* ---- sunny day: HUD text that sits right on the bright city gets a dark backing ---- */
+body.day .where {
+  background: rgba(6, 6, 16, 0.55);
+  border-radius: 4px;
+  padding: 4px 10px;
+  backdrop-filter: blur(6px);
+}
+body.day .drift-label,
+body.day .drift-row,
+body.day .map-hint {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 12px rgba(0, 0, 0, 0.6);
+}
+body.day .drift-pts {
+  text-shadow: 0 0 18px rgba(255, 61, 154, 0.7), 0 2px 4px rgba(0, 0, 0, 0.95), 0 0 24px rgba(0, 0, 0, 0.5);
 }

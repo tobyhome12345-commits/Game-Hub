@@ -32,7 +32,14 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - **MD2 — New places + looks:** statue squares, night-market stalls, sports courts with floodlights, a boat basin, half-built sites with cranes, fuel stops, grain silos and a big Arena. Lamps, trees, pavements and windows (warm / cool / neon) change per district.
 - **MD3 — Map:** the full map tints every district and labels all 34; the HUD shows the district (or the place, like "Night Stalls") you're driving through.
 
+## Done (sunny day)
+- **SD1 — Sunny day look:** a quick setting (menu "Time of day", pause screen button, or the **N** key) turns the neon night into a dry, sunny afternoon: blue sky with clouds and a sun, everyday brick / plaster / concrete colours, printed shop signs instead of glowing neon, natural green trees, daylight rooms behind the windows, sky reflected in the glass, a blue sea with sparkles.
+- **SD2 — Real sun shadows:** every building, tree, lamp, parked car and your own car casts a shadow (`render/sun.js`); "Sun shadows" in Graphics sets how sharp they are (Off / Low / High / Ultra). Driving into a building's shadow dims the car too.
+- **SD3 — Everything matches:** no rain, no puddles, no thunder, no rain hiss on the tyres; street lamps, headlights, light beams and the hologram koi are off; light grey tyre smoke and steam; a film-like tone curve (ACES) for daylight; HUD labels get a dark backing so they stay readable.
+- Bonus fix: the night mirror pass was reading its own picture while drawing it (the GPU silently skipped those draws), so wet roads now reflect the whole street.
+
 ## Next ideas (pick any; each is mostly a new table entry or a new file)
+- **More times of day:** sunset / golden hour (a warmer, lower `SUN_DIR` + sky colours in `LOOK`), or a slow day–night cycle.
 - **Handling extras:** saved custom setups with names, a steering sensitivity slider for sticks / wheels, and separate bests for Sim runs.
 - **Time Trial + ghost:** a new entry in `MODES`, checkpoints in `track.js`, and a recorded ghost car (save inputs at 120 Hz and replay them through `stepCar`).
 - **Drift zones:** marked areas that score ×2, with a judge line to follow (like a drift competition).

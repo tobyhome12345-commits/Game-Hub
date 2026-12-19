@@ -95,7 +95,7 @@ export const games = [
     id: 'turbo-drift',
     title: 'Turbo Drift',
     genre: 'Racing',
-    tagline: 'Slide a neon coupe through a night-time city.',
+    tagline: 'Slide a coupe through a neon night city — or a sunny one.',
     icon: '🏎️',
     colors: ['#00d4ff', '#0066ff'],
     status: 'playable',

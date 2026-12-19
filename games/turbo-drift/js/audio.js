@@ -35,8 +35,10 @@ export function createAudio() {
   let noise = null;
   let rain = null;
   let rainK = 1;
-  function setRain(k) {
+  let wetK = 1; // 0 on a dry sunny day: no tyre hiss on wet tarmac
+  function setRain(k, wet = true) {
     rainK = k;
+    wetK = wet ? 1 : 0;
     if (!rain) return;
     const t = ctx.currentTime;
     rain.r1g.gain.setTargetAtTime(0.045 * k, t, 0.5);
@@ -170,7 +172,7 @@ export function createAudio() {
     eng.scg.gain.setTargetAtTime(clamp(scrape / 15, 0, 1) * 0.18, t, 0.04);
     if (rain) {
       const v = clamp(c.speed / 45, 0, 1);
-      rain.wg.gain.setTargetAtTime(v * v * 0.07 * (0.3 + 0.7 * rainK), t, 0.1);
+      rain.wg.gain.setTargetAtTime(v * v * 0.07 * (0.3 + 0.7 * rainK) * wetK, t, 0.1);
       rain.wf.frequency.setTargetAtTime(1200 + v * 1600, t, 0.1);
     }
   }

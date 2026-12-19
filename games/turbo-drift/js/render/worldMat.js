@@ -18,9 +18,18 @@
 //     the classic long streaks of light on a rainy street, plus
 //     the mirror image from the reflection pass (High quality)
 //   • fog + lightning flashes
+//  SUNNY DAY (uDay = 1): the same city in the sun instead — sun +
+//  sky light (+ light bounced off the street), real sun shadows from
+//  the shadow pass (sun.js), daylight-dim rooms behind sky-reflecting
+//  glass, neon / lamps / LED walls turned down, dry roads (only the sea
+//  and canals still mirror the sky), haze instead of night fog.
 // =============================================================
 
 import { ShaderMaterial, Vector2, Vector3, Vector4, Color, Matrix4 } from 'three';
+
+// where the sun is (a unit vector TOWARDS it): high in the south-west, so
+// shadows fall diagonally across the street grid
+export const SUN_DIR = new Vector3(-0.45, 0.8, 0.55).normalize();
 
 export const LM_SCALE = 6; // light-map texel 1.0 = this much light (stored as sqrt)
 
@@ -48,6 +57,14 @@ export function sharedUniforms() {
     uClip: { value: -1e9 }, // the mirror pass cuts away everything below the road
     uMirror: { value: 1 }, // how strong the mirror pass shows (vs. light-map streaks)
     uSkyK: { value: 1 }, // sky brightness (dimmer while drawing the mirror: the road shows neon, not clouds)
+    // ---- sunny day ----
+    uDay: { value: 0 }, // 0 = neon night, 1 = sunny day
+    uSunDir: { value: SUN_DIR.clone() },
+    uSunCol: { value: new Color(1, 0.93, 0.82).multiplyScalar(3) },
+    uBounce: { value: new Color(0.3, 0.28, 0.25) }, // sunlight bounced up off the street
+    uShadow: { value: null }, // the sun's depth map (sun.js), compared in hardware
+    uShadowMat: { value: new Matrix4() },
+    uShadowP: { value: new Vector4(0, 1 / 2048, 0.15, 0) }, // on, texel (uv), texel (m), spare
   };
 }
 
@@ -125,6 +142,13 @@ uniform mat4 uReflMat;
 uniform float uRain;
 uniform float uClip;
 uniform float uMirror;
+uniform float uDay;
+uniform vec3 uSunDir;
+uniform vec3 uSunCol;
+uniform vec3 uBounce;
+uniform sampler2DShadow uShadow;
+uniform mat4 uShadowMat;
+uniform vec4 uShadowP;
 varying vec3 vW;
 varying vec3 vN;
 varying vec4 vCol;
@@ -163,8 +187,41 @@ vec3 carLight(vec3 P, vec3 N){
   // tail lights: a red glow behind the car
   vec2 tp = vec2(uCar.x, uCar.y) - F * 2.5;
   float td = length(P.xz - tp);
-  vec3 tail = vec3(1., .05, .08) * (.13 + uBrake * .8) * (1. - smoothstep(0., 4.5, td)) * smoothstep(1.4, .2, P.y);
+  vec3 tail = vec3(1., .05, .08) * (.13 + uBrake * .8) * (1. - uDay * .85) * (1. - smoothstep(0., 4.5, td)) * smoothstep(1.4, .2, P.y);
   return head + tail * max(N.y, .3);
+}
+
+// ---- the sun's shadow: 1 = in the sun, 0 = in shadow ----
+//  The lookup point is pushed out along the normal (more on faces turned
+//  away from the sun) and a little toward the sun, so surfaces never
+//  shadow themselves. 3×3 hardware-compared taps (each one bilinear) =
+//  soft edges. Fades out at the edge of the shadow map.
+float sunShadow(vec3 P, vec3 N){
+  if (uShadowP.x < .5) return 1.;
+  float ndl = dot(N, uSunDir);
+  vec3 q = P + N * uShadowP.z * (1.2 + 2.2 * (1. - abs(ndl))) + uSunDir * .08;
+  vec3 c = (uShadowMat * vec4(q, 1.)).xyz;
+  vec2 e = min(c.xy, 1. - c.xy);
+  float edge = smoothstep(0., .08, min(e.x, e.y));
+  if (edge <= 0. || c.z >= 1.) return 1.;
+  float t = uShadowP.y;
+  float s = 0.;
+  for (int i = -1; i <= 1; i++)
+    for (int j = -1; j <= 1; j++) s += texture(uShadow, vec3(c.xy + vec2(float(i), float(j)) * t, c.z));
+  return mix(1., s / 9., edge);
+}
+// daytime colours: real materials, not neon-night tints (less saturated
+// pavements, roofs and glass; teal trees turn a natural green)
+vec3 dayCol(vec3 c, int st){
+  float l = dot(c, vec3(.2126, .7152, .0722));
+  bool wall = st == 0 || st == 2 || st == 3 || st == 5;
+  float k = st == 7 || st == 15 ? .3 : st == 6 ? .4 : st == 1 ? .55 : wall ? .72 : st == 14 || st == 18 ? .85 : 1.;
+  c = mix(vec3(l), c, k);
+  // night palettes use very dark paint (neon does the work); in the sun
+  // walls get everyday brick / plaster / concrete brightness instead
+  if (wall) c *= max(l, .06 + .5 * l) / max(l, .002);
+  if (st == 17 && c.g > c.r) { c.b = min(c.b, c.g * .32); c.r = max(c.r, c.g * .42); } // natural leaf green
+  return c;
 }
 
 vec3 cityLight(vec3 P, vec3 N){
@@ -296,7 +353,9 @@ void main(){
   // the view ray in a wall's own frame: (along the wall = +u, up, into the building)
   vec3 Tw = normalize(cross(vec3(0., 1., 0.), N) + vec3(1e-5, 0., 0.));
   vec3 vin = vec3(dot(-V, Tw), -V.y, dot(V, N));
-  vec3 alb = vCol.rgb;
+  bool D = uDay > .5;
+  vec3 vc = D ? dayCol(vCol.rgb, st) : vCol.rgb;
+  vec3 alb = vc;
   vec3 emis = vec3(0.);
   float glassK = 0.;   // sky / city reflection on glass
   float wetK = 0.;     // up-facing wet sheen
@@ -325,12 +384,13 @@ void main(){
     vec3 e = vec3(0.);
     if (far < .99) {
       vec3 rm = room(fract(uv / rc), rc, 9., vin, rnd, 1);
-      e = mix(rm * vec3(.006, .008, .016), rm * lc * .55, lit) * (1. - frame);
+      // (by day: the offices are dim next to the sunny street)
+      e = (D ? rm * vec3(.06, .065, .07) : mix(rm * vec3(.006, .008, .016), rm * lc * .55, lit)) * (1. - frame);
     }
-    vec3 eAvg = chance * lc * .38 * .85;
+    vec3 eAvg = D ? vec3(.025) : chance * lc * .38 * .85;
     emis = mix(e, eAvg, far);
-    alb = mix(mix(vCol.rgb * .05, vCol.rgb * .3, frame), vCol.rgb * .1, far);
-    glassK = mix(1. - frame, .85, far) * (1. - mix(lit, chance, far) * .6);
+    alb = mix(mix(vc * .05, vc * .3, frame), vc * .1, far);
+    glassK = mix(1. - frame, .85, far) * (D ? 1. : 1. - mix(lit, chance, far) * .6);
   } else if (st == 2) {
     // ---- apartments: punched windows into little rooms, sills, grime, AC units ----
     vec2 cs = vec2(3.4, 3.2);
@@ -344,14 +404,20 @@ void main(){
     float lit = step(.5, r);
     vec3 lc = moodLight(pat, fract(r2 * 3.7), roomLight(r2));
     vec3 e = vec3(0.);
-    if (far < .99 && win > 0.) {
+    if (far < .99 && win > 0. && D) {
+      // daytime: rooms lit only by the window; some curtains drawn
+      vec3 rm = room(f, cs, 4.2, vin, r + r2, 0);
+      float cur = step(.72, fract(r2 * 7.7));
+      float blinds = .55 + .45 * step(.45, fract(f.y * 11.));
+      e = win * mix(rm * vec3(.07, .068, .066), mix(vec3(.6), vc, .35) * blinds * .14, cur * .85);
+    } else if (far < .99 && win > 0.) {
       vec3 rm = room(f, cs, 4.2, vin, r + r2, 0);
       vec3 inside = rm * lc * .75;
       // curtains / blinds glowing in front of some rooms
       float cur = step(.72, fract(r2 * 7.7));
       float blinds = .55 + .45 * step(.45, fract(f.y * 11.));
       float side = max(sbox(f.x, .2, .34 + .1 * fract(r * 9.), w.x), sbox(f.x, .62 - .1 * fract(r * 5.), .76, w.x));
-      inside = mix(inside, lc * mix(vec3(.5), vCol.rgb * 1.2, .3) * blinds * .45, cur * .8);
+      inside = mix(inside, lc * mix(vec3(.5), vc * 1.2, .3) * blinds * .45, cur * .8);
       inside = mix(inside, lc * vec3(.6, .35, .3) * .35, side * (1. - cur) * step(.4, r2));
       vec3 dark = rm * vec3(.008, .01, .02);
       float tv = step(.84, fract(r * 11.3)) * (.55 + .45 * sin(uTime * (5. + r2 * 4.) + r * 30.) * sin(uTime * 2.3 + r2 * 9.));
@@ -363,13 +429,13 @@ void main(){
     float slab = 1. - sbox(f.y, .05, 1.1, w.y) * .35;
     // rain grime: streaks running down from the sills
     float grime = smoothstep(.3, .8, noise(vec2(uv.x * 2.2, uv.y * .12 + seed))) * sbox(f.x, .22, .74, w.x) * step(f.y, .3);
-    vec3 wall = vCol.rgb * .55 * slab * (1. - grime * .35) * (.9 + .2 * noise(uv * .7 + seed * 9.));
+    vec3 wall = vc * .55 * slab * (1. - grime * .35) * (.9 + .2 * noise(uv * .7 + seed * 9.));
     vec3 a = mix(wall, vec3(.012, .014, .02), win);
     a = mix(a, vec3(.6), sill * .5);
     a = mix(a, vec3(.09), ac);
-    emis = mix(e, .5 * .25 * .55 * lc, far);
-    alb = mix(a, vCol.rgb * .4, far);
-    glassK = win * (1. - lit) * .5 * (1. - far);
+    emis = mix(e, D ? vec3(.02) : .5 * .25 * .55 * lc, far);
+    alb = mix(a, vc * .4, far);
+    glassK = D ? win * .55 * (1. - far) + far * .12 : win * (1. - lit) * .5 * (1. - far);
   } else if (st == 3) {
     // ---- office: ribbon windows + fins, open-plan floors behind ----
     vec2 cs = vec2(4., 3.6);
@@ -389,29 +455,30 @@ void main(){
     vec3 e = vec3(0.);
     if (far < .99 && win > 0.) {
       vec3 rm = room(fract(uv / rc), rc, 10., vin, rnd, 1);
-      e = win * (1. - fin) * mix(rm * vec3(.006, .008, .016), rm * lc * .5, lit);
+      e = win * (1. - fin) * (D ? rm * vec3(.065, .068, .072) : mix(rm * vec3(.006, .008, .016), rm * lc * .5, lit));
     }
-    emis = mix(e, .5 * lc * .58 * .22, far);
-    alb = mix(mix(vCol.rgb * .5, vec3(.015, .02, .03), win * (1. - fin)), vCol.rgb * .25, far);
-    glassK = win * (1. - fin) * (1. - lit) * .7 * (1. - far);
+    emis = mix(e, D ? vec3(.022) : .5 * lc * .58 * .22, far);
+    alb = mix(mix(vc * .5, vec3(.015, .02, .03), win * (1. - fin)), vc * .25, far);
+    glassK = D ? win * (1. - fin) * .75 * (1. - far) + far * .14 : win * (1. - fin) * (1. - lit) * .7 * (1. - far);
   } else if (st == 4) {
     // ---- shop front (one bay; vCol = colour inside, pat 1 = shutter down) ----
     float w = fw.x * 2.;
     float pil = 1. - sbox(uv.x, .32, 99., w);
     float glassA = sbox(uv.y, .45, 3.15, fw.y * 2.) * (1. - pil);
     float strip = sbox(uv.y, 3.28, 3.42, fw.y * 2.) * (1. - pil);
-    vec3 wall = vec3(.05, .05, .06);
+    vec3 wall = D ? vec3(.2, .2, .21) : vec3(.05, .05, .06);
     if (pat == 1) {
       float rib = .55 + .45 * step(.5, fract(uv.y * 7.));
       alb = mix(wall, vec3(.18, .19, .22) * rib, glassA);
-      emis = strip * vCol.rgb * .4;
+      emis = strip * vc * (D ? .06 : .4);
+      if (D) alb = mix(alb, vc * .5, strip); // by day the sign band is just paint
     } else {
       // inside: a real-looking shop (shelves of colourful goods, ceiling lights)
       float bw = max(vCol.a * 255. / 16., 2.);
       vec3 inside = vec3(0.);
       if (glassA > 0.) {
         vec3 rm = room(vec2(uv.x / bw, (uv.y - .45) / 2.7), vec2(bw, 2.7), 6., vin, seed * 3.7 + floor(vW.x * .1 + vW.z * .1) * .13, 2);
-        inside = rm * mix(vec3(1., .92, .8), vCol.rgb, .55);
+        inside = rm * mix(vec3(1., .92, .8), vc, .55);
       }
       float person = step(h21(vec2(floor(uv.x / 1.3), seed)), .12) * sbox(fract(uv.x / 1.3), .4, .6, w) * sbox(uv.y, .45, 2.1, fw.y * 2.);
       inside *= 1. - person * .85;
@@ -419,9 +486,10 @@ void main(){
       float mul = bw > 5. ? sbox(uv.x, bw * .5 - .05, bw * .5 + .05, w) : 0.;
       float door = sbox(uv.x, .5, .58, w) + sbox(uv.x, 1.6, 1.68, w) + sbox(uv.y, 2.35, 2.42, fw.y * 2.) * sbox(uv.x, .5, 1.68, w);
       float fr = clamp(mul + door * step(uv.y, 2.42), 0., 1.) * glassA;
-      emis = (glassA * (1. - fr) * inside * .7 + strip * vCol.rgb * 2.4) * em;
-      alb = mix(mix(wall, vec3(.01), glassA), vec3(.05), fr);
-      glassK = glassA * (1. - fr) * .35;
+      emis = (glassA * (1. - fr) * inside * (D ? .4 : .7) + strip * vc * (D ? .3 : 2.4)) * em;
+      alb = mix(mix(wall, vec3(.01), glassA), vec3(D ? .14 : .05), fr);
+      if (D) alb = mix(alb, vc * .5, strip);
+      glassK = glassA * (1. - fr) * (D ? .5 : .35);
     }
   } else if (st == 5) {
     // ---- warehouse: ribbed panels, roller doors, high windows ----
@@ -431,13 +499,13 @@ void main(){
     float slat = .75 + .25 * step(.5, fract(uv.y * 4.));
     float hw = sbox(uv.y, 6.6, 7.4, fw.y * 2.) * sbox(fract(uv.x / 4.), .1, .9, fw.x / 4. * 2.);
     float lit = step(.6, h21(vec2(floor(uv.x / 4.), seed * 9.)));
-    alb = vCol.rgb * .5 * rib;
+    alb = vc * .5 * rib;
     alb = mix(alb, vec3(.16, .16, .17) * slat, door);
     alb = mix(alb, vec3(.01), hw);
-    emis = hw * lit * vec3(1., .85, .6) * .9;
+    emis = D ? vec3(0.) : hw * lit * vec3(1., .85, .6) * .9;
   } else if (st == 6) {
     // ---- roof: gravel ----
-    alb = vCol.rgb * (.25 + .2 * noise(vW.xz * 1.7)) ;
+    alb = vc * (.25 + .2 * noise(vW.xz * 1.7)) ;
   } else if (st == 7) {
     // ---- paving slabs (world xz); pat 1 = big plaza slabs ----
     float sz = pat == 1 ? 2.4 : 1.1;
@@ -446,7 +514,7 @@ void main(){
     vec2 w = fwidth(q) * 1.5;
     float gap = 1. - sbox(f.x, .04, .96, w.x) * sbox(f.y, .04, .96, w.y);
     float t = .8 + .25 * h21(floor(q));
-    alb = vCol.rgb * t * (1. - gap * .45) * (.85 + .3 * noise(vW.xz * .6));
+    alb = vc * t * (1. - gap * .45) * (.85 + .3 * noise(vW.xz * .6));
     pud = smoothstep(.6, .66, fbm(vW.xz * .09 + 5.)) * .9;
     rough = .42 - gap * .2;
     wetK = .6 + .3 * gap;
@@ -454,9 +522,10 @@ void main(){
     // ---- asphalt ----
     float n1 = noise(vW.xz * 5.3);
     float n2 = fbm(vW.xz * .12);
-    alb = vec3(.07, .07, .085) * (.6 + .5 * n1) * (.75 + .5 * n2);
+    alb = D ? vec3(.068, .068, .07) * (.86 + .2 * n1) * (.82 + .36 * n2) // sunlit: fine, even grain
+            : vec3(.07, .07, .085) * (.6 + .5 * n1) * (.75 + .5 * n2);
     float patch2 = smoothstep(.62, .66, fbm(vW.xz * .045 + 3.));
-    alb = mix(alb, vec3(.04, .04, .05), patch2);
+    alb = mix(alb, D ? vec3(.045, .045, .048) : vec3(.04, .04, .05), patch2);
     pud = puddleAt(vW.xz);
     rough = .3 + .16 * n2 - .08 * patch2;
     wetK = .75 + .25 * pud;
@@ -468,7 +537,7 @@ void main(){
     if (pat == 3) { float v = uv.y; m = sbox(v, 0., .16, fw.y * 2.) + sbox(v, .34, .5, fw.y * 2.); }
     float worn = .65 + .35 * noise(vW.xz * 3.);
     if (m < .02) discard;
-    alb = vCol.rgb * .75 * worn * m;
+    alb = vc * .75 * worn * m;
     pud = puddleAt(vW.xz);
     rough = .4;
     wetK = .7;
@@ -477,8 +546,8 @@ void main(){
     float fl = 1.;
     if (pat == 1) fl = step(.18, h21(vec2(floor(uTime * 9.), seed * 99.))) * .8 + .2;
     if (pat == 2) fl = .55 + .45 * sin(uTime * 3. + seed * 40.);
-    emis = vCol.rgb * em * fl;
-    alb = vCol.rgb * .1;
+    emis = vc * em * fl * (D ? .04 : 1.);
+    alb = D ? mix(vec3(dot(vc, vec3(.3, .55, .15))), vc, .35) * .45 : vc * .1; // by day: a muted painted trim
   } else if (st == 11) {
     // ---- sign / billboard from the atlas (uv = atlas uv) ----
     vec4 t = texture2D(uSigns, uv);
@@ -505,16 +574,21 @@ void main(){
       c *= mix(dots * 1.15, 1., smoothstep(.25, .7, max(lw.x, lw.y)));
       t.rgb = c;
     }
-    emis = t.rgb * em * fl * vCol.rgb;
+    emis = t.rgb * em * fl * vc;
     alb = vec3(.02);
+    if (D && pat == 3) emis *= .5;
+    else if (D) {
+      alb = clamp(t.rgb * vc, 0., 1.) * .7 + .03;
+      emis *= .06;
+    }
   } else if (st == 12) {
     // ---- grass ----
-    alb = vec3(.05, .11, .06) * (.6 + .6 * fbm(vW.xz * .4)) * (.8 + .4 * noise(vW.xz * 6.));
+    alb = vec3(.05, .11, .06) * (.6 + .6 * fbm(vW.xz * .4)) * (.8 + .4 * noise(vW.xz * 6.)) * (D ? 1.25 : 1.);
     rough = .85;
     wetK = .25;
   } else if (st == 13) {
-    // ---- sea ----
-    alb = vec3(.004, .01, .02);
+    // ---- sea (by day: blue-green, with slow darker swell patches) ----
+    alb = D ? vec3(.012, .036, .056) * (.75 + .5 * noise(vW.xz * .05 + uTime * .03)) : vec3(.004, .01, .02);
     pud = 1.;
     rough = .1;
     wetK = 1.;
@@ -522,35 +596,46 @@ void main(){
     // ---- shipping container: ribs, rust, door bars on the ends ----
     float rib = .72 + .28 * smoothstep(-.3, .3, sin(uv.x * 6.2832 * 3.));
     float rust = smoothstep(.55, .8, fbm(uv * vec2(.5, 1.2) + seed * 20.));
-    alb = vCol.rgb * .55 * rib;
+    alb = vc * .55 * rib;
     alb = mix(alb, vec3(.12, .06, .03), rust * .6);
     float band = 1. - sbox(fract(uv.y / 2.6), .03, .97, fw.y / 2.6 * 2.);
     alb *= 1. - band * .5;
   } else if (st == 15) {
     // ---- kerb / concrete ----
-    alb = vCol.rgb * (.75 + .25 * noise(vW.xz * 4. + vW.y * 3.));
+    alb = vc * (.75 + .25 * noise(vW.xz * 4. + vW.y * 3.));
     rough = .55;
     wetK = .45;
   } else if (st == 16) {
     // ---- awning: stripes along u ----
     float s2 = step(.5, fract(uv.x / 1.1));
-    alb = mix(vCol.rgb, vec3(.85), s2 * .7) * .7;
-    emis = alb * .08;
+    alb = mix(vc, vec3(.85), s2 * .7) * .7;
+    emis = alb * (D ? 0. : .08);
   } else if (st == 17) {
     // ---- tree leaves (soft, lit from below by the street) ----
-    alb = vCol.rgb * (.65 + .5 * noise(vW.xz * 2. + vW.y * 2.));
+    alb = vc * (.65 + .5 * noise(vW.xz * 2. + vW.y * 2.));
   } else if (st == 18) {
     // ---- painted metal (poles, bins…) ----
-    alb = vCol.rgb * .6;
+    alb = vc * .6;
     rough = .5;
     wetK = .2;
   }
 
   // ---- lighting ----
-  vec3 L = uAmb * (.45 + .55 * max(N.y, 0.)) * (st == 17 ? 1.4 : 1.);
-  L += cityLight(vW, N);
-  L += carLight(vW, N);
-  L += uFlash * vec3(.55, .6, .95) * (.25 + .75 * max(N.y, 0.));
+  vec3 L;
+  float sh = 1.;
+  if (D) {
+    // sun (+ shadows) + sky (less of it deep in a street) + light bounced off the street
+    sh = sunShadow(vW, N);
+    float ndl = st == 17 ? max(dot(N, uSunDir) * .6 + .4, 0.) : max(dot(N, uSunDir), 0.);
+    float open = mix(.8, 1., smoothstep(0., 30., vW.y)) * (abs(N.y) < .5 ? mix(.72, 1., smoothstep(0., 2.5, vW.y)) : 1.);
+    L = uSunCol * ndl * sh + uAmb * (.74 + .26 * N.y) * open + uBounce * (.5 - .5 * N.y) * open * 1.7;
+    L += carLight(vW, N) * .15;
+  } else {
+    L = uAmb * (.45 + .55 * max(N.y, 0.)) * (st == 17 ? 1.4 : 1.);
+    L += cityLight(vW, N);
+    L += carLight(vW, N);
+    L += uFlash * vec3(.55, .6, .95) * (.25 + .75 * max(N.y, 0.));
+  }
   vec3 col = alb * L + emis;
 
   // ---- glass: sky + city glow reflection (fresnel) ----
@@ -558,8 +643,15 @@ void main(){
     vec3 R = reflect(-V, N);
     float fres = .06 + .94 * pow(1. - max(dot(N, V), 0.), 5.);
     vec3 sky = skyCol(R);
-    vec3 street = lmAt(vW.xz + R.xz * 18.) * .12 * step(R.y, 0.);
-    col += (sky * .6 + street) * glassK * (.35 + fres);
+    if (D) {
+      // the sky above, the sunny city below the horizon, and a hard sun glint
+      vec3 below = mix(uSkyHor * .55, vec3(.16, .16, .17) * (uSunCol.g * .35 + .3), smoothstep(0., -.25, R.y));
+      col += mix(sky, below, step(R.y, 0.)) * .55 * glassK * (.35 + fres);
+      col += uSunCol * pow(max(dot(R, uSunDir), 0.), 900.) * 6. * glassK * sh;
+    } else {
+      vec3 street = lmAt(vW.xz + R.xz * 18.) * .12 * step(R.y, 0.);
+      col += (sky * .6 + street) * glassK * (.35 + fres);
+    }
   }
 
   // ---- wet ground: puddles + glossy streaky reflections ----
@@ -567,9 +659,10 @@ void main(){
   //  without it — the light map's light SOURCES) is smeared into long
   //  vertical streaks the rougher the surface is. Puddles are nearly
   //  sharp; rain rings and ripples wobble everything.
-  if (N.y > .7 && wetK > 0.) {
-    float wk = wetK * uWet;
-    float pd = pud * min(1., uWet * 1.4);
+  float wetNow = st == 13 ? 1. : uWet;
+  if (N.y > .7 && wetK > 0. && wetNow > .005) {
+    float wk = wetK * wetNow;
+    float pd = pud * min(1., wetNow * 1.4);
     float r = mix(rough, .06, pd);
     float ndv = max(dot(N, V), 0.);
     float F = .04 + .96 * pow(1. - ndv, 5.);
@@ -580,11 +673,12 @@ void main(){
     float dc = length(toCam);
     vec3 rings = vec3(0.);
     if (dc < 45. && uRain > .01) rings = rainRings(vW.xz, uTime) * (1. - smoothstep(20., 45., dc)) * uRain;
-    rip *= max(uRain, .15) * (1. - smoothstep(25., 90., dc)); // far away it melts into the gloss
+    rip *= (D && st == 13 ? .55 : max(uRain, .15)) * (1. - smoothstep(25., 90., dc)); // far away it melts into the gloss
     vec2 tilt = rip * (.3 + .7 * r) + rings.xy * (.45 + .55 * pd);
     // how strongly it mirrors (stylised: rainy-night photos look like this)
     float refK = wk * mix(.18 + .72 * F, .3 + .62 * F, pd);
-    vec3 refl = skyCol(reflect(-V, N)) * .3;
+    vec3 Nw = D && st == 13 ? normalize(N + vec3(rip.x, 0., rip.y) * .8) : N; // little waves by day
+    vec3 refl = skyCol(reflect(-V, Nw)) * (D && st == 13 ? .55 : .3);
     // the light map's light sources, seen in the road (the cheap reflection)
     vec2 dir = toCam / max(dc, .01);
     vec3 streak = vec3(0.);
@@ -592,7 +686,7 @@ void main(){
       float t = dc * (.35 + float(k) * .44) + 1.;
       streak += srcAt(vW.xz - dir * t + tilt * (.2 + t * .006)) * (1. - float(k) * .1);
     }
-    streak *= (.4 + .8 * F) * wk;
+    streak *= (.4 + .8 * F) * wk * (1. - uDay);
     if (uReflOn > .5) {
       vec4 rp = uReflMat * vec4(vW, 1.);
       vec2 ruv = rp.xy / rp.w + rip * (.002 + .006 * r) + rings.xy * (.006 + .02 * pd);
@@ -625,6 +719,11 @@ void main(){
       streak *= 1. - .85 * uMirror;
     }
     col += refl * refK + streak + rings.z * (skyCol(vec3(0., 1., 0.)) * .3 + lmAt(vW.xz) * .12) * wk * (.4 + .6 * pd);
+    if (D) {
+      // sunlight sparkling on the water
+      vec3 Rw = reflect(-V, normalize(vec3(tilt.x * 5., 1., tilt.y * 5.)));
+      col += uSunCol * pow(max(dot(Rw, uSunDir), 0.), 260.) * 2.4 * wk * sh;
+    }
   }
 
   // ---- fog ----
@@ -634,7 +733,7 @@ void main(){
 #endif
   float fogK = smoothstep(uFog.x, uFog.y, d);
   fogK = (1. - (1. - fogK) * (1. - fogK)) * .94;
-  vec3 fogC = uFogCol + lmAt(vW.xz) * .045 + uFlash * vec3(.2, .22, .35);
+  vec3 fogC = D ? uFogCol : uFogCol + lmAt(vW.xz) * .045 + uFlash * vec3(.2, .22, .35);
   col = mix(col, fogC, fogK);
   gl_FragColor = vec4(col, 1.);
   #include <tonemapping_fragment>

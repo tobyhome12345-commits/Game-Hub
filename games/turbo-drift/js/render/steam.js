@@ -62,6 +62,7 @@ export function createSteam(track, U) {
     uCar: U.uCar,
     uHead: U.uHead,
     uFog: U.uFog,
+    uDay: U.uDay,
     uScale: { value: 400 },
     uWind: { value: [1.1, 0.5] },
   };
@@ -78,6 +79,7 @@ export function createSteam(track, U) {
       uniform vec4 uCar;
       uniform vec4 uHead;
       uniform vec2 uFog;
+      uniform float uDay;
       uniform float uScale;
       uniform vec2 uWind;
       varying vec3 vC;
@@ -105,7 +107,7 @@ export function createSteam(track, U) {
         float fd = dot(rr, F);
         float lat = abs(dot(rr, vec2(F.y, -F.x)));
         float head = step(0., fd) * (1. - smoothstep(.3, .8, lat / max(fd, .1))) / (1. + fd * fd * .004) * uHead.w * step(p.y, 3.);
-        vC = vec3(.07, .075, .1) + lm * .55 + uHead.rgb * head * .45;
+        vC = uDay > .5 ? vec3(.32, .33, .35) : vec3(.07, .075, .1) + lm * .55 + uHead.rgb * head * .45; // (in daylight: plain white steam)
         if (vA < .002) gl_Position = vec4(0., 0., 2., 1.);
       }`,
     fragmentShader: /* glsl */ `
