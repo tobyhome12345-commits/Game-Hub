@@ -11,7 +11,6 @@
 //  through a thin barrier, even at top speed.
 // =============================================================
 
-import { TUNING } from './car.js';
 import { PROPS } from './track.js';
 
 export const BUMP = {
@@ -24,10 +23,17 @@ export const BUMP = {
   coneSpin: 6,
 };
 
-const M = TUNING.mass;
-const I = TUNING.inertia;
-const HL = TUNING.halfL;
-const HW = TUNING.halfW;
+// the current car's mass, inertia and half size (every vehicle is different: set by use(c))
+let M = 1;
+let I = 1;
+let HL = 1;
+let HW = 1;
+function use(c) {
+  M = c.T.mass;
+  I = c.T.inertia;
+  HL = c.T.halfL;
+  HW = c.T.halfW;
+}
 
 // the car's 4 corners in world space (+ its axes)
 function carFrame(c, out) {
@@ -188,6 +194,7 @@ function impulse(c, hit, bounce, fric) {
 
 // resolve the car against every solid shape near it. Returns the deepest leftover overlap.
 export function collideCar(c, track, contact) {
+  use(c);
   let left = 0;
   for (let it = 0; it < 3; it++) {
     carFrame(c, F);
@@ -272,6 +279,7 @@ const TOUCH = [];
 export function stepProps(P, c, track, dt, events) {
   if (Array.isArray(P)) return; // old callers
   P.t += dt;
+  use(c);
   carFrame(c, F);
   // 1. props near the car (by their home cell) + any that are moving / moved
   TOUCH.length = 0;
@@ -413,6 +421,7 @@ function edgePoints(c) {
 
 // how far is the nearest wall from the car's body (for "close to the wall" drift bonuses)
 export function wallGap(c, track, reach = 4) {
+  use(c);
   carFrame(c, F);
   let best = reach;
   for (const s of track.near(c.x, c.z, HL + reach)) {

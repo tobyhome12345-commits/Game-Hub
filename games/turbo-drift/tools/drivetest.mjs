@@ -1,7 +1,8 @@
 // =============================================================
 //  DRIVE TEST — bots check the car feels right and never glitches
 // =============================================================
-//  node games/turbo-drift/tools/drivetest.mjs [--only=accel,brake,grip,drift,power,sim,lap,walls,fuzz,tune,score,speed] [--runs=N] [--verbose]
+//  node games/turbo-drift/tools/drivetest.mjs [--only=accel,brake,grip,drift,power,sim,lap,walls,fuzz,tune,score,speed] [--car=aurora,titan,…] [--runs=N] [--verbose]
+//  Every vehicle in CARS (js/core/cars.js) runs the driving checks with its own targets (TARGETS below).
 //  (the smoothness of the drifting itself is checked by tools/feel.mjs)
 //  Prints DRIVE OK when every check passes.
 // =============================================================
@@ -14,6 +15,22 @@ import { wallGap } from '../js/core/collide.js';
 import { drifter } from './drifter.mjs';
 import { OPTIONS, PICKS, makeHandling, matchPicks } from '../js/core/handling.js';
 import { HANDLING } from '../js/core/car.js';
+import { CARS, DEFAULT_CAR } from '../js/core/cars.js';
+
+// per vehicle: 0–100 km/h (s), top speed (km/h), 100–0 braking (m)
+// + what its drivetrain should do: power = flooring it in a turn kicks the tail out (rear-drive only),
+//   simSpin = sim with hands off spins it (rear-drive only), sim = a skilled driver holds sim drifts
+//   (else a handbrake flick must slide and catch cleanly; flick = how long to hold the handbrake, s)
+const TARGETS = {
+  pip: { t100: [6, 9], top: [165, 200], brake: [32, 46], power: false, simSpin: false, sim: false },
+  aurora: { t100: [4.5, 7.5], top: [190, 235], brake: [30, 45], power: true, simSpin: true, sim: true },
+  vandal: { t100: [3.6, 5], top: [260, 310], brake: [30, 45], power: true, simSpin: true, sim: true },
+  zenith: { t100: [2.2, 3.2], top: [340, 400], brake: [28, 42], power: false, simSpin: false, sim: false },
+  brute: { t100: [5.5, 8], top: [175, 215], brake: [38, 55], power: false, simSpin: false, sim: false },
+  titan: { t100: [10, 17], top: [125, 155], brake: [45, 65], power: false, simSpin: false, sim: false, flick: 0.6 },
+  hornet: { t100: [2.2, 3.4], top: [380, 450], brake: [30, 46], power: false, simSpin: false, sim: false },
+  comet: { t100: [2.5, 4], top: [440, 520], brake: [30, 46], power: false, simSpin: false, sim: false },
+};
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -22,6 +39,9 @@ const args = Object.fromEntries(
   }),
 );
 const only = args.only ? String(args.only).split(',') : null;
+const CAR_IDS = args.car ? String(args.car).split(',') : Object.keys(CARS);
+for (const id of CAR_IDS) if (!CARS[id] || !TARGETS[id]) throw new Error(`no vehicle / targets for "${id}"`);
+let CAR = DEFAULT_CAR; // the vehicle under test
 const RUNS = Number(args.runs || 8);
 const V = !!args.verbose;
 const DEG = 180 / Math.PI;
@@ -30,14 +50,21 @@ const ok = (name, pass, msg) => {
   console.log(`${pass ? '  ok ' : ' FAIL'}  ${name.padEnd(12)} ${msg}`);
   if (!pass) fails++;
 };
+const inR = (v, [a, b]) => v >= a && v <= b;
 const want = (n) => !only || only.includes(n);
-const open = () => createSim(makeTrack([], [], { spawn: { x: 0, z: 0, h: 0 } }));
+const open = (handling = 'arcade') => createSim(makeTrack([], [], { spawn: { x: 0, z: 0, h: 0 } }), { handling, car: CAR });
 const set = (S, speed, h = 0) => {
   placeCar(S.car, 0, 0, h);
   S.car.vx = Math.sin(h) * speed;
   S.car.vz = Math.cos(h) * speed;
   S.car.speed = S.car.u = speed;
-  S.car.gear = speed > 30 ? 3 : speed > 20 ? 2 : speed > 12 ? 1 : 0;
+  // a gear that fits the speed (like cruising in it), and a jet's turbine half spun up
+  const T = S.car.T;
+  const rpmIn = (g) => (speed / T.wheelR) * T.gears[g] * T.final * (60 / (2 * Math.PI));
+  let g = 0;
+  while (g < T.gears.length - 1 && rpmIn(g) > T.shiftUp * 0.8) g++;
+  S.car.gear = g;
+  S.car.spool = T.jet ? 0.4 : 0;
 };
 function rng(seed) {
   let s = seed >>> 0 || 1;
@@ -47,19 +74,67 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 // spun: the travel direction is more than 110° from the nose (car.beta folds back past 90°, so measure it here)
 const spunOut = (c) => c.speed > 3 && Math.abs(Math.atan2(-c.vx * Math.cos(c.h) + c.vz * Math.sin(c.h), c.vx * Math.sin(c.h) + c.vz * Math.cos(c.h))) > 110 / DEG;
 
+// a bot that holds a drift at `target` angle (rad, + = left drift)
+function holdDrift(c, target) {
+  const s = Math.sign(target);
+  const err = Math.abs(target) - s * c.beta; // + = needs more angle
+  return {
+    throttle: Math.max(0, Math.min(1, 0.65 + err * 2.5)),
+    steer: -s * Math.max(-1, Math.min(1, 0.35 + err * 2.5)),
+  };
+}
+
+// ---------- 8. fuzz: random driving round the real city ----------
+// one random drive; adds every problem it sees to `add`, returns the steps done
+function fuzzDrive(S, r, secs, add) {
+  const c = S.car;
+  let inp = {};
+  let last = { x: c.x, z: c.z, h: c.h };
+  let i = 0;
+  for (; i < 120 * secs; i++) {
+    if (i % 30 === 0) {
+      inp = {
+        throttle: r() < 0.75 ? r() : 0,
+        brake: r() < 0.15 ? r() : 0,
+        steer: r() * 2 - 1,
+        handbrake: r() < 0.2,
+      };
+      if (r() < 0.004) resetCar(S);
+    }
+    stepSim(S, inp, STEP);
+    if (![c.x, c.z, c.h, c.vx, c.vz, c.w, c.rpm].every(Number.isFinite)) {
+      add('nan');
+      break;
+    }
+    if (S.left > 0.02) add('inside');
+    if (blocked(TRACK, c.x, c.z)) add('tunnel');
+    if (c.speed > c.T.maxSpeed + 2) add('speed');
+    if (!inBounds(c.x, c.z, -0.5)) add('out');
+    const jump = Math.hypot(c.x - last.x, c.z - last.z);
+    if (jump > 1.2 && S.events.at(-1)?.type !== 'reset') add('jump');
+    if (Math.abs(wrap(c.h - last.h)) > 0.2 && S.events.at(-1)?.type !== 'reset') add('spinpop');
+    last = { x: c.x, z: c.z, h: c.h };
+    S.events.length = 0;
+  }
+  return i;
+}
+for (CAR of CAR_IDS) {
+const TG = TARGETS[CAR];
+const TT = CARS[CAR].T;
+console.log(`\n— ${CARS[CAR].name} (${CAR}) —`);
 // ---------- 1. acceleration + top speed ----------
 if (want('accel')) {
   const S = open();
   let t = 0;
   let t100 = 0;
-  while (t < 45) {
+  while (t < 75) {
     stepSim(S, { throttle: 1 }, STEP);
     t += STEP;
     if (!t100 && S.car.speed > 100 / 3.6) t100 = t;
   }
   const top = S.car.speed * 3.6;
-  ok('accel', t100 > 4.5 && t100 < 7.5, `0–100 km/h in ${t100.toFixed(2)} s (want 4.5–7.5)`);
-  ok('top speed', top > 190 && top < 235, `${top.toFixed(0)} km/h (want 190–235), gear ${S.car.gear + 1}`);
+  ok('accel', inR(t100, TG.t100), `0–100 km/h in ${t100.toFixed(2)} s (want ${TG.t100.join('–')})`);
+  ok('top speed', inR(top, TG.top), `${top.toFixed(0)} km/h (want ${TG.top.join('–')}), gear ${S.car.gear + 1}`);
   ok('straight', Math.abs(S.car.x) < 0.05 && Math.abs(S.car.h) < 0.01, `drift off line ${S.car.x.toFixed(3)} m`);
 }
 
@@ -73,14 +148,14 @@ if (want('brake')) {
     t += STEP;
   }
   const d = S.car.z;
-  ok('brake', d > 30 && d < 45 && Math.abs(S.car.h) < 0.03, `100–0 in ${d.toFixed(1)} m / ${t.toFixed(2)} s, turned ${(S.car.h * DEG).toFixed(1)}°`);
+  ok('brake', inR(d, TG.brake) && Math.abs(S.car.h) < 0.03, `100–0 in ${d.toFixed(1)} m / ${t.toFixed(2)} s (want ${TG.brake.join('–')}), turned ${(S.car.h * DEG).toFixed(1)}°`);
   // stops for real (no creeping / reverse when you just hold the brake briefly)
   let creep = 0;
   for (let i = 0; i < 20; i++) stepSim(S, { brake: 1 }, STEP), (creep = Math.max(creep, S.car.speed));
   for (let i = 0; i < 240; i++) stepSim(S, {}, STEP), (creep = Math.max(creep, S.car.speed));
   ok('stops', creep < 0.3, `max speed while parked ${creep.toFixed(2)} m/s`);
   // reverse: hold brake when stopped
-  for (let i = 0; i < 240; i++) stepSim(S, { brake: 1 }, STEP);
+  for (let i = 0; i < 360; i++) stepSim(S, { brake: 1 }, STEP);
   ok('reverse', S.car.rev && S.car.u < -2, `holding brake when stopped → u ${S.car.u.toFixed(1)} m/s`);
 }
 
@@ -116,16 +191,6 @@ if (want('grip')) {
     maxB = Math.max(maxB, Math.abs(S.car.beta));
   }
   ok('lane change', maxB < 15 / DEG && Math.abs(S.car.w) < 0.05, `max slip ${(maxB * DEG).toFixed(1)}°, settles (w ${S.car.w.toFixed(3)})`);
-}
-
-// a bot that holds a drift at `target` angle (rad, + = left drift)
-function holdDrift(c, target) {
-  const s = Math.sign(target);
-  const err = Math.abs(target) - s * c.beta; // + = needs more angle
-  return {
-    throttle: Math.max(0, Math.min(1, 0.65 + err * 2.5)),
-    steer: -s * Math.max(-1, Math.min(1, 0.35 + err * 2.5)),
-  };
 }
 
 // ---------- 4. drift: handbrake entry, hold with countersteer, exit ----------
@@ -171,7 +236,7 @@ if (want('drift')) {
 }
 
 // ---------- 5. power-over: flooring it in a turn kicks the tail out ----------
-if (want('power')) {
+if (want('power') && TG.power) {
   let best = 0;
   for (const dir of [1, -1]) {
     const S = open();
@@ -192,7 +257,7 @@ if (want('power')) {
 
 // ---------- 5b. sim handling: no hidden help, but a skilled driver can hold it ----------
 if (want('sim')) {
-  const openSim = () => createSim(makeTrack([], [], { spawn: { x: 0, z: 0, h: 0 } }), { handling: 'sim' });
+  const openSim = () => open('sim');
   let pass = 0;
   let n = 0;
   let worst = '';
@@ -225,9 +290,33 @@ if (want('sim')) {
       }
     }
   }
-  ok('sim drift', pass === n, `${pass}/${n} skilled-driver drifts held ≥ 3 s, no spins, lift → grips in < 2.5 s ${worst}`);
+  if (TG.sim) ok('sim drift', pass === n, `${pass}/${n} skilled-driver drifts held ≥ 3 s, no spins, lift → grips in < 2.5 s ${worst}`);
+  // vehicles that can't power-drift for real (front / all-wheel / jet / heavy): a handbrake flick slides, and it catches cleanly
+  if (!TG.sim) {
+    let good = 0;
+    let worstF = '';
+    for (const dir of [1, -1]) for (const v of [20, 28]) {
+      const S = openSim();
+      set(S, v);
+      const c = S.car;
+      let peak = 0;
+      let spun = false;
+      let t = 0;
+      for (; t < 5; t += STEP) {
+        stepSim(S, t < (TG.flick || 0.4) ? { throttle: 0.4, steer: -dir, handbrake: true } : { throttle: 0.2 }, STEP);
+        peak = Math.max(peak, dir * c.beta);
+        if (spunOut(c)) spun = true;
+        if (t > 0.6 && Math.abs(c.beta) < 6 / DEG) break;
+      }
+      const g = peak > 18 / DEG && !spun && t < 4;
+      if (g) good++;
+      else worstF = `${v}m/s dir ${dir}: peak ${(peak * DEG).toFixed(0)}°, grip back after ${t.toFixed(1)} s${spun ? ' SPUN' : ''}`;
+    }
+    ok('sim flick', good === 4, `${good}/4 handbrake flicks slide > 18° and catch without spinning (this one can't power-drift for real) ${worstF}`);
+  }
   // no hidden help: a handbrake flick, then full gas with hands off → it spins
   let spins = 0;
+  if (TG.simSpin) {
   for (const dir of [1, -1]) {
     const S = openSim();
     set(S, 20);
@@ -241,6 +330,7 @@ if (want('sim')) {
     }
   }
   ok('sim spin', spins === 2, `full gas + hands off after a flick: ${spins}/2 spun (sim has no hidden help)`);
+  }
 }
 
 // ---------- 6. lap bot round the city ----------
@@ -322,13 +412,13 @@ for (const handling of ['arcade', 'sim']) if (want('lap')) {
   const { X, Z } = TRACK;
   // big loop on the avenues round Downtown (≈ 3.8 km)
   const ring = [[X[8].at, Z[16].at], [X[8].at, Z[8].at], [X[16].at, Z[8].at], [X[16].at, Z[16].at]];
-  const S = createSim(TRACK, { handling });
+  const S = createSim(TRACK, { handling, car: CAR });
   placeCar(S.car, X[8].at, Z[16].at - 40, Math.PI);
   const r = lapBot(S, ring, 2, 500, handling === 'sim');
   ok('lap ring' + tag, r.done >= 2 && r.hits <= 2, `avenue loop: ${r.done}/2 laps in ${r.t.toFixed(1)} s, ${r.hits} wall hits, longest stop ${r.maxStuck.toFixed(1)} s`);
   // smaller loop east of the plaza
   const sq = [[X[12].at, Z[12].at], [X[16].at, Z[12].at], [X[16].at, Z[16].at], [X[12].at, Z[16].at]];
-  const S2 = createSim(TRACK, { handling });
+  const S2 = createSim(TRACK, { handling, car: CAR });
   placeCar(S2.car, X[12].at + 40, Z[12].at, Math.PI / 2);
   const r2 = lapBot(S2, sq, 2, 400, handling === 'sim');
   ok('lap inner' + tag, r2.done >= 2 && r2.hits <= 2, `inner loop: ${r2.done}/2 laps in ${r2.t.toFixed(1)} s, ${r2.hits} wall hits`);
@@ -352,28 +442,30 @@ if (want('walls')) {
     [30, 0, 'b'],
   ];
   for (const [tx, tz, kind] of targets) {
-    for (const speed of [3, 10, 25, 45, 70, 89]) {
+    for (const speed of [3, 10, 25, 45, 70, 89, TT.maxSpeed - 1].filter((v) => v < TT.maxSpeed)) {
       for (let k = 0; k < 16; k++) {
-        const S = createSim(T);
+        const S = createSim(T, { car: CAR });
         const ang = (k / 16) * Math.PI * 2;
-        const sx = tx - Math.sin(ang) * 14;
-        const sz = tz - Math.cos(ang) * 14;
+        const sx = tx - Math.sin(ang) * (12 + TT.halfL);
+        const sz = tz - Math.cos(ang) * (12 + TT.halfL);
         placeCar(S.car, sx, sz, ang + (k % 3 - 1) * 0.5);
         S.car.vx = Math.sin(ang) * speed;
         S.car.vz = Math.cos(ang) * speed;
         S.car.w = (k % 5 - 2) * 0.8;
-        const side0 = kind === 'z' ? Math.sign(sz - tz) : 0;
+        // (which side of the barrier it started on; 0 = in line with it, end-on: sliding off either side is fine)
+        const side0 = kind === 'z' && Math.abs(sz - tz) > 1e-6 ? Math.sign(sz - tz) : 0;
+        let went = false;
         for (let i = 0; i < 120; i++) {
           stepSim(S, { throttle: k % 2 }, STEP);
           worstIn = Math.max(worstIn, S.left);
-          if (kind === 'z' && Math.abs(S.car.x) < 8 && Math.sign(S.car.z - tz) !== side0 && Math.abs(S.car.z - tz) > 0.5) through++;
+          if (side0 && Math.abs(S.car.x) < 10 - TT.halfL && Math.sign(S.car.z - tz) !== side0 && Math.abs(S.car.z - tz) > 0.5) went = true;
         }
-        if (blocked(T, S.car.x, S.car.z)) through++;
+        if (went || blocked(T, S.car.x, S.car.z)) through++;
         n++;
       }
     }
   }
-  ok('walls', through === 0 && worstIn < 0.02, `${n} crashes at up to 89 m/s: ${through} went through, deepest left inside ${(worstIn * 100).toFixed(2)} cm`);
+  ok('walls', through === 0 && worstIn < 0.02, `${n} crashes at up to ${(TT.maxSpeed - 1).toFixed(0)} m/s: ${through} went through, deepest left inside ${(worstIn * 100).toFixed(2)} cm`);
 }
 
 // scraping along a wall at a shallow angle: keeps going, no stick / bounce-fest
@@ -382,9 +474,9 @@ if (want('walls')) {
   let worst = 99;
   let pops = 0;
   for (const ang of [4, 8, 15]) {
-    const S = createSim(T);
+    const S = createSim(T, { car: CAR });
     const h = (ang * Math.PI) / 180; // heading a little toward +x, where the wall's face is (x = -3)
-    placeCar(S.car, -6.5, 0, h);
+    placeCar(S.car, -3.5 - TT.halfW - 2.5, 0, h);
     S.car.vx = Math.sin(h) * 30;
     S.car.vz = Math.cos(h) * 30;
     S.car.speed = 30;
@@ -404,48 +496,17 @@ if (want('walls')) {
   ok('scrape', worst > 15 && pops === 0, `shallow wall hits at 30 m/s: slowest after 3 s ${worst.toFixed(1)} m/s, ${pops} heading pops`);
 }
 
-// ---------- 8. fuzz: random driving round the real city ----------
-// one random drive; adds every problem it sees to `add`, returns the steps done
-function fuzzDrive(S, r, secs, add) {
-  const c = S.car;
-  let inp = {};
-  let last = { x: c.x, z: c.z, h: c.h };
-  let i = 0;
-  for (; i < 120 * secs; i++) {
-    if (i % 30 === 0) {
-      inp = {
-        throttle: r() < 0.75 ? r() : 0,
-        brake: r() < 0.15 ? r() : 0,
-        steer: r() * 2 - 1,
-        handbrake: r() < 0.2,
-      };
-      if (r() < 0.004) resetCar(S);
-    }
-    stepSim(S, inp, STEP);
-    if (![c.x, c.z, c.h, c.vx, c.vz, c.w, c.rpm].every(Number.isFinite)) {
-      add('nan');
-      break;
-    }
-    if (S.left > 0.02) add('inside');
-    if (blocked(TRACK, c.x, c.z)) add('tunnel');
-    if (c.speed > 92) add('speed');
-    if (!inBounds(c.x, c.z, -0.5)) add('out');
-    const jump = Math.hypot(c.x - last.x, c.z - last.z);
-    if (jump > 1.2 && S.events.at(-1)?.type !== 'reset') add('jump');
-    if (Math.abs(wrap(c.h - last.h)) > 0.2 && S.events.at(-1)?.type !== 'reset') add('spinpop');
-    last = { x: c.x, z: c.z, h: c.h };
-    S.events.length = 0;
-  }
-  return i;
-}
 if (want('fuzz')) {
   const probs = {};
   const add = (k) => (probs[k] = (probs[k] || 0) + 1);
   let steps = 0;
-  for (let run = 0; run < RUNS; run++) steps += fuzzDrive(createSim(TRACK, { handling: run % 2 ? 'sim' : 'arcade' }), rng(1000 + run), 90, add);
+  for (let run = 0; run < RUNS; run++) steps += fuzzDrive(createSim(TRACK, { handling: run % 2 ? 'sim' : 'arcade', car: CAR }), rng(1000 + run), 90, add);
   const total = Object.values(probs).reduce((a, b) => a + b, 0);
   ok('fuzz', total === 0, `${RUNS} × 90 s random driving, arcade + sim (${steps} steps): ${total ? JSON.stringify(probs) : '0 problems'}`);
 }
+} // (every vehicle)
+console.log('\n— handling options + scoring (Aurora GT) —');
+CAR = DEFAULT_CAR;
 
 // ---------- 8b. handling options: presets rebuilt from picks drive the same; any custom mix is safe ----------
 if (want('tune')) {

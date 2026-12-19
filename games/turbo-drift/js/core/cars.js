@@ -1,0 +1,339 @@
+// =============================================================
+//  THE GARAGE — every vehicle's physics numbers (no DOM)
+// =============================================================
+//  Each vehicle = TUNING (the Aurora GT, in car.js) + its own changes:
+//  weight, size, grip, engine + gears, brakes, drag, and its drivetrain:
+//    split  share of the push on the FRONT wheels (0 rear, 1 front, ~0.4 all-wheel)
+//    down   downforce (wings: more grip the faster you go)
+//    jet    jet thrust (+ burner = afterburner) that pushes the body, not the tyres
+//  The SAME physics runs every vehicle (and both handling presets on top),
+//  so they handle differently only because their numbers are different.
+//  Fields for the garage:
+//    cls    class (small / truck / super / hyper / jet)
+//    rate   1..5 star-style ratings the garage can't measure (drift = how easy to slide)
+//    cam    chase-cam distance / height (big vehicles need the camera further back)
+//    sound  engine voice (audio.js): cyl = bangs per turn ÷ 2, tone, turbo whistle, jet roar
+//  Adding one: a new entry here + a model in render/carModels.js (+ a
+//  line in tools/drivetest.mjs TARGETS).
+// =============================================================
+
+import { TUNING, stepCar, createCar, placeCar } from './car.js';
+
+export const CLASSES = {
+  small: { name: 'Small', color: '#7dff3d' },
+  truck: { name: 'Truck', color: '#ffaa2b' },
+  super: { name: 'Supercar', color: '#22e5ff' },
+  hyper: { name: 'Hypercar', color: '#ff3d9a' },
+  jet: { name: 'Jet car', color: '#ff6a1a' },
+};
+
+const car = (o) => ({ ...o, T: { ...TUNING, ...o.T } });
+
+export const CARS = {
+  pip: car({
+    name: 'Pip',
+    cls: 'small',
+    drive: 'Front-wheel drive · 5-speed',
+    blurb: 'A tiny turbo hatch. Light, quick to turn and easy to throw about. The front wheels pull, so it tucks in when you lift and slides with the handbrake.',
+    rate: { grip: 3, drift: 4 },
+    cam: { dist: 5.6, height: 2.05 },
+    sound: { cyl: 1.5, tone: 1.15, turbo: 0.7 },
+    T: {
+      mass: 880,
+      inertia: 1120,
+      a: 0.98,
+      b: 1.34, // engine in the nose: 58% of the weight on the front
+      cgH: 0.5,
+      halfL: 1.82,
+      halfW: 0.84,
+      wheelR: 0.29,
+      mu: 1.04,
+      gripF: 1.0,
+      gripR: 1.14, // (front-drive hatches push wide before the tail lets go)
+      steerMax: 0.62,
+      steerRate: 3.9,
+      idle: 900,
+      redline: 7200,
+      shiftUp: 6800,
+      shiftDown: 3000,
+      shiftTime: 0.15,
+      gears: [3.4, 2.15, 1.55, 1.18, 0.94],
+      final: 4.25,
+      torque: [[800, 130], [2000, 185], [3500, 205], [5500, 190], [7200, 150]],
+      brake: 1.0,
+      drag: 0.48,
+      roll: 13,
+      split: 1,
+      maxYaw: 6,
+    },
+  }),
+  aurora: car({
+    name: 'Aurora GT',
+    cls: 'super',
+    drive: 'Rear-wheel drive · 6-speed',
+    blurb: 'The all-rounder: a front-engined coupe with a balanced chassis. Kick the tail out and it holds a slide all day.',
+    rate: { grip: 4, drift: 5 },
+    cam: { dist: 6.6, height: 2.35 },
+    sound: { cyl: 2, tone: 1, turbo: 1 },
+    T: {},
+  }),
+  vandal: car({
+    name: 'Vandal V8',
+    cls: 'super',
+    drive: 'Rear-wheel drive · 7-speed',
+    blurb: 'A mid-engined wedge with a twin-turbo V8 behind your head. Shorter and twitchier than the Aurora: it rotates FAST.',
+    rate: { grip: 4, drift: 4 },
+    cam: { dist: 6.7, height: 2.25 },
+    sound: { cyl: 4, tone: 0.9, turbo: 1 },
+    T: {
+      mass: 1380,
+      inertia: 1650,
+      a: 1.42,
+      b: 1.2, // engine in the middle: 54% on the rear
+      cgH: 0.44,
+      halfL: 2.25,
+      halfW: 0.99,
+      wheelR: 0.34,
+      mu: 1.12,
+      gripF: 0.96,
+      gripR: 1.1,
+      steerRate: 3.8,
+      redline: 8500,
+      shiftUp: 8000,
+      shiftDown: 3800,
+      gears: [3.1, 2.2, 1.65, 1.3, 1.05, 0.87, 0.72],
+      final: 3.6,
+      torque: [[1000, 380], [3000, 620], [5500, 680], [7500, 600], [8500, 520]],
+      brake: 1.15,
+      drag: 0.58,
+      maxSpeed: 100,
+    },
+  }),
+  zenith: car({
+    name: 'Zenith X',
+    cls: 'hyper',
+    drive: 'All-wheel drive hybrid · 7-speed · wings',
+    blurb: 'Electric motors up front, a V12 out back and wings that suck it to the road. Grips harder the faster you go; slides need commitment.',
+    rate: { grip: 5, drift: 3 },
+    cam: { dist: 7.0, height: 2.3 },
+    sound: { cyl: 6, tone: 1.25, turbo: 0 },
+    T: {
+      mass: 1520,
+      inertia: 1900,
+      a: 1.36,
+      b: 1.34,
+      cgH: 0.4,
+      halfL: 2.35,
+      halfW: 1.03,
+      wheelR: 0.35,
+      mu: 1.15,
+      gripF: 0.98,
+      gripR: 1.16,
+      steerRate: 3.6,
+      idle: 1100,
+      redline: 9500,
+      shiftUp: 9000,
+      shiftDown: 4200,
+      shiftTime: 0.1,
+      gears: [2.9, 2.1, 1.62, 1.3, 1.07, 0.9, 0.76],
+      final: 3.3,
+      torque: [[800, 900], [3000, 1080], [6500, 1100], [8500, 960], [9500, 820]],
+      brake: 1.3,
+      drag: 0.5,
+      down: 0.85,
+      downBal: 0.42,
+      split: 0.38,
+      vector: 0.6, // (its clever all-wheel drive sends the push rearward in corners)
+      maxSpeed: 115,
+    },
+  }),
+  brute: car({
+    name: 'Brute 4x4',
+    cls: 'truck',
+    drive: 'Four-wheel drive · 6-speed · 2.6 t',
+    blurb: 'A lifted pickup on mud tyres. Heavy and tall, with a big lazy V8: it leans, it wallows, and it slides like a boat.',
+    rate: { grip: 2, drift: 3 },
+    cam: { dist: 7.6, height: 2.9 },
+    sound: { cyl: 4, tone: 0.7, turbo: 0 },
+    T: {
+      mass: 2600,
+      inertia: 4700,
+      a: 1.55,
+      b: 1.75,
+      cgH: 0.85,
+      halfL: 2.85,
+      halfW: 1.08,
+      wheelR: 0.46,
+      mu: 0.96,
+      gripF: 0.95,
+      gripR: 1.02,
+      steerMax: 0.58,
+      steerRate: 2.8,
+      steerFade: 11,
+      idle: 700,
+      redline: 6000,
+      shiftUp: 5500,
+      shiftDown: 2400,
+      shiftTime: 0.24,
+      gears: [3.6, 2.3, 1.55, 1.15, 0.9, 0.72],
+      final: 3.7,
+      torque: [[700, 470], [2000, 640], [3500, 660], [5000, 580], [6000, 470]],
+      brake: 0.92,
+      drag: 0.95,
+      roll: 26,
+      split: 0.45,
+      maxYaw: 4,
+    },
+  }),
+  titan: car({
+    name: 'Titan Hauler',
+    cls: 'truck',
+    drive: 'Rear-wheel drive · 8-speed · 7.8 t diesel',
+    blurb: 'A semi truck with no trailer and a huge diesel. Slow to get going, slower to stop, and a drift takes the whole street.',
+    rate: { grip: 2, drift: 2 },
+    cam: { dist: 10.5, height: 4.2 },
+    sound: { cyl: 3, tone: 0.5, turbo: 1.2, diesel: true },
+    T: {
+      mass: 7800,
+      inertia: 26000,
+      a: 2.35,
+      b: 1.55, // (the middle of the two rear axles)
+      cgH: 1.1,
+      halfL: 3.6,
+      halfW: 1.26,
+      wheelR: 0.52,
+      mu: 0.92,
+      gripF: 0.92,
+      gripR: 1.06,
+      steerMax: 0.56,
+      steerHigh: 0.09,
+      steerRate: 2.2,
+      steerFade: 10,
+      idle: 600,
+      redline: 2400,
+      shiftUp: 2150,
+      shiftDown: 1150,
+      shiftTime: 0.3,
+      gears: [8.0, 5.8, 4.2, 3.05, 2.2, 1.6, 1.15, 0.82],
+      final: 3.9,
+      torque: [[600, 1700], [1100, 2550], [1600, 2550], [2000, 2150], [2400, 1600]],
+      brake: 0.78,
+      drag: 2.9,
+      roll: 110,
+      maxYaw: 3,
+    },
+  }),
+  hornet: car({
+    name: 'Hornet',
+    cls: 'jet',
+    drive: 'Twin turbojets · no gears',
+    blurb: 'A light buggy with two jet engines strapped on. The jets push the body, not the wheels: no wheelspin, ever. Snappy spool, nimble chassis.',
+    rate: { grip: 3, drift: 4 },
+    cam: { dist: 6.8, height: 2.3 },
+    sound: { jet: 1.3 },
+    T: {
+      mass: 1100,
+      inertia: 1250,
+      a: 1.2,
+      b: 1.26,
+      cgH: 0.45,
+      halfL: 2.2,
+      halfW: 1.0,
+      wheelR: 0.34,
+      mu: 1.1,
+      gripF: 0.97,
+      gripR: 1.1,
+      steerHigh: 0.07,
+      steerFade: 13,
+      steerRate: 3.8,
+      idle: 2000,
+      redline: 9000,
+      gears: [1],
+      final: 1,
+      reverse: 1,
+      torque: [[0, 0]],
+      jet: 8200,
+      burner: 5200,
+      spoolUp: 2.6,
+      spoolDown: 3,
+      creep: 3500,
+      brake: 1.15,
+      drag: 0.82,
+      down: 0.45,
+      maxSpeed: 130,
+    },
+  }),
+  comet: car({
+    name: 'Comet',
+    cls: 'jet',
+    drive: 'One huge turbojet + afterburner',
+    blurb: 'A land-speed rocket for the street. The turbine takes a moment to wake up, then it just keeps pulling: well past 400 km/h.',
+    rate: { grip: 3, drift: 2 },
+    cam: { dist: 8.4, height: 2.6 },
+    sound: { jet: 0.8 },
+    T: {
+      mass: 1650,
+      inertia: 2700,
+      a: 1.9,
+      b: 1.7,
+      cgH: 0.4,
+      halfL: 3.1,
+      halfW: 1.0,
+      wheelR: 0.36,
+      mu: 1.14,
+      gripF: 0.96,
+      gripR: 1.1,
+      steerMax: 0.55,
+      steerHigh: 0.05,
+      steerFade: 14,
+      steerRate: 3.2,
+      idle: 2000,
+      redline: 9000,
+      gears: [1],
+      final: 1,
+      reverse: 1,
+      torque: [[0, 0]],
+      jet: 12000,
+      burner: 7000,
+      spoolUp: 1.4,
+      spoolDown: 2,
+      creep: 4500,
+      brake: 1.15,
+      drag: 0.9,
+      down: 1.0,
+      downBal: 0.45,
+      maxSpeed: 145,
+    },
+  }),
+};
+export const CAR_LIST = Object.entries(CARS).map(([id, c]) => ({ id, ...c }));
+export const DEFAULT_CAR = 'aurora';
+export const carSpec = (id) => CARS[id] || CARS[DEFAULT_CAR];
+
+// measured numbers for the garage: 0–100 km/h, top speed, 100–0 braking (straight line, open ground)
+const measured = {};
+export function measureCar(id) {
+  if (measured[id]) return measured[id];
+  const T = carSpec(id).T;
+  const c = createCar('arcade', T);
+  placeCar(c, 0, 0, 0);
+  const dt = 1 / 120;
+  let t = 0;
+  let t100 = 0;
+  let last = 0;
+  // full throttle until it stops gaining speed
+  while (t < 90) {
+    stepCar(c, { throttle: 1 }, dt);
+    t += dt;
+    if (!t100 && c.speed > 100 / 3.6) t100 = t;
+    if (t % 2 < dt) {
+      if (t > 6 && c.speed - last < 0.02) break;
+      last = c.speed;
+    }
+  }
+  const top = c.speed * 3.6;
+  placeCar(c, 0, 0, 0);
+  c.vz = c.speed = c.u = 100 / 3.6;
+  while (c.speed > 0.2) stepCar(c, { brake: 1 }, dt);
+  return (measured[id] = { t100, top, brake: c.z });
+}

@@ -7,7 +7,8 @@
 //  HUD / sound / score.
 // =============================================================
 
-import { createCar, stepCar, placeCar } from './car.js';
+import { createCar, stepCar, placeCar, fitCar } from './car.js';
+import { carSpec, DEFAULT_CAR } from './cars.js';
 import { collideCar, makeProps, stepProps, resetProps } from './collide.js';
 import { safeSpot } from './track.js';
 
@@ -15,10 +16,12 @@ export const STEP = 1 / 120; // physics rate
 const SUB = 0.25; // m: never move further than this in one sub-step
 
 export function createSim(track, opts = {}) {
-  const car = createCar(opts.handling || 'arcade');
+  const carId = opts.car || DEFAULT_CAR;
+  const car = createCar(opts.handling || 'arcade', carSpec(carId).T);
   const S = {
     track,
     car,
+    carId,
     props: makeProps(track.props || []),
     t: 0,
     events: [],
@@ -50,10 +53,20 @@ export function stepSim(S, inp, dt = STEP) {
   S.t += dt;
 }
 
+// swap the vehicle (garage): same spot, stopped, new physics numbers
+export function setVehicle(S, id) {
+  S.carId = id;
+  fitCar(S.car, carSpec(id).T);
+  const p = safeSpot(S.track, S.car.x, S.car.z, S.car.h, room(S.car));
+  placeCar(S.car, p.x, p.z, p.h);
+}
+// how much clear space a reset spot needs for this vehicle (m round its middle)
+const room = (c) => Math.max(3.5, Math.hypot(c.T.halfL, c.T.halfW) + 0.3);
+
 // R: back onto the nearest street, stopped
 export function resetCar(S) {
   const c = S.car;
-  const p = safeSpot(S.track, c.x, c.z, c.h);
+  const p = safeSpot(S.track, c.x, c.z, c.h, room(c));
   placeCar(c, p.x, p.z, p.h);
   S.events.push({ type: 'reset' });
 }

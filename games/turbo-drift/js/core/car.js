@@ -66,6 +66,16 @@ export const TUNING = {
   roll: 16, // rolling: F = roll · v
   maxSpeed: 90, // m/s safety cap (never reached by driving)
   maxYaw: 5, // rad/s safety cap
+  // drivetrain + extras (the other vehicles in js/core/cars.js set these)
+  split: 0, // share of the engine's push sent to the FRONT wheels (0 = rear-wheel drive, 1 = front, ~0.4 = all-wheel)
+  vector: 0, // active all-wheel drive: up to this much of the front's share moves to the rear while the fronts are turning hard (no plough)
+  down: 0, // downforce: the wings press the car down by down · v² newtons (more grip the faster you go)
+  downBal: 0.45, // ...this share of it on the front axle
+  jet: 0, // N of jet thrust at full spool (0 = no jet engine)
+  burner: 0, // N more from the afterburner (full throttle once the turbine is spooled up)
+  spoolUp: 1.5, // 1/s: how fast the turbine spools up...
+  spoolDown: 2.5, // ...and down
+  creep: 0, // N: a jet car's small electric motor (for reversing and parking)
 };
 
 // how the car is helped — every number explained. "Arcade" doesn't have to be
@@ -131,12 +141,12 @@ export const HANDLING = {
   },
 };
 
-const T = TUNING;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const L = T.a + T.b;
 
-export function createCar(handling = 'arcade') {
+// T = the vehicle's tuning (TUNING = the Aurora GT; others come from CARS in cars.js)
+export function createCar(handling = 'arcade', T = TUNING) {
   return {
+    T,
     x: 0,
     z: 0,
     h: 0,
@@ -174,13 +184,15 @@ export function createCar(handling = 'arcade') {
     holdI: 0,
     flow: 0, // 1 while drifting, fades after: carries a drift through a side switch
     dBeta: 0, // filtered rate of change of the slip angle
+    spool: 0, // jet: 0..1 how spun-up the turbine is
+    burn: 0, // jet: 0..1 afterburner
     // contacts this step (collide.js fills these)
     scrape: 0,
     impact: 0,
   };
 }
 
-function torqueAt(rpm) {
+function torqueAt(T, rpm) {
   const tq = T.torque;
   if (rpm <= tq[0][0]) return tq[0][1];
   for (let i = 1; i < tq.length; i++) {
@@ -194,7 +206,7 @@ function torqueAt(rpm) {
 
 // tyre grip curve: 0..1 of the peak for a slip angle (signed result).
 // Smooth everywhere (no corners): rises, rounds over the peak, eases down to `sg` when fully sliding.
-function grip(alpha, sg) {
+function grip(T, alpha, sg) {
   const a = Math.abs(alpha);
   let s;
   if (a < T.peakSlip) {
@@ -211,6 +223,8 @@ const sstep = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 // one physics step (dt ≈ 1/120 s)
 export function stepCar(c, inp, dt) {
   const H = c.H;
+  const T = c.T;
+  const L = T.a + T.b;
   const sh = Math.sin(c.h);
   const ch = Math.cos(c.h);
   // forward (fx, fz), right (rx, rz)
@@ -277,8 +291,10 @@ export function stepCar(c, inp, dt) {
   // ---- loads (weight shift front/back) ----
   const mg = T.mass * T.g;
   const shift = (T.cgH / L) * T.mass * c.ax;
-  const FzF = clamp((mg * T.b) / L - shift, 0.25 * mg * 0.5, mg);
-  const FzR = clamp((mg * T.a) / L + shift, 0.25 * mg * 0.5, mg);
+  // (downforce: the wings press the tyres down harder the faster you go)
+  const dn = T.down ? T.down * u * u : 0;
+  const FzF = clamp((mg * T.b) / L - shift + dn * T.downBal, 0.25 * mg * 0.5, mg + dn);
+  const FzR = clamp((mg * T.a) / L + shift + dn * (1 - T.downBal), 0.25 * mg * 0.5, mg + dn);
   // (load sensitivity: a tyre pressed down harder grips a little less per kilo, so the weight
   //  shift of braking never takes all the rear's grip away: the car pushes wide instead of spinning)
   const muF = T.mu * Math.pow(FzF / ((mg * T.b) / L), -T.loadK);
@@ -300,22 +316,42 @@ export function stepCar(c, inp, dt) {
     }
   }
   const engRpm = Math.max(T.idle, wheelRpm);
-  const drive = c.shiftT > 0 ? 0 : throttle * torqueAt(Math.min(engRpm, T.redline + 300)) * ratio * T.final * T.eff / T.wheelR;
+  let drive;
+  let thrust = 0;
+  if (T.jet) {
+    // jet: the turbine spools up and down (lag!), the afterburner lights at full throttle once it's spun up.
+    // The thrust pushes the BODY along the nose, not through the tyres; only a small motor turns the wheels to reverse.
+    c.spool += clamp((c.rev ? 0 : throttle) - c.spool, -dt * T.spoolDown, dt * T.spoolUp);
+    c.burn += ((!c.rev && throttle > 0.9 && c.spool > 0.85 ? 1 : 0) - c.burn) * Math.min(1, dt * 5);
+    thrust = T.jet * Math.pow(c.spool, 1.3) + T.burner * c.burn;
+    drive = c.rev ? throttle * T.creep : 0;
+  } else drive = c.shiftT > 0 ? 0 : throttle * torqueAt(T, Math.min(engRpm, T.redline + 300)) * ratio * T.final * T.eff / T.wheelR;
   const driveF = c.rev ? -drive : drive; // along the car's forward axis
+  // front tyre frame (needed here: active AWD moves the push rearward while the fronts are cornering)
+  const latF = lat - c.w * T.a;
+  const uw = u * cd - latF * sd;
+  const lw = u * sd + latF * cd;
+  const alphaF = Math.atan2(lw, Math.max(Math.abs(uw), 1.2));
+  const split = T.vector ? T.split * (1 - T.vector * clamp(Math.abs(alphaF) / T.peakSlip, 0, 1)) : T.split;
 
   // ---- rear axle: drive / handbrake + friction circle ----
   const capR = muR * T.gripR * FzR;
-  let FxR = driveF;
+  let FxR = driveF * (1 - split);
   let spin = 0;
   if (Math.abs(FxR) > capR) {
     spin = clamp((Math.abs(FxR) - capR) / capR, 0, 1);
     FxR = Math.sign(FxR) * capR * 0.92; // spinning tyres push a bit less
   }
-  // brakes (front + rear share), opposing the motion, with ABS on each axle
+  // front axle: its share of the drive (front- / all-wheel drive), then the brakes, with ABS on each axle
   const brakeF = brake * T.brake * mg;
   const sgnU = Math.abs(u) > 0.05 ? Math.sign(u) : 0;
   const fcF = muF * T.gripF * FzF;
-  let FxF = -sgnU * Math.min(brakeF * T.brakeFront, fcF * T.abs);
+  let FxF = driveF * split;
+  if (Math.abs(FxF) > fcF) {
+    spin = Math.max(spin, clamp((Math.abs(FxF) - fcF) / fcF, 0, 1));
+    FxF = Math.sign(FxF) * fcF * 0.92;
+  }
+  FxF += -sgnU * Math.min(brakeF * T.brakeFront, fcF * T.abs);
   FxR += -sgnU * Math.min(brakeF * (1 - T.brakeFront), capR * T.absRear);
   if (hbk > 0) {
     // locked: drag only, no drive (blended so the wheels grab and let go smoothly)
@@ -326,22 +362,21 @@ export function stepCar(c, inp, dt) {
   c.lock = hbk > 0.5 && Math.abs(u) > 1 ? 1 : 0;
 
   // ---- sideways tyre forces ----
-  // front tyre frame
-  const latF = lat - c.w * T.a;
-  const uw = u * cd - latF * sd;
-  const lw = u * sd + latF * cd;
-  const alphaF = Math.atan2(lw, Math.max(Math.abs(uw), 1.2));
   const sg = H.slideGrip ?? T.slideGrip;
   // (braking hard uses some of the front's grip too: you can still steer, a bit less sharply)
   const usedF = Math.min(0.98, Math.abs(FxF) / Math.max(1, fcF));
-  let FyF = -muF * T.gripF * FzF * grip(alphaF, sg) * (1 + ((H.frontBite ?? 1) - 1) * D) * Math.sqrt(1 - T.brakeCircle * usedF * usedF); // along the WHEEL's right
+  let FyF = -muF * T.gripF * FzF * grip(T, alphaF, sg) * (1 + ((H.frontBite ?? 1) - 1) * D) * Math.sqrt(1 - T.brakeCircle * usedF * usedF); // along the WHEEL's right
   const latR = lat + c.w * T.b;
   const alphaR = Math.atan2(latR, Math.max(Math.abs(u), 1.2));
   let gR = muR * T.gripR * FzR * (1 - (1 - T.hbGrip) * hbk);
   // friction circle: what's left over after pushing / braking
-  const used = Math.min(0.98, Math.abs(FxR) / Math.max(1, capR));
+  let used = Math.min(0.98, Math.abs(FxR) / Math.max(1, capR));
+  // (drift assist: on a front-drive / all-wheel / jet car the gas still loosens the tail mid-drift, as it
+  //  would on a rear-drive one, so every vehicle holds a slide on the gas. Sim: no assist, real physics)
+  const notRear = T.jet ? 1 : split;
+  if (H.hold && notRear) used = Math.max(used, 0.78 * notRear * H.hold * D * clamp((throttle - 0.2) / 0.8, 0, 1));
   gR *= Math.sqrt(Math.max(0.04, 1 - H.powerSlide * used * used));
-  let FyR = -gR * grip(alphaR, sg);
+  let FyR = -gR * grip(T, alphaR, sg);
   // (never more than what would stop the sideways slide this step: no jitter when slow)
   const mF = (T.mass * T.b) / L;
   const mR = (T.mass * T.a) / L;
@@ -357,9 +392,9 @@ export function stepCar(c, inp, dt) {
   let Fy = FyR - FxF * sd + FyF * cd;
   let torque = -T.a * (FyF * cd - FxF * sd) + T.b * FyR;
 
-  // resistance (never flips the direction of travel)
+  // resistance (never flips the direction of travel) + jet thrust
   const res = T.drag * u * Math.abs(u) + T.roll * u;
-  Fx -= res;
+  Fx += thrust - res;
 
   // ---- handling help (arcade; sim has it all switched off) ----
   // flow: a drift remembers itself for a moment, so a side-to-side swing passes THROUGH straight
@@ -465,7 +500,10 @@ export function stepCar(c, inp, dt) {
   c.slipF = Math.abs(lw) * (Math.abs(alphaF) > T.peakSlip ? 1 : 0.2);
   c.slipR = Math.max(Math.abs(latR) * (Math.abs(alphaR) > T.peakSlip || hbk > 0.5 ? 1 : 0.2), c.spin * 8, c.lock * Math.abs(u));
   // engine rpm: follows the wheels, flares up when they spin
-  const wantRpm = clamp(Math.max(T.idle + throttle * 1200 * (sp < 1 ? 1 : 0), wheelRpm + c.spin * (T.redline - wheelRpm) * 0.8), T.idle, T.redline + 200);
+  // (a jet's "rpm" is the turbine: idle → redline with the spool)
+  const wantRpm = T.jet
+    ? T.idle + (T.redline - T.idle) * (c.spool * 0.92 + c.burn * 0.08)
+    : clamp(Math.max(T.idle + throttle * 1200 * (sp < 1 ? 1 : 0), wheelRpm + c.spin * (T.redline - wheelRpm) * 0.8), T.idle, T.redline + 200);
   c.rpm += (wantRpm - c.rpm) * Math.min(1, dt * 14);
   c.wheelF += (u / T.wheelR) * dt;
   c.wheelR += (1 - hbk) * ((u + c.spin * 12) / T.wheelR) * dt;
@@ -473,5 +511,15 @@ export function stepCar(c, inp, dt) {
 
 // put the car somewhere, stopped
 export function placeCar(c, x, z, h) {
-  Object.assign(c, { x, z, h, vx: 0, vz: 0, w: 0, steer: 0, gear: 0, rev: false, revT: 0, ax: 0, ay: 0, spin: 0, rpm: T.idle, thr: 0, hbK: 0, want: 0, holdI: 0, flow: 0, dBeta: 0, betaPrev: 0 });
+  Object.assign(c, { x, z, h, vx: 0, vz: 0, w: 0, steer: 0, gear: 0, rev: false, revT: 0, ax: 0, ay: 0, spin: 0, rpm: c.T.idle, thr: 0, hbK: 0, want: 0, holdI: 0, flow: 0, dBeta: 0, betaPrev: 0, spool: 0, burn: 0 });
+}
+
+// swap the vehicle under a car (same place + speed; the engine starts in a fitting gear)
+export function fitCar(c, T) {
+  c.T = T;
+  c.gear = 0;
+  c.shiftT = 0;
+  c.rpm = T.idle;
+  c.spool = 0;
+  c.burn = 0;
 }

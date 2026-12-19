@@ -9,12 +9,12 @@
 //     steering (sim's caster, `selfAlign`), and solves for the stick it needs
 //  Used by tools/feel.mjs and tools/drivetest.mjs for the Sim handling.
 // =============================================================
-import { TUNING as T } from '../js/core/car.js';
 import { STEP } from '../js/core/sim.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 export function drifter(c, target, st) {
+  const T = c.T; // (this vehicle's steering)
   const s = Math.sign(target) || 1;
   const b = s * c.beta; // angle on the drift side
   const db = (b - (st.pb ?? b)) / STEP;

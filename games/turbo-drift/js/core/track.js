@@ -797,7 +797,7 @@ export function whereIs(track, x, z) {
 }
 
 // a safe place on a street near (x, z), facing along the street (for "R = reset")
-export function safeSpot(track, x, z, h = 0) {
+export function safeSpot(track, x, z, h = 0, r = 3.5) {
   const { X, Z } = track;
   if (!X) return { ...track.spawn };
   const tries = [];
@@ -811,7 +811,7 @@ export function safeSpot(track, x, z, h = 0) {
       const px = t.ns ? t.x : clampT(t.x + off);
       const pz = t.ns ? clampT(t.z + off) : t.z;
       if (!inBounds(px, pz, 4)) continue;
-      if (!blocked(track, px, pz, 3.5)) {
+      if (!blocked(track, px, pz, r)) {
         const opts = t.ns ? [0, Math.PI] : [Math.PI / 2, -Math.PI / 2];
         const d = (a) => Math.abs(Math.atan2(Math.sin(a - h), Math.cos(a - h)));
         return { x: px, z: pz, h: d(opts[0]) < d(opts[1]) ? opts[0] : opts[1] };
