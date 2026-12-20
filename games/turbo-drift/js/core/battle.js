@@ -69,7 +69,7 @@ export const JUDGE = {
   maxOmt: 2,
   gap: 13, // m: the chaser starts this far behind
   stall: 15, // s: a leader that gets < 10 m further along the course in this long has lost it
-  rivalK: 0.8, // the rival's marks × this (owner request: battles were too hard to win)
+  rivalK: 0.5, // the rival's marks × this (owner request: battles were too hard to win; half marks)
 };
 
 // ---------- the course as a dense line (2 m apart) with its corners ----------
