@@ -69,7 +69,7 @@ export const JUDGE = {
   maxOmt: 2,
   gap: 13, // m: the chaser starts this far behind
   stall: 15, // s: a leader that gets < 10 m further along the course in this long has lost it
-  rivalK: 0.5, // the rival's marks × this (owner request: battles were too hard to win; half marks)
+  rivalK: 1, // the rival's marks × this (1 = judged the same as you)
 };
 
 // ---------- the course as a dense line (2 m apart) with its corners ----------
@@ -335,6 +335,7 @@ export function createBattle(track, course, rivalSim, opt = {}) {
     rival: opt.rival || DEFAULT_RIVAL,
     rs: rivalSim, // the rival's own sim (same track + road)
     wet: opt.wet || 0,
+    single: !!opt.single, // one run only: YOU lead, the rival chases (the game; the tools also test the 2-run format)
     run: 0, // 0, 1 (then 2, 3 after a one more time)
     omt: 0,
     phase: 'grid',
@@ -357,7 +358,7 @@ const back = (path, m) => {
 };
 // place both cars for the next run: the leader on the line, the chaser JUDGE.gap behind
 export function startRun(B, you, place) {
-  B.lead = B.run % 2 === 0 ? 'rival' : 'you';
+  B.lead = B.single || B.run % 2 === 1 ? 'you' : 'rival';
   const L = back(B.path, 0);
   const C = back(B.path, JUDGE.gap);
   const r = B.rs.car;
@@ -432,17 +433,17 @@ function endRun(B, lost) {
   B.run++;
   B.phase = 'gap';
   B.events.push({ type: 'end', run: B.run - 1, lead: B.lead, you, rival, lost });
-  if (B.run % 2 === 0) {
-    // both drivers have led once: decide
-    const pair = B.runs.slice(-2);
-    const y = pair[0].you.score + pair[1].you.score;
-    const t = pair[0].rival.score + pair[1].rival.score;
+  if (B.single || B.run % 2 === 0) {
+    // both drivers have led once (single: you led, it chased): decide
+    const pair = B.runs.slice(B.single ? -1 : -2);
+    const y = pair.reduce((n, r) => n + r.you.score, 0);
+    const t = pair.reduce((n, r) => n + r.rival.score, 0);
     if (Math.abs(y - t) <= JUDGE.omt && B.omt < JUDGE.maxOmt) {
       B.omt++;
       B.events.push({ type: 'omt', n: B.omt, you: y, rival: t });
     } else {
       // (still level after the last one more time: the better chase run wins)
-      const win = y !== t ? y > t : pair.find((p) => p.lead === 'rival').you.score >= pair.find((p) => p.lead === 'you').rival.score;
+      const win = y !== t ? y > t : B.single || pair.find((p) => p.lead === 'rival').you.score >= pair.find((p) => p.lead === 'you').rival.score;
       B.winner = win ? 'you' : 'rival';
       B.phase = 'done';
       B.final = { you: y, rival: t };

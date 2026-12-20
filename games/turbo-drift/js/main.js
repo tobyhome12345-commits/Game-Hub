@@ -983,7 +983,7 @@ function startDrive() {
   if (m.kind === 'chase') {
     game.chase = createChase(TRACK, sim, { seed: (Math.random() * 2e9) | 0, wet: sim.wet });
   } else if (m.kind === 'battle') {
-    const B = createBattle(TRACK, BATTLE_BY_ID[game.battleId], null, { wet: sim.wet, rival: RIVAL_BY_ID[game.rivalId] });
+    const B = createBattle(TRACK, BATTLE_BY_ID[game.battleId], null, { wet: sim.wet, rival: RIVAL_BY_ID[game.rivalId], single: true });
     B.rs = makeRival(B);
     startRun(B, car, placeCar);
     B.events.length = 0;
@@ -1136,7 +1136,7 @@ function finishBattle() {
   $('r-stats').classList.remove('four');
   $('r-big').textContent = `${B.final.you.toFixed(1)} – ${B.final.rival.toFixed(1)}`;
   $('r-sub').innerHTML = `${win ? '<em>🏆 WINNER</em> · ' : ''}YOU – ${B.rival.name} · ${B.course.name.toUpperCase()}${B.omt ? ` · ${B.omt} × ONE MORE TIME` : ''}`;
-  const pair = B.runs.slice(-2);
+  const pair = B.runs.slice(B.single ? -1 : -2);
   const row = (r) => {
     const mine = r.you;
     const tip = r.lead === 'you' ? 'You led' : 'You chased';
@@ -1345,7 +1345,7 @@ function stepBattleGame() {
     } else if (e.type === 'end') {
       const ys = e.you.score.toFixed(1);
       const rsc = e.rival.score.toFixed(1);
-      toast(`Run ${e.run + 1} · ${e.lead === 'you' ? 'you led' : 'you chased'} · judges: YOU ${ys} – ${rsc} ${B.rival.name}${e.lost ? ' (leader lost the course)' : ''}`, 3.2);
+      toast(`${B.single ? 'Run done' : `Run ${e.run + 1} · ${e.lead === 'you' ? 'you led' : 'you chased'}`} · judges: YOU ${ys} – ${rsc} ${B.rival.name}${e.lost ? ' (leader lost the course)' : ''}`, 3.2);
       audio.sfx.bank(4000);
       if (B.phase !== 'done') game.nextRun = 3.4;
     } else if (e.type === 'omt') {
@@ -1682,9 +1682,8 @@ function drawHud(dt) {
   const Bt = game.battle;
   if (Bt && game.objT <= 0.2 && rival) {
     const gap = Math.hypot(rival.sim.car.x - car.x, rival.sim.car.z - car.z);
-    const n = Bt.run % 2 === 0 ? 1 : 2;
     const what = Bt.phase !== 'run' ? 'Judges are scoring…' : Bt.lead === 'you' ? `You lead: drift every corner · ${Bt.rival.name} is ${Math.round(gap)} m behind` : `Chase ${Bt.rival.name}: stay close and sideways · ${Math.round(gap)} m`;
-    const txt = `Run ${n} / 2${Bt.omt ? ` (one more time ×${Bt.omt})` : ''} · ${what}`;
+    const txt = Bt.single ? `${Bt.omt ? `One more time ×${Bt.omt} · ` : ''}${what}` : `Run ${Bt.run % 2 === 0 ? 1 : 2} / 2${Bt.omt ? ` (one more time ×${Bt.omt})` : ''} · ${what}`;
     if (el.objText.textContent !== txt) el.objText.textContent = txt;
   }
   if (Bt) {

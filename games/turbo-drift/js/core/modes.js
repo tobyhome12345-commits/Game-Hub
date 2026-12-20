@@ -70,7 +70,7 @@ export const MODES = {
     id: 'battle',
     name: 'Drift Battle',
     icon: '⚔️',
-    blurb: 'Tandem battle vs a rival: one run chasing, one leading. Judges score your angle, commitment and how close you chase.',
+    blurb: 'Tandem battle vs a rival: you lead, they chase. Judges score your angle and commitment, and how close the rival follows.',
     time: 0,
     count: true,
     kind: 'battle',

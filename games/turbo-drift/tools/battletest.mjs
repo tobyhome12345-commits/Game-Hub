@@ -1,7 +1,7 @@
 // =============================================================
 //  BATTLE TEST — tandem drift battles work with every car (no DOM)
 // =============================================================
-//  node games/turbo-drift/tools/battletest.mjs [--car=id,id] [--course=id,id] [--only=route,rival,ladder,battle,judge,bump,speed] [--verbose]
+//  node games/turbo-drift/tools/battletest.mjs [--car=id,id] [--course=id,id] [--only=route,rival,ladder,single,battle,judge,bump,speed] [--verbose]
 //
 //  route   every course runs down real streets, both start spots are clear
 //  rival   the rival bot drives every course in every car, dry AND wet:
@@ -134,10 +134,10 @@ if (want('ladder')) {
 
 // ---------- battles: you = another bot ----------
 // style: 'clean' = the same driving as the rival; 'grip' = no drifting; 'far' = chases 30 m back; 'ram' = chases into its bumper
-function battle(id, course, wet, style = 'clean', seed = 1, rival = null) {
+function battle(id, course, wet, style = 'clean', seed = 1, rival = null, single = false) {
   const S = createSim(TRACK, { handling: 'arcade', car: id, wet });
   const R = createSim(TRACK, { handling: 'arcade', car: rival ? rival.car : id, wet });
-  const B = createBattle(TRACK, course, R, { wet, rival: rival || undefined });
+  const B = createBattle(TRACK, course, R, { wet, rival: rival || undefined, single });
   const me0 = rival ? createPilot(B.path).rival : B.rival; // (vs a ladder rival you drive like KAZE)
   const me = { ...me0, follow: style === 'far' ? 34 : style === 'ram' ? -8 : me0.follow, angle: style === 'grip' ? 0 : me0.angle };
   let pl = null;
@@ -180,6 +180,22 @@ function battle(id, course, wet, style = 'clean', seed = 1, rival = null) {
   out.B = B;
   out.runs = B.runs;
   return out;
+}
+// the game's format: ONE run, you lead and the rival chases (decided after that run, one-more-time reruns lead too)
+if (want('single')) {
+  let pass = 0;
+  let n = 0;
+  let bad = '';
+  for (const wet of [0, WET])
+    for (const b of courses)
+      for (const rv of RIVALS) {
+        const o = battle('aurora', b, wet, 'clean', 1, rv, true);
+        n++;
+        const good = !o.nan && o.B?.phase === 'done' && o.runs.length >= 1 && o.runs.length <= 1 + JUDGE.maxOmt && o.runs.every((r) => r.lead === 'you') && o.B.winner && o.inside === 0 && o.pops === 0;
+        if (good) pass++;
+        else bad = `${wet ? 'wet' : 'dry'} ${b.id} vs ${rv.name}: ${o.runs.length} runs, leads ${o.runs.map((r) => r.lead).join('/')}, phase ${o.B?.phase}`;
+      }
+  ok('single run', pass === n, `${pass}/${n} one-run battles: you lead every run and it's decided ${bad}`);
 }
 if (want('battle')) {
   const ids = args.car ? carIds : ['aurora', 'pip', 'kitsune', 'riot', 'titan', 'comet'];
