@@ -405,7 +405,7 @@ export function createMountainWorld(scene, track) {
   for (let i = 5; i < TREES.length; i += 6) counts[TREES[i]]++;
   const treeMeshes = [];
   const sets = [];
-  let theme = ''; // Brainrot Mode: '' | 'tung' | 'huss' (the trees turn into giant figures)
+  let theme = ''; // Brainrot / Holiday Mode: '' | 'tung' | 'huss' | 'xmas' | 'hall' (the trees turn into giant figures / Christmas trees / dead trees)
   const tint = new Color();
   for (let k = 0; k < NK; k++) {
     const pair = [false, true].map((low) => {
@@ -443,7 +443,8 @@ export function createMountainWorld(scene, track) {
       const slot = nn[k * 2 + low]++;
       const sc = TREES[i + 3];
       const fig = theme && k < 6;
-      te.set(0, fig ? faceRot()[i / 6] + (theme === 'huss' ? ((i / 6) % 2 ? 1.57 : -1.57) : 0) : TREES[i + 4], 0);
+      const face = fig && theme !== 'xmas'; // (Christmas trees just keep their own turn)
+      te.set(0, face ? faceRot()[i / 6] + (theme === 'huss' ? ((i / 6) % 2 ? 1.57 : -1.57) : 0) : TREES[i + 4], 0);
       tq.setFromEuler(te);
       tv.set(TREES[i], TREES[i + 1], TREES[i + 2]);
       ts.set(sc, k === 6 ? sc * (0.6 + (i % 5) * 0.1) : sc, sc);
@@ -478,8 +479,9 @@ export function createMountainWorld(scene, track) {
   }
   const treeGeos = sets.map((pair) => pair.map((m) => m.geometry));
   const figGeos = {};
+  const THEMED = ['tung', 'huss', 'xmas', 'hall'];
   function setTheme(th = '') {
-    th = th === 'tung' || th === 'huss' ? th : '';
+    th = THEMED.includes(th) ? th : '';
     if (th === theme) return;
     theme = th;
     if (th && !figGeos[th]) figGeos[th] = [0, 1].map((v) => [false, true].map((low) => figureGeometry(th, v, low)));
@@ -543,11 +545,16 @@ export function createMountainWorld(scene, track) {
     night: { amb: new Color('#36426a'), fog: new Color('#121a2a'), top: new Color('#03050c'), hor: new Color('#1c2642') },
     // Brainrot Mode (the same light as the city's themed towns): a sahur dawn / a party dusk
     tung: { amb: new Color('#e6b896').multiplyScalar(1.15), fog: new Color('#e9a77c'), top: new Color('#4a3a8a'), hor: new Color('#ffb27a'), sun: new Color(1, 0.72, 0.46).multiplyScalar(2.9), bounce: new Color(0.38, 0.24, 0.14) },
+    // Holiday Mode (as the city's): a snowy dusk / a moonlit Halloween night
+    xmas: { amb: new Color('#a9b8e6'), fog: new Color('#9aa6cf'), top: new Color('#1a2160'), hor: new Color('#f0a8b4'), sun: new Color(1, 0.8, 0.62).multiplyScalar(1.9), bounce: new Color(0.42, 0.45, 0.55) },
+    hall: { amb: new Color('#8a7cb0'), fog: new Color('#3e3458'), top: new Color('#08051a'), hor: new Color('#e2642a'), sun: new Color(0.72, 0.76, 1).multiplyScalar(1.5), bounce: new Color(0.2, 0.15, 0.22) },
     huss: { amb: new Color('#c4a0dc'), fog: new Color('#6e3f8c'), top: new Color('#16082e'), hor: new Color('#ff5aa8'), sun: new Color(1, 0.6, 0.74).multiplyScalar(1.8), bounce: new Color(0.36, 0.2, 0.3) },
     day: { amb: new Color('#bfcde2').multiplyScalar(1.4), fog: new Color('#b4c9de'), top: new Color('#2f6fd6'), hor: new Color('#b6d0ec'), sun: new Color(1, 0.93, 0.82).multiplyScalar(3), bounce: new Color(0.2, 0.25, 0.16) },
   };
   function fog() {
-    if (day) U.uFog.value.set(Math.min(500, far * 0.3), far);
+    if (theme === 'xmas') U.uFog.value.set(Math.min(300, far * 0.2), far * 0.85); // (snowy haze)
+    else if (theme === 'hall') U.uFog.value.set(Math.min(180, far * 0.12), far * 0.7); // (purple night mist)
+    else if (day) U.uFog.value.set(Math.min(500, far * 0.3), far);
     else U.uFog.value.set(Math.min(150, far * 0.12) * (1 - rainK * 0.3), far * 0.8 * (1 - rainK * 0.15));
   }
   // the view reaches further on the mountain than in the streets
@@ -562,8 +569,9 @@ export function createMountainWorld(scene, track) {
     const r = day ? 0 : k;
     U.uRain.value = r;
     U.uWet.value = day ? 0 : 0.45 + 0.55 * Math.min(1, k * 1.6);
-    rain.uniforms.uSnow.value = 0;
-    rain.setAmount(r, rainCount);
+    // (Christmas: the rain streaks turn into slow snowflakes, always falling; Halloween: tumbling leaves)
+    rain.uniforms.uSnow.value = theme === 'xmas' ? 1 : theme === 'hall' ? 2 : 0;
+    rain.setAmount(theme === 'xmas' ? 0.7 : theme === 'hall' ? 0.3 : r, rainCount);
     splash.setAmount(r, rainCount * 0.25);
     fog();
   }
@@ -572,14 +580,14 @@ export function createMountainWorld(scene, track) {
     setRain(rainK);
   }
   function setDay(on, th = '') {
-    th = th === 'tung' || th === 'huss' ? th : '';
+    th = THEMED.includes(th) ? th : '';
     day = !!on || !!th;
     const L = LOOK[th] || (day ? LOOK.day : LOOK.night);
     U.uDay.value = day ? 1 : 0;
     U.uTung.value = th === 'tung' ? 1 : 0;
     U.uHuss.value = th === 'huss' ? 1 : 0;
-    U.uXmas.value = 0;
-    U.uHall.value = 0;
+    U.uXmas.value = th === 'xmas' ? 1 : 0;
+    U.uHall.value = th === 'hall' ? 1 : 0;
     setTheme(th);
     if (day) {
       U.uSunCol.value.copy(L.sun);

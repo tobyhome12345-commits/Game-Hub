@@ -145,7 +145,7 @@ const THEMES = {
     sky: ['#9a8ad0', '#3a2a40', '#ffa060'], exposure: 0.95,
   },
 };
-// Brainrot Mode on Mt. Hayate: the same two themes (car, road, sky, calls), with mountain names
+// Brainrot + Holiday Mode on Mt. Hayate: the same themes (car, road, sky, calls), with mountain names
 const MOUNT_THEMES = {
   tung: {
     name: '🪵 Tung Tung Peak', pick: ['🪵 TUNG TUNG PEAK', 'Tung Tung Sahur cart · plank pass · sahur dawn on the mountain'],
@@ -159,12 +159,24 @@ const MOUNT_THEMES = {
     roadText: '🏃 Rubber running track (Huss Hill): full grip, all uphill — no party, only cardio',
     hello: '🏃 HUSS HUSS HUSS! Everybody went partying… you went up the mountain', always: '🏃 Huss Hill is always party time',
   },
+  xmas: {
+    name: '🎄 Christmas Peak', pick: ['🎄 CHRISTMAS PEAK', 'Jingle Ute · a 12 km snowy pass · frozen lake · fairy lights'],
+    tagline: 'CHRISTMAS PEAK · 12 KM SNOWY PASS · CHRISTMAS EVE', cruise: 'Cruise the Christmas Peak pass · chain drifts for HO HO HOs',
+    roadText: '❄ Packed snow (Christmas Peak): very slippery — brake early for the hairpins, and the drifts last forever',
+    hello: '🎄 HO HO HO! Welcome to Christmas Peak', always: '🎄 Christmas Peak is always Christmas Eve',
+  },
+  hall: {
+    name: '🎃 Pumpkin Pass', pick: ['🎃 PUMPKIN PASS', "Jack-O-Rod · a 12 km leafy pass · dead trees · Halloween night"],
+    tagline: 'PUMPKIN PASS · 12 KM OF LEAFY ROAD · HALLOWEEN NIGHT', cruise: 'Cruise Pumpkin Pass · chain drifts for BOOs',
+    roadText: '🍂 Fallen leaves (Pumpkin Pass): a little slick — the tail steps out easily and slides run long',
+    hello: '🎃 BOO! Welcome to Pumpkin Pass', always: '🎃 Pumpkin Pass is always Halloween night',
+  },
 };
 if (MOUNT) for (const k in MOUNT_THEMES) Object.assign(THEMES[k], MOUNT_THEMES[k]);
 const THEME_MODES = new Set(['free', 'score', 'rush', 'zones']);
 const THEME_CARS = new Set(Object.values(THEMES).map((t) => t.car));
 let theme = store.get('theme', null) ?? (store.get('tungMode', false) ? 'tung' : ''); // (old saves: the Tung switch)
-if (!THEMES[theme] || (MOUNT && !MOUNT_THEMES[theme])) theme = ''; // (the mountain has Brainrot Mode only, no Holiday version yet)
+if (!THEMES[theme]) theme = '';
 const TH = () => THEMES[theme] || null;
 // theme groups: one main-menu switch + a picker each; the pause button / N key flips between the group's towns
 const GROUPS = {
@@ -898,12 +910,15 @@ for (const b of document.querySelectorAll('#map-picks button[data-map]')) {
   b.addEventListener('click', () => setMap(b.dataset.map));
 }
 if (MOUNT) {
-  $(GROUPS.holiday.btn).hidden = true; // (no Holiday version of the mountain yet; Brainrot has mountain names)
-  const bb = $(GROUPS.brainrot.btn).querySelector('small');
-  if (bb) bb.textContent = 'Meme mountains with their own cars: pick Tung Tung Peak or Huss Hill';
-  for (const b of $(GROUPS.brainrot.picks).querySelectorAll('button[data-th]')) {
-    const t = MOUNT_THEMES[b.dataset.th];
-    if (t) b.innerHTML = `<b>${t.pick[0]}</b><small>${t.pick[1]}</small>`;
+  // (Brainrot + Holiday Mode get mountain names)
+  const blurb = { brainrot: 'Meme mountains with their own cars: pick Tung Tung Peak or Huss Hill', holiday: 'Holiday mountains with their own cars: pick Christmas Peak or Pumpkin Pass' };
+  for (const g in GROUPS) {
+    const sm = $(GROUPS[g].btn).querySelector('small');
+    if (sm && blurb[g]) sm.textContent = blurb[g];
+    for (const b of $(GROUPS[g].picks).querySelectorAll('button[data-th]')) {
+      const t = MOUNT_THEMES[b.dataset.th];
+      if (t) b.innerHTML = `<b>${t.pick[0]}</b><small>${t.pick[1]}</small>`;
+    }
   }
   document.querySelector('.bigmap-head b').textContent = 'MT. HAYATE';
 }

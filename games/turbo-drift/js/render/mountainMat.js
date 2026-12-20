@@ -103,6 +103,8 @@ uniform mat4 uShadowMat;
 uniform vec4 uShadowP;
 uniform float uTung;
 uniform float uHuss;
+uniform float uXmas;
+uniform float uHall;
 varying float vInst;
 varying vec3 vW;
 varying vec3 vN;
@@ -122,13 +124,47 @@ vec2 planks(vec2 p, float w, vec2 fw){
   float tone = .78 + .4 * h21(vec2(board, mod(row, 512.)));
   return vec2(grain * tone, max(gv, gu));
 }
-// Brainrot Mode: re-paint the built things (not the instanced figures / rocks)
-// tung: timber + straw; huss: party paint (hot pink, deep purple, teal, midnight)
-vec3 themeCol(vec3 c, float kind, bool TT){
+// fallen autumn leaves scattered over a surface: rgb = leaf colour, a = how much leaf is here
+vec4 leaves(vec2 p, float dens){
+  p = mod(p, 512.);
+  vec2 q = p * 2.4;
+  vec2 id = floor(q);
+  vec2 f = fract(q) - .5;
+  float hh = h21(id);
+  float a = hh * 6.2832;
+  f = mat2(cos(a), -sin(a), sin(a), cos(a)) * f;
+  float e = length(f * vec2(1., 2.1));
+  float patchK = smoothstep(.3, .65, fbm(p * .07 + 11.));
+  float on = step(1. - dens * (.35 + .65 * patchK), fract(hh * 7.3));
+  float k = (1. - smoothstep(.27, .33, e)) * on;
+  float c = h21(id + 3.7);
+  vec3 col = c < .4 ? vec3(.5, .16, .03) : c < .7 ? vec3(.55, .34, .04) : c < .88 ? vec3(.34, .07, .03) : vec3(.24, .15, .07);
+  return vec4(col * (.75 + .4 * h21(id + 9.1)), k);
+}
+// Brainrot / Holiday Mode: re-paint the built things (not the instanced figures / rocks)
+// th 1 tung: timber + straw; 2 huss: party paint (hot pink, deep purple, teal, midnight);
+// 3 xmas: festive paint (brick red, pine green, cream, gingerbread), snowy roofs;
+// 4 hall: spooky paint (charcoal stone, deep purple, moss green, rotting timber), slate roofs
+vec3 themeCol(vec3 c, float kind, int th){
   float l = dot(c, vec3(.2126, .7152, .0722));
   float h = fract(c.r * 13.1 + c.g * 7.7 + c.b * 3.3);
   float sh = .75 + .5 * clamp(l * 2., 0., 1.);
-  if (TT) {
+  bool wall = kind == 0. || kind == 12. || kind == 13. || kind == 14.;
+  if (th == 3) {
+    if (kind == 11.) return vec3(.5, .53, .6);
+    if (kind == 8.) return h < .33 ? vec3(1., .14, .1) : h < .66 ? vec3(.2, 1., .35) : vec3(1., .78, .3);
+    if (wall) return (h < .3 ? vec3(.46, .1, .08) : h < .5 ? vec3(.1, .26, .15) : h < .8 ? vec3(.74, .68, .56) : vec3(.48, .28, .15)) * (.8 + .4 * clamp(l * 2., 0., 1.));
+    if (kind == 16.) return h < .5 ? vec3(.8, .1, .1) : vec3(.1, .45, .2);
+    return c;
+  }
+  if (th == 4) {
+    if (kind == 11.) return vec3(.08, .07, .1);
+    if (kind == 8.) return h < .45 ? vec3(1., .5, .1) : h < .75 ? vec3(.62, .25, 1.) : vec3(.4, 1., .25);
+    if (wall) return (h < .3 ? vec3(.17, .16, .17) : h < .55 ? vec3(.2, .1, .26) : h < .8 ? vec3(.11, .16, .1) : vec3(.24, .15, .09)) * (.8 + .4 * clamp(l * 2., 0., 1.));
+    if (kind == 16.) return h < .5 ? vec3(.85, .38, .06) : vec3(.3, .1, .4);
+    return c;
+  }
+  if (th == 1) {
     if (kind == 11.) return vec3(.52, .4, .2) * (.85 + .3 * l); // straw roofs
     if (kind == 8.) return mix(c, vec3(1., .55, .2), .65); // warm amber lanterns
     if (kind == 0. || kind == 12. || kind == 13. || kind == 14. || kind == 6.)
@@ -192,8 +228,11 @@ void main(){
   bool day = uDay > .5;
   bool TT = uTung > .5;
   bool HU = uHuss > .5;
-  bool themed = TT || HU;
-  if (themed && vInst < .5) alb = themeCol(alb, kind, TT);
+  bool XM = uXmas > .5;
+  bool HW = uHall > .5;
+  bool themed = TT || HU || XM || HW;
+  if (themed && vInst < .5) alb = themeCol(alb, kind, TT ? 1 : HU ? 2 : XM ? 3 : 4);
+  vec3 snow = vec3(.5, .53, .6); // (darker than it looks: open snow in full sun would blow out to white + bloom)
   float wetUp = day ? 0. : uWet * smoothstep(.55, .9, N.y); // (rain wets what faces the sky)
   float gloss = 0.; // 0 matte … 1 mirror-ish
   float glow = vExt.a * 16.;
@@ -206,10 +245,13 @@ void main(){
     float n2 = noise(mod(P.xz * 3.1, 256.));
     if (TT) alb = mix(alb, vec3(.3, .25, .1), .35) * vec3(1.08, 1., .8); // golden dawn meadows
     if (HU) alb = vec3(.06, .3, .09) * (.85 + .2 * step(.5, fract(P.x / 6.))); // striped sports turf
+    if (XM) alb = snow * (.94 + .06 * n1); // snow fields
+    if (HW) { vec4 lf = leaves(P.xz, .9); alb = mix(vec3(.13, .11, .05) * (.8 + .4 * n2), lf.rgb, lf.a); } // dead grass under a carpet of leaves
     alb *= .82 + .3 * n1 + (n2 - .5) * .14 * (1. - aa);
     float steep = 1. - N.y;
     float strata = sin(P.y * 2.3 + fbm(mod(P.xz * .12, 64.)) * 9.) * .5 + .5;
     vec3 rock = vec3(.31, .29, .26) * (.75 + .35 * strata) * (.85 + .3 * n1);
+    if (XM) rock = mix(rock, snow, .35 * smoothstep(-.2, .6, strata)); // (snow caught in the rock ledges)
     alb = mix(alb, rock, smoothstep(.36, .7, steep));
     gloss = wetUp * .35;
   } else if (kind == 2.) {
@@ -219,7 +261,9 @@ void main(){
     float v = vUv.y - np * 1e5;
     float g = mix(noise(mod(P.xz * 3.5, 256.)), .5, aa) * .45 + noise(mod(P.xz * 1.3, 256.)) * .55;
     alb = vec3(.075, .075, .08) * (.84 + .3 * g);
-    float tracks = exp(-pow((abs(u) - 2.3) / .6, 2.)) + exp(-pow((abs(u) - .9) / .5, 2.)) * .6;
+    float t1 = (abs(u) - 2.3) / .6;
+    float t2 = (abs(u) - .9) / .5;
+    float tracks = exp(-t1 * t1) + exp(-t2 * t2) * .6;
     alb *= 1. - .12 * tracks;
     float fw = max(fwidth(u), .01);
     // edge lines (white), centre line: dashed white, solid yellow where vUv says "no passing"
@@ -244,6 +288,13 @@ void main(){
       float lane = sbox(abs(fract((u + 4.95) / 1.65) - .5) * 1.65, .77, .83, fw);
       alb = mix(alb, vec3(.8), max(lane * step(abs(u), 4.), edge) * .9);
     }
+    if (XM) {
+      // packed snow, greyer slushy wheel tracks, the paint half-buried
+      float slush = min(1., tracks * .7 + smoothstep(.45, .7, noise(mod(P.xz * .3, 256.))) * .3);
+      vec3 sn = mix(vec3(.42, .44, .5), vec3(.2, .21, .25), slush) * (.9 + .15 * g);
+      alb = mix(sn, alb, max(edge * .9, 0.) * .45);
+    }
+    if (HW) { vec4 lf = leaves(P.xz, .55); alb = mix(alb * .85, lf.rgb, lf.a); } // fallen leaves blown over the road
     gloss = day ? .03 : uWet * .55;
     if (!day && uWet > 0.) {
       float pd = puddleAt(P.xz);
@@ -257,12 +308,19 @@ void main(){
     N = rn;
     alb = day ? vec3(.04, .09, .1) : vec3(.01, .015, .02);
     gloss = .95;
+    if (XM) {
+      // frozen over: pale ice, flatter, less mirror-like
+      N = normalize(vec3(rn.x * .2, 1., rn.z * .2));
+      alb = vec3(.5, .6, .72) * (.85 + .25 * noise(mod(P.xz * .7, 256.)));
+      gloss = .45;
+    }
   } else if (kind == 10.) {
     // a flooded rice paddy: water + rows of green shoots
     float rows = smoothstep(.35, .5, abs(fract(vUv.x * 1.6) - .5));
     float shoots = rows * step(.4, noise(mod(P.xz * 6., 256.))) * (1. - aa);
     alb = mix(vec3(.05, .08, .07), alb, shoots * .9 + .1);
     gloss = .85 * (1. - shoots);
+    if (XM) { alb = snow * (.9 + .1 * rows); gloss = 0.; } // (paddies under snow)
   } else if (kind == 11.) {
     // roof tiles: rows down the slope
     alb *= .82 + .25 * smoothstep(.2, .45, abs(fract(vUv.y * 3.3) - .5)) * (1. - aa);
@@ -283,6 +341,9 @@ void main(){
   } else if (kind == 4.) {
     gloss = .7;
   }
+
+  // Christmas: snow settles on everything facing the sky
+  if (XM && kind != 2. && kind != 3. && kind != 8. && kind != 4. && kind != 15. && kind != 7.) alb = mix(alb, snow, smoothstep(.72, .9, N.y));
 
   // ---- light ----
   vec3 L;
@@ -315,7 +376,10 @@ void main(){
   } else emit += alb * glow * (kind == 8. ? .6 : themed && kind == 4. ? .5 : 0.); // (by day a lamp is just a pale bulb; themed: lit windows)
   if (kind == 8.) {
     vec3 lc = HU && vInst < .5 ? rainbow(uTime * .12 + (P.x + P.z) * .004) * 1.2 : alb; // Huss: disco lamps
-    emit += lc * (day ? (themed ? .9 : .25) : 1.6);
+    float seed = h21(floor(P.xz * .5));
+    if (XM) lc *= .55 + .45 * sin(uTime * 2.6 + P.x * 2.1 + P.z * 1.7 + P.y * 3.); // fairy lights twinkle
+    if (HW) lc *= .45 + .55 * step(.12, h21(vec2(floor(uTime * 8. + seed * 13.), seed))) * (.8 + .2 * sin(uTime * 11. + seed * 30.)); // lanterns gutter + flicker
+    emit += lc * (day ? (themed ? (HW ? 1.5 : .9) : .25) : 1.6);
   }
   if (kind == 15.) emit += alb * 6. * step(.5, fract(uTime * .7 + P.x * .01)) * (day ? .4 : 1.);
   if (kind == 7.) {
@@ -341,7 +405,7 @@ void main(){
 
 export function mountainMaterial(U, { side } = {}) {
   const uniforms = {};
-  for (const k of ['uTime', 'uCar', 'uCarY', 'uHead', 'uBrake', 'uAmb', 'uFlash', 'uFogCol', 'uFog', 'uWet', 'uRain', 'uSkyTop', 'uSkyHor', 'uDay', 'uSunDir', 'uSunCol', 'uBounce', 'uShadow', 'uShadowMat', 'uShadowP', 'uTung', 'uHuss']) uniforms[k] = U[k];
+  for (const k of ['uTime', 'uCar', 'uCarY', 'uHead', 'uBrake', 'uAmb', 'uFlash', 'uFogCol', 'uFog', 'uWet', 'uRain', 'uSkyTop', 'uSkyHor', 'uDay', 'uSunDir', 'uSunCol', 'uBounce', 'uShadow', 'uShadowMat', 'uShadowP', 'uTung', 'uHuss', 'uXmas', 'uHall']) uniforms[k] = U[k];
   const m = new ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, side: side ?? 0 });
   m.extensions = { derivatives: true };
   return m;

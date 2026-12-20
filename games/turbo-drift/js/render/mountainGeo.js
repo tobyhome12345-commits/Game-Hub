@@ -880,7 +880,9 @@ export function treeGeometry(kind, low) {
 // ---------- Brainrot Mode figures (they stand in for the trees: same instances, local +z = the face) ----------
 // tung: a Tung Tung Sahur log guy with a bat (v 1: surprised face, bat in the other hand)
 // huss: a giant jogger mid-stride, running toward +z (v 0 pink top, v 1 cyan)
-// About 6 m tall (× the tree's scale); low = the far version (fewer sides, no face details).
+// xmas: a big Christmas tree (snowy tiers, glowing baubles: v 0 red + gold, v 1 blue + silver, a star)
+// hall: a dead twisted tree with a glowing-eyed hollow and a hanging jack-o'-lantern (v 1: a ghost too)
+// About 6 m tall (Christmas trees ~11 m, dead trees ~8 m) × the tree's scale; low = the far version.
 export function figureGeometry(theme, v, low) {
   const mb = makeMB(2048);
   mb.frame(0, 0, 0, 0);
@@ -890,6 +892,8 @@ export function figureGeometry(theme, v, low) {
     mb.paint(col, P);
     mb.beam(a, b, r);
   };
+  if (theme === 'xmas') return xmasGeometry(mb, v, low);
+  if (theme === 'hall') return spookyGeometry(mb, v, low, limb);
   // the far version: a handful of shapes (as cheap as a far tree)
   if (low && theme === 'tung') {
     mb.paint('#b07a45', K.wood);
@@ -1000,6 +1004,92 @@ export function figureGeometry(theme, v, low) {
       mb.paint('#9fe8ff', K.lamp);
       for (const [x, y, z, r] of [[0.45, 5.75, -0.35, 0.09], [-0.5, 5.6, -0.5, 0.08], [0.12, 5.95, -0.65, 0.07]]) mb.ball(x, y, z, r, r * 1.5, r, 4);
     }
+  }
+  return mb.geometry();
+}
+
+function xmasGeometry(mb, v, low) {
+  const seg = low ? 5 : 10;
+  mb.paint('#5a3a22', K.trunk);
+  mb.cyl(0, -0.4, 0, 0.32, 2.4, 0.26, low ? 4 : 6, { top: false });
+  const tiers = low ? [[3.4, 1.8, 7.5], [2.1, 5.8, 11.2]] : [[3.4, 1.8, 5.6], [2.8, 3.9, 7.4], [2.15, 5.8, 9.2], [1.45, 7.6, 11.2]];
+  for (const [r, y0, y1] of tiers) {
+    mb.paint('#1d5a32', K.leaf);
+    mb.cyl(0, y0, 0, r, y1, 0.05, seg, { top: false });
+    if (!low) {
+      // snow on each tier's lower edge + the underside
+      mb.paint('#e8eef8', K.plain);
+      mb.cyl(0, y0 - 0.02, 0, r * 1.02, y0 + 0.4, r * 0.9, seg, { top: false });
+
+    }
+  }
+  if (low) return mb.geometry();
+  const cols = v ? ['#3a7bff', '#e8eef8', '#7ad7ff'] : ['#ff2a2a', '#ffcc3a', '#ff2a2a'];
+  let k = 0;
+  for (const [r, y0, y1] of tiers) {
+    const n = Math.round(r * 1.8);
+    for (let j = 0; j < n; j++, k++) {
+      const a = (j / n) * Math.PI * 2 + k * 0.9;
+      const t = 0.25 + ((k * 0.37) % 0.5);
+      const rr = r * (1 - t) + 0.12;
+      mb.paint(cols[k % 3], K.lamp);
+      const by = y0 + t * (y1 - y0);
+      mb.box(Math.sin(a) * rr, by - 0.2, Math.cos(a) * rr, 0.36, by + 0.2, 0.36);
+    }
+  }
+  mb.paint('#ffd23f', K.lamp);
+  mb.ball(0, 11.5, 0, 0.35, 0.6, 0.35, 4);
+  return mb.geometry();
+}
+function spookyGeometry(mb, v, low, limb) {
+  const bark = '#3a2e2a';
+  const twig = '#2a201e';
+  const flip = v ? -1 : 1;
+  const t = [[0, -0.4, 0], [0.1, 2.4, 0], [-0.22, 4.3, 0.08], [0.14, 6.2, -0.1], [-0.08, 7.8, 0]];
+  const tr = [0.42, 0.34, 0.26, 0.18, 0.08];
+  for (let i = 0; i < t.length - 1; i++) {
+    if (low && i === 2) break;
+    limb(t[i], t[i + 1], tr[i], i < 2 ? bark : twig);
+  }
+  const br = [
+    [[-0.15, 4.0, 0.06], [flip * 1.7, 5.0, 0.5], [flip * 2.9, 6.2, 0.9]],
+    [[0, 4.8, 0], [-flip * 1.6, 5.6, -0.4], [-flip * 2.7, 5.4, -1.0]],
+    [[0.08, 5.9, -0.08], [flip * 1.1, 7.0, -0.9], [flip * 1.5, 8.4, -1.6]],
+    [[0.06, 6.3, -0.1], [-flip * 0.9, 7.4, 0.7], [-flip * 1.8, 8.5, 1.0]],
+  ];
+  for (const [a, b, c] of low ? br.slice(0, 2) : br) {
+    limb(a, low ? c : b, 0.16, bark);
+    if (low) continue;
+    limb(b, c, 0.09, twig);
+    if (!low) limb(b, [b[0] * 1.2, b[1] + 1.0, b[2] + 0.6], 0.05, twig);
+  }
+  // the jack-o'-lantern hanging off the first branch (glows)
+  const hx = flip * 2.2;
+  const hy = 5.5;
+  const hz = 0.7;
+  if (!low) limb([hx, hy + 0.4, hz], [hx, hy - 0.4, hz], 0.025, twig);
+  mb.paint('#e06a14', K.lamp);
+  if (low) {
+    mb.box(hx, hy - 1.2, hz, 0.85, hy - 0.5, 0.85);
+    return mb.geometry();
+  }
+  mb.ball(hx, hy - 0.85, hz, 0.48, 0.38, 0.48, 7);
+  mb.paint('#4a3a18', K.plain);
+  mb.box(hx, hy - 0.5, hz, 0.1, hy - 0.35, 0.1);
+  // the hollow + glowing eyes
+  mb.paint('#0a0606', K.plain);
+  mb.box(-0.1, 3.4, 0.36, 0.36, 4.0, 0.04);
+  mb.paint('#fff23a', K.lamp);
+  for (const sx of [-1, 1]) mb.box(-0.1 + sx * 0.08, 3.72, 0.39, 0.06, 3.8, 0.02);
+  if (v) {
+    // a ghost hanging off the other branch
+    const gx = -flip * 1.9;
+    limb([gx, 5.8, -0.65], [gx, 5.4, -0.65], 0.025, twig);
+    mb.paint('#e4ecff', K.lamp);
+    mb.cyl(gx, 3.9, -0.65, 0.6, 5.1, 0.25, 8, { top: false });
+    mb.ball(gx, 5.15, -0.65, 0.4, 0.4, 0.4, 6);
+    mb.paint('#101014', K.plain);
+    for (const sx of [-1, 1]) mb.box(gx + sx * 0.14, 5.12, -0.26, 0.09, 5.26, 0.03);
   }
   return mb.geometry();
 }
