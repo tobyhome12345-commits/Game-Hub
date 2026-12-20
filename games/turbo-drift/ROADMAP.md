@@ -135,3 +135,8 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - Siren sound that grows as the cops close in, cop blips on the minimap, heat / busted / escape HUD.
 - Check: `tools/chasetest.mjs` → CHASE OK.
 - Ideas: spike strips + roadblocks at high heat, a helicopter spotlight, play AS the cops (bust a fleeing bot).
+
+## Done (body shop)
+- Body kits: 7 bolt-on slots (spoiler, front, side skirts, arches, bonnet, roof, exhaust) that fit themselves to every car's real shape.
+- Decals: 14 liveries, 2 colours, race number, side text, sponsor stickers; presets + 🎲 random.
+- All free from the start, saved per car, looks only (the handling never changes).

@@ -2028,3 +2028,69 @@ body.hall .logo b {
 .cbar.bust b { background: linear-gradient(90deg, #ff2e4d, #3a7bff); box-shadow: 0 0 8px #ff2e4d; }
 .cbar.lose b { background: linear-gradient(90deg, #22e5ff, #3dff9a); box-shadow: 0 0 8px #3dff9a; }
 .cbar.bust.on small { color: #ff5a6e; opacity: 1; }
+
+/* garage body shop: kit rows reuse .tune-row; livery chips, colour dots, number / text boxes */
+.shop-note {
+  font-size: 10px;
+  color: var(--dim);
+  margin: -2px 0 8px;
+}
+.tune-pre.on {
+  color: var(--text);
+  border-color: var(--cyan);
+  box-shadow: 0 0 10px rgba(34, 229, 255, 0.25);
+}
+.set-sub {
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin: 6px 0 5px;
+}
+.dots-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dots-row button {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  cursor: pointer;
+  padding: 0;
+}
+.dots-row button.on {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+.shop-row {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 8px;
+  margin: 10px 0 8px;
+}
+.shop-row label {
+  display: grid;
+  gap: 4px;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.shop-row input {
+  font: 700 13px var(--font);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 7px 8px;
+  width: 100%;
+  min-width: 0;
+}
+.shop-row input:focus {
+  outline: none;
+  border-color: var(--cyan);
+}

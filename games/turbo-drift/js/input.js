@@ -16,6 +16,7 @@ export function createInput({ onPause, onReset, onMute, onMap, onTime, onHorn } 
   const GAME_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab']);
 
   addEventListener('keydown', (e) => {
+    if (e.target?.tagName === 'INPUT') return; // (typing a race number / side text in the garage)
     if (GAME_KEYS.has(e.code)) e.preventDefault();
     if (e.repeat) return;
     keys.add(e.code);

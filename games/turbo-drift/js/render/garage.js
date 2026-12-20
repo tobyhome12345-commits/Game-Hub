@@ -103,11 +103,12 @@ export function createGarage(renderer, env) {
   let size = 2.2;
   const state = { ax: 0, ay: 0, steer: 0.32, wheelF: 0, wheelR: 0, brake: 0, hb: false, rev: false, spool: 0, burn: 0, speed: 0 };
   const pose = { x: 0, z: 0, h: 0 };
-  function setCar(id, carT, paint, glow) {
+  function setCar(id, carT, paint, glow, look) {
     view?.dispose();
     T = carT;
     view = createCarView(env, { car: id, T, paint });
     view.setGlow(glow);
+    if (look) view.setLook(look);
     view.setLights(true);
     for (const b of view.beams) b.visible = false; // (no rain or haze in here)
     view.root.position.y = DECK;
@@ -132,6 +133,7 @@ export function createGarage(renderer, env) {
     zoom = 1;
   }
   const setPaint = (hex) => view?.setPaint(hex);
+  const setLook = (look) => view?.setLook(look);
   function setGlow(hex) {
     view?.setGlow(hex);
     ledMat.color.set(hex || '#22e5ff').multiplyScalar(2);
@@ -251,5 +253,5 @@ export function createGarage(renderer, env) {
     view?.dispose();
     view = null;
   }
-  return { scene, camera, setCar, setPaint, setGlow, bind, render, dispose, get yaw() { return yaw; }, set yaw(v) { yaw = v; idle = 0; vel = 0; } };
+  return { scene, camera, setCar, setPaint, setGlow, setLook, bind, render, dispose, get yaw() { return yaw; }, set yaw(v) { yaw = v; idle = 0; vel = 0; } };
 }

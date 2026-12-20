@@ -31,6 +31,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TUNING } from '../core/car.js';
 import { buildModel, hasModel } from './vehicles.js';
 import { makeShell, archLiner } from './carkit.js';
+import { createDecals, patchPaint } from './decals.js';
+import { buildKit, measureBody, probe } from './kit.js';
+import { cleanLook, kitKey, decalKey } from '../core/looks.js';
 
 const T = TUNING;
 
@@ -259,6 +262,10 @@ export function createCarView(env, opts = {}) {
   bake(body);
   tails = [-0.5, 0, 0.5].map((x) => [x, 0.74, tailZ - 0.06]);
   }
+
+  // the built body (before the wheels): what the body shop measures + probes
+  const shell = body.children.filter((o) => o.isMesh);
+  const isPaint = (m) => [].concat(m.material).includes(paintMat);
 
   // ---- wheels: 3 meshes each (tyre, rim, brake) ----
   const R = CT.wheelR;
@@ -528,6 +535,44 @@ export function createCarView(env, opts = {}) {
   root.traverse((o) => {
     if (o.isMesh && o !== shadow && o !== under && !beams.includes(o) && !flameMats.includes(o.material)) casters.push(o);
   });
+  // body shop: decals on the paint + bolt-on kit parts (looks only; core/looks.js)
+  const kitGroup = new Group();
+  body.add(kitGroup);
+  let dims = null;
+  let probes = null;
+  let decals = null;
+  let kitMeshes = [];
+  let kitK = 'stock|stock|stock|stock|stock|stock|stock';
+  let decK = '';
+  function setLook(look) {
+    look = cleanLook(look);
+    if (!dims) dims = measureBody(shell.filter(isPaint), CT);
+    if (!dims) return;
+    const dk = decalKey(look);
+    if (dk !== decK) {
+      decK = dk;
+      const on = look.livery !== 'none' || look.number || look.text || look.stickers;
+      if (on && !decals) {
+        decals = createDecals();
+        patchPaint(paintMat, decals.uniforms);
+      }
+      if (decals) decals.paint(look, dims);
+    }
+    const kk = kitKey(look);
+    if (kk !== kitK) {
+      kitK = kk;
+      for (const m of kitMeshes) {
+        m.geometry.dispose();
+        kitGroup.remove(m);
+        const i = casters.indexOf(m);
+        if (i >= 0) casters.splice(i, 1);
+      }
+      if (!probes) probes = { P: probe(shell.filter(isPaint)), A: probe(shell) };
+      buildKit(look.kit, { put, paint: paintMat, trim: trimMat, chrome: chromeMat, lamp: lampMat, D: dims, ...probes, CT });
+      kitMeshes = bake(kitGroup);
+      casters.push(...kitMeshes);
+    }
+  }
   // free everything (swapping vehicles in the garage)
   function dispose() {
     root.removeFromParent();
@@ -538,8 +583,9 @@ export function createCarView(env, opts = {}) {
     });
     for (const m of mats) m.dispose();
     glowTex.dispose();
+    decals?.dispose();
   }
 
   const flameParts = flames.flatMap((f) => [f.f, ...f.g.children]);
-  return { root, body, update, paintMat, setPaint, setGlow, setSiren, setLights, setDay, setShade, casters, beams, flares: [...headFlares, ...tailFlares, ...flameParts], dispose };
+  return { root, body, update, paintMat, setPaint, setGlow, setLook, setSiren, setLights, setDay, setShade, casters, beams, flares: [...headFlares, ...tailFlares, ...flameParts], dispose };
 }

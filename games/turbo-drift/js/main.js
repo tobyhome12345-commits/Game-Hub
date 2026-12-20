@@ -21,6 +21,7 @@ import { makeHandling } from './core/handling.js';
 import { createWorld } from './render/world.js';
 import { createReflection } from './render/reflect.js';
 import { createCarView, PAINTS, GLOWS } from './render/car.js';
+import { KIT, LIVERIES, DECAL_COLORS, LOOK_PRESETS, cleanLook, randomLook, isStockLook } from './core/looks.js';
 import { createMarker } from './render/marker.js';
 import { createChaseCam, CAM } from './camera.js';
 import { createInput } from './input.js';
@@ -148,6 +149,8 @@ if (!CARS[normalCar] || carLocked(normalCar) || THEME_CARS.has(normalCar)) norma
 let carId = theme ? THEMES[theme].car : normalCar; // the vehicle (garage)
 const tunes = store.get('tunes', {}) || {}; // garage tuning per car: { carId: { lock: 2, rear: -1, … } } (tune.js)
 const tuneOf = (id) => tunes[id] || {};
+const looks = store.get('looks', {}) || {}; // body shop per car: { carId: look } (core/looks.js; free, looks only)
+const lookOf = (id) => cleanLook(looks[id]);
 function saveSettings() {
   store.set('gfx', settings);
 }
@@ -350,6 +353,7 @@ function mountCar() {
   carView = createCarView(env, { U: world.U, paint: paint.hex, car: carId, T: car.T });
   carView.setSiren(carId === COP_CAR); // (drive the Interceptor: its light bar flashes)
   carView.setGlow(paint.glow);
+  carView.setLook(lookOf(carId));
   scene.add(carView.root);
   for (const m of carView.casters) m.layers.enable(CASTERS);
   refl.skip(...carView.beams, ...carView.flares);
@@ -518,7 +522,7 @@ function openStudio() {
   }
   if (studioCar !== carId) {
     studioCar = carId;
-    studio.setCar(carId, car.T, paint.hex, paint.glow);
+    studio.setCar(carId, car.T, paint.hex, paint.glow, lookOf(carId));
   }
 }
 const studioOn = () => !!studio && game.state === 'menu' && game.menuTab === 'garage' && !$('menu').hidden;
@@ -650,6 +654,72 @@ swatches('glows', GLOWS, () => paint.glow, (g) => {
 });
 $('showcase-paint').textContent = paintName();
 
+// garage: body shop (kit parts + decals, saved per car; everything free, looks only)
+function setLook(look) {
+  const l = cleanLook(look);
+  if (isStockLook(l)) delete looks[carId];
+  else looks[carId] = l;
+  store.set('looks', looks);
+  carView.setLook(l);
+  for (const m of carView.casters) m.layers.enable(CASTERS);
+  studio?.setLook(l);
+  renderShop();
+}
+const editLook = (fn) => {
+  const l = lookOf(carId);
+  fn(l);
+  setLook(l);
+};
+function renderShop() {
+  const l = lookOf(carId);
+  const n = KIT.filter((k) => l.kit[k.id] !== 'stock').length;
+  $('kit-badge').textContent = n ? `${n} PART${n > 1 ? 'S' : ''}` : 'STOCK';
+  $('kit-badge').classList.toggle('on', n > 0);
+  $('look-presets').innerHTML =
+    Object.entries(LOOK_PRESETS)
+      .map(([id, p]) => `<button type="button" class="tune-pre" data-look="${id}">${p.name}</button>`)
+      .join('') + '<button type="button" class="tune-pre" data-look="random">🎲 Random</button>';
+  $('kit').innerHTML = KIT.map((k) => {
+    const i = k.opts.findIndex((o) => o[0] === l.kit[k.id]);
+    const dots = k.opts.map((_, j) => `<i class="${j === 0 ? 'zero' : ''}${j === i && j ? ' on' : ''}"></i>`).join('');
+    return `<div class="tune-row"><span>${k.name}</span><button type="button" data-k="${k.id}" data-d="-1">‹</button><em class="${i ? 'mod' : ''}">${k.opts[i][1]}<b>${dots}</b></em><button type="button" data-k="${k.id}" data-d="1">›</button></div>`;
+  }).join('');
+  $('livs').innerHTML = LIVERIES.map(([id, name]) => `<button type="button" class="tune-pre${id === l.livery ? ' on' : ''}" data-liv="${id}">${name}</button>`).join('');
+  for (const [box, key] of [['dcol1', 'color'], ['dcol2', 'color2']])
+    $(box).innerHTML = DECAL_COLORS.map((c) => `<button type="button" title="${c.name}" data-c="${c.hex}" data-key="${key}" class="${c.hex === l[key] ? 'on' : ''}" style="background:${c.hex}"></button>`).join('');
+  if (document.activeElement !== $('d-num')) $('d-num').value = l.number;
+  if (document.activeElement !== $('d-text')) $('d-text').value = l.text;
+  $('d-stick').textContent = `🏷 Sponsor stickers: ${l.stickers ? 'ON' : 'OFF'}`;
+  $('d-stick').classList.toggle('on', l.stickers);
+}
+$('look-presets').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-look]');
+  if (!b) return;
+  const id = b.dataset.look;
+  setLook(id === 'random' ? randomLook() : LOOK_PRESETS[id].look);
+});
+$('kit').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-k]');
+  if (!b) return;
+  const k = KIT.find((x) => x.id === b.dataset.k);
+  editLook((l) => {
+    const i = k.opts.findIndex((o) => o[0] === l.kit[k.id]);
+    l.kit[k.id] = k.opts[(i + Number(b.dataset.d) + k.opts.length) % k.opts.length][0];
+  });
+});
+$('livs').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-liv]');
+  if (b) editLook((l) => (l.livery = b.dataset.liv));
+});
+for (const box of ['dcol1', 'dcol2'])
+  $(box).addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-c]');
+    if (b) editLook((l) => (l[b.dataset.key] = b.dataset.c));
+  });
+$('d-num').addEventListener('input', (e) => editLook((l) => (l.number = e.target.value)));
+$('d-text').addEventListener('input', (e) => editLook((l) => (l.text = e.target.value)));
+$('d-stick').addEventListener('click', () => editLook((l) => (l.stickers = !l.stickers)));
+
 // garage: the vehicle picker + its stat bars (the numbers are measured with the real physics, once per car
 // and road: on the rainy night's wet road it's slower off the line and needs longer to stop)
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
@@ -696,6 +766,7 @@ function renderGarage() {
   st.style.setProperty('--cls', cls.color);
   st.innerHTML = rows.map(([k, val, f]) => `<div class="stat"><span>${k}</span><em>${val}</em><i style="--k:${clamp01(f).toFixed(3)}"></i></div>`).join('');
   renderTune();
+  renderShop();
 }
 // garage tuning: step buttons per option (tune.js); every change re-fits the car live and re-measures the stats
 function renderTune() {
@@ -1798,6 +1869,11 @@ if (TEST) {
     },
     paint(hex) {
       carView.setPaint(hex);
+    },
+    // body shop: look(l) sets this car's kit + decals (core/looks.js), look() reads it
+    look(l) {
+      if (l === undefined) return lookOf(carId);
+      setLook(typeof l === 'string' ? (l === 'random' ? randomLook() : LOOK_PRESETS[l].look) : l);
     },
     quality(q) {
       change(settings, 'preset', q);
