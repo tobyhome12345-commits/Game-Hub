@@ -861,6 +861,66 @@ const BUILDERS = {
     return { heads, tails, wheel: { style: 'disc', spoke: '#a8703e', lip: '#5c3518', caliper: '#1a1b20' } };
   },
 
+  // ---- Huss Runner (Brainrot Mode): a treadmill on wheels + a runner mid-stride (shirt = the paint colour) ----
+  huss(k) {
+    const { put, T, paint, trim, chrome, tail, rev } = k;
+    const BASE = '#2a2c34';
+    const BELT = '#111216';
+    const RAIL = '#b8bcc8';
+    const SKIN = '#e0a878';
+    // the running machine: base, belt with slats, end rollers, side rails, axles
+    put(rb(1.12, 0.18, 3.3, 0.04), trim, 0, 0.42, 0, 0, 0, 0, BASE);
+    put(box(0.94, 0.03, 2.9), trim, 0, 0.525, -0.05, 0, 0, 0, BELT);
+    for (let i = 0; i < 14; i++) put(box(0.92, 0.006, 0.02), trim, 0, 0.542, -1.4 + i * 0.2, 0, 0, 0, '#3a3c44');
+    for (const z of [1.42, -1.5]) put(cylX(0.075, 0.96, 12), chrome, 0, 0.5, z, 0, 0, 0);
+    for (const sx of [-1, 1]) {
+      put(rb(0.09, 0.1, 3.05, 0.02), trim, sx * 0.53, 0.55, -0.05, 0, 0, 0, RAIL);
+      put(box(0.094, 0.02, 2.9), trim, sx * 0.53, 0.56, -0.05, 0, 0, 0, '#ff3d9a');
+    }
+    for (const z of [T.a, -T.b]) put(cylX(0.04, 1.4, 10), trim, 0, T.wheelR, z, 0, 0, 0, '#202228');
+    // the console: two uprights, side handrails, a screen counting the "huss"es
+    for (const sx of [-1, 1]) {
+      put(rod([sx * 0.5, 0.56, 1.35], [sx * 0.44, 1.45, 1.2], 0.035, 8), trim, 0, 0, 0, 0, 0, 0, RAIL);
+      put(rod([sx * 0.46, 1.12, 1.28], [sx * 0.46, 1.12, 0.55], 0.03, 8), trim, 0, 0, 0, 0, 0, 0, '#2a2c34');
+    }
+    put(rb(1.0, 0.3, 0.14, 0.04), trim, 0, 1.52, 1.2, -0.5, 0, 0, BASE);
+    put(box(0.6, 0.16, 0.01), trim, 0, 1.53, 1.13, -0.5, 0, 0, '#3dffb0');
+    // lamps: round headlamps in the front of the base, tail lamps at the back
+    const heads = [];
+    const tails = [];
+    for (const sx of [-1, 1]) {
+      roundLamp(k, sx * 0.35, 0.44, 1.66, 0.065, HEAD, 0, 0, 1, '#3a3d46');
+      heads.push([sx * 0.35, 0.44, 1.72]);
+      put(box(0.14, 0.06, 0.02), tail, sx * 0.36, 0.44, -1.66);
+      put(box(0.05, 0.04, 0.02), rev, sx * 0.18, 0.44, -1.66);
+      tails.push([sx * 0.36, 0.44, -1.72]);
+    }
+    // the runner, mid-stride, facing forward (+z): shoes, legs, shorts, tank top (paint), arms pumping
+    const limb = (pts, r, col) => {
+      for (let i = 0; i < pts.length - 1; i++) put(rod(pts[i], pts[i + 1], r, 8), trim, 0, 0, 0, 0, 0, 0, col);
+      for (let i = 1; i < pts.length - 1; i++) put(new SphereGeometry(r, 8, 6), trim, pts[i][0], pts[i][1], pts[i][2], 0, 0, 0, col);
+    };
+    limb([[0.11, 1.34, -0.1], [0.11, 0.98, 0.22], [0.11, 0.6, 0.08]], 0.055, SKIN); // front leg (planted)
+    limb([[-0.11, 1.34, -0.1], [-0.11, 0.96, -0.36], [-0.11, 0.82, -0.68]], 0.055, SKIN); // back leg (kicked up)
+    put(rb(0.13, 0.1, 0.26, 0.04), trim, 0.11, 0.6, 0.14, 0, 0, 0, '#f2f2f6');
+    put(rb(0.13, 0.1, 0.26, 0.04), trim, -0.11, 0.84, -0.74, -0.8, 0, 0, '#f2f2f6');
+    put(rb(0.4, 0.22, 0.28, 0.06), trim, 0, 1.36, -0.1, 0, 0, 0, '#1a1c4a');
+    put(rb(0.42, 0.5, 0.26, 0.08), paint, 0, 1.7, -0.06, 0.15, 0, 0);
+    limb([[0.25, 1.88, -0.04], [0.31, 1.64, 0.16], [0.24, 1.82, 0.34]], 0.045, SKIN); // arm forward
+    limb([[-0.25, 1.88, -0.04], [-0.31, 1.62, -0.28], [-0.27, 1.46, -0.14]], 0.045, SKIN); // arm back
+    // the head: headband, squinting eyes, puffed cheeks, an open "huss" mouth, sweat flying off
+    put(new SphereGeometry(0.17, 14, 10), trim, 0, 2.12, 0.0, 0, 0, 0, SKIN);
+    put(new CylinderGeometry(0.175, 0.175, 0.05, 16), trim, 0, 2.2, 0.0, 0, 0, 0, '#ff2a3a');
+    put(new SphereGeometry(0.15, 12, 8).scale(1, 0.6, 1), trim, 0, 2.27, -0.02, 0, 0, 0, '#2a1a10');
+    for (const sx of [-1, 1]) {
+      put(new SphereGeometry(0.065, 10, 8), trim, sx * 0.11, 2.05, 0.1, 0, 0, 0, '#f0a07a');
+      put(box(0.06, 0.014, 0.01), trim, sx * 0.065, 2.14, 0.165, 0, 0, sx * 0.3, '#1a0c06');
+    }
+    put(new SphereGeometry(0.045, 10, 8).scale(1, 1.2, 0.6), trim, 0, 2.03, 0.16, 0, 0, 0, '#3a0a08');
+    for (const [x, y, z, r] of [[0.2, 2.3, -0.22, 0.03], [-0.22, 2.2, -0.32, 0.026], [0.05, 2.4, -0.38, 0.024], [0.26, 2.15, -0.42, 0.02]]) put(new SphereGeometry(r, 8, 6).scale(0.8, 1.3, 0.8), trim, x, y, z, 0, 0, 0, '#9fe8ff');
+    return { heads, tails, wheel: { style: 'disc', spoke: '#ff3d9a', lip: '#2a2c34', caliper: '#1a1b20' } };
+  },
+
   // ---- Bubble (MOCHI): a tall kei box car (big round "eyes", a smile, roof rack, engine vents at the back) ----
   bubble(k) {
     const { put, T, paint, trim, chrome, lamp, tail, rev } = k;

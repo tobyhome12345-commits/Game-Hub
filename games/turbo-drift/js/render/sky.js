@@ -10,7 +10,7 @@ import { Mesh, SphereGeometry, ShaderMaterial, BackSide } from 'three';
 
 export function makeSky(U) {
   const m = new ShaderMaterial({
-    uniforms: { uSkyK: U.uSkyK, uTime: U.uTime, uFlash: U.uFlash, uTop: U.uSkyTop, uHor: U.uSkyHor, uFogCol: U.uFogCol, uRain: U.uRain, uDay: U.uDay, uTung: U.uTung, uXmas: U.uXmas, uSunDir: U.uSunDir },
+    uniforms: { uSkyK: U.uSkyK, uTime: U.uTime, uFlash: U.uFlash, uTop: U.uSkyTop, uHor: U.uSkyHor, uFogCol: U.uFogCol, uRain: U.uRain, uDay: U.uDay, uTung: U.uTung, uXmas: U.uXmas, uHuss: U.uHuss, uSunDir: U.uSunDir },
     vertexShader: /* glsl */ `
       varying vec3 vD;
       void main(){
@@ -29,6 +29,7 @@ export function makeSky(U) {
       uniform float uDay;
       uniform float uTung;
       uniform float uXmas;
+      uniform float uHuss;
       uniform vec3 uSunDir;
       varying vec3 vD;
       float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -55,6 +56,17 @@ export function makeSky(U) {
         // Christmas dusk: heavy snow clouds, stars peeking through the gaps
         col = mix(col, mix(cc * .45, col, .5), uXmas * .5);
         col += step(.9988, h21(floor(d.xz / max(y, .05) * 260.))) * smoothstep(.2, .5, y) * (1. - cl) * .9 * uXmas;
+        // Huss Valley: party searchlights sweeping the dusk sky (everybody's out partying… except you)
+        if (uHuss > .5) {
+          float az = atan(d.x, d.z);
+          for (int i = 0; i < 4; i++) {
+            float fi = float(i);
+            float bx = (az - sin(uTime * .3 + fi * 1.7) * 2.2 - fi * 1.4) * 14. / (1.2 - y); // (squared by hand: never pow() a negative)
+            float beam = exp(-bx * bx) * smoothstep(-.02, .1, y) * (1. - smoothstep(.2, .8, y));
+            col += vec3(1., .35 + .3 * sin(fi * 2.), .85) * beam * .35;
+          }
+          col += step(.9988, h21(floor(d.xz / max(y, .05) * 260.))) * smoothstep(.25, .55, y) * (1. - cl) * .6;
+        }
         // haze at the horizon (= the fog colour, so the city melts into it)
         return mix(col, uFogCol, smoothstep(.12, -.02, y));
       }

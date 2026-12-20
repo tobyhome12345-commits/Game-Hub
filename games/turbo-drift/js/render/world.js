@@ -57,6 +57,8 @@ export function createWorld(scene, track, simProps) {
     tung: { amb: new Color('#e6b896').multiplyScalar(1.15), fog: new Color('#e9a77c'), top: new Color('#4a3a8a'), hor: new Color('#ffb27a'), sun: new Color(1, 0.72, 0.46).multiplyScalar(2.9), bounce: new Color(0.38, 0.24, 0.14) },
     // Christmas Town: a snowy dusk (blue-violet sky, pink horizon, a low warm sun, light bounced off the snow)
     xmas: { amb: new Color('#a9b8e6'), fog: new Color('#9aa6cf'), top: new Color('#1a2160'), hor: new Color('#f0a8b4'), sun: new Color(1, 0.8, 0.62).multiplyScalar(1.9), bounce: new Color(0.42, 0.45, 0.55) },
+    // Huss Valley: a party dusk (deep violet sky, hot-pink horizon, a low pink sun)
+    huss: { amb: new Color('#c4a0dc'), fog: new Color('#6e3f8c'), top: new Color('#16082e'), hor: new Color('#ff5aa8'), sun: new Color(1, 0.6, 0.74).multiplyScalar(1.8), bounce: new Color(0.36, 0.2, 0.3) },
   };
   let theme = ''; // '' | 'tung' | 'xmas' (a themed mode's town: drawn on top of the day look)
   function fog() {
@@ -96,6 +98,7 @@ export function createWorld(scene, track, simProps) {
     U.uDay.value = day ? 1 : 0;
     U.uTung.value = theme === 'tung' ? 1 : 0;
     U.uXmas.value = theme === 'xmas' ? 1 : 0;
+    U.uHuss.value = theme === 'huss' ? 1 : 0;
     if (day) {
       U.uSunCol.value.copy(L.sun);
       U.uBounce.value.copy(L.bounce);

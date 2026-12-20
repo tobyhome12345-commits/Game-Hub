@@ -120,6 +120,53 @@ function xmasTree(v) {
   g.addGeometry(star, O(ST.neon, '#ffd23f', { em: 5 }), (p, nn) => [[p[0] * 0.5, 5.5 + p[1] * 1.1, p[2] * 1.1], nn]);
   return g.geometry();
 }
+// a giant runner (Huss Valley): mid-stride, arms pumping, headband, puffed cheeks, an open mouth, sweat flying.
+// Runs toward +z. v 0 = pink tank top, v 1 = cyan. Below 1.45 m only the shins + shoes, inside r 0.33.
+function husser(v) {
+  const g = makeBuilder(1024);
+  const F = ST.figure;
+  const skin = O(F, v ? '#c98a5e' : '#e8b088');
+  const shirt = O(F, v ? '#2ad8ff' : '#ff3d9a');
+  const shorts = O(F, '#1c1e52');
+  const shoe = O(F, '#f4f4f8');
+  // legs: hips 2.3 m up; the front foot planted under the body, the back one kicked up behind
+  limb(g, [0.14, 2.3, 0], [0.13, 1.6, 0.25], 0.12, 0.09, skin);
+  limb(g, [0.13, 1.6, 0.25], [0.12, 0.12, 0.0], 0.09, 0.07, skin);
+  limb(g, [-0.14, 2.3, 0], [-0.14, 1.75, -0.5], 0.12, 0.09, skin);
+  limb(g, [-0.14, 1.75, -0.5], [-0.13, 1.72, -1.2], 0.09, 0.07, skin);
+  boxP(g, 0.12, 0, 0.05, 0.1, 0.18, 0.16, shoe);
+  boxP(g, -0.13, 1.6, -1.3, 0.1, 0.2, 1.8, shoe, 0);
+  // shorts + tank top (leaning into the run), number bib
+  boxP(g, 0, 2.05, 0, 0.34, 0.24, 2.5, shorts);
+  const torso = new CylinderGeometry(0.34, 0.3, 1.05, 10);
+  torso.rotateX(0.18);
+  g.addGeometry(torso, shirt, (p, n) => [[p[0], 3.05 + p[1], 0.08 + p[2]], n]);
+  g.addGeometry(new CircleGeometry(0.15, 4), O(F, '#ffffff'), (p, n) => [[p[0] * 1.2, 3.0 + p[1], 0.42], n]);
+  // arms: one forward + up, one back (elbows bent)
+  limb(g, [0.38, 3.45, 0.1], [0.5, 2.95, 0.45], 0.09, 0.08, skin);
+  limb(g, [0.5, 2.95, 0.45], [0.4, 3.35, 0.8], 0.08, 0.07, skin);
+  limb(g, [-0.38, 3.45, 0.1], [-0.5, 2.9, -0.35], 0.09, 0.08, skin);
+  limb(g, [-0.5, 2.9, -0.35], [-0.45, 2.6, -0.05], 0.08, 0.07, skin);
+  // head: headband, hair, squinting eyes, puffed cheeks, an open "huss" mouth
+  const head = new IcosahedronGeometry(0.36, 1);
+  g.addGeometry(head, skin, (p, n) => [[p[0], 4.0 + p[1], 0.18 + p[2]], n]);
+  const band = new CylinderGeometry(0.37, 0.37, 0.1, 12, 1, true);
+  g.addGeometry(band, O(F, '#ff2a3a'), (p, n) => [[p[0], 4.15 + p[1], 0.18 + p[2]], n]);
+  const hair = new IcosahedronGeometry(0.33, 0);
+  g.addGeometry(hair, O(F, '#2a1a10'), (p, n) => [[p[0], 4.25 + p[1] * 0.6, 0.12 + p[2]], n]);
+  for (const sx of [-1, 1]) {
+    const cheek = new IcosahedronGeometry(0.13, 0);
+    g.addGeometry(cheek, O(F, '#f08a6a'), (p, n) => [[sx * 0.21 + p[0], 3.9 + p[1], 0.42 + p[2]], n]);
+    boxP(g, sx * 0.13, 4.05, 0.53, 0.09, 0.02, 4.08, O(F, '#1a0c06'), sx * 0.3);
+  }
+  g.addGeometry(new CircleGeometry(0.1, 8), O(F, '#3a0a08'), (p, n) => [[p[0], 3.82 + p[1] * 1.3, 0.545], n]);
+  // sweat drops flying off the back of the head
+  for (const [x, y, z, r] of [[0.35, 4.45, -0.25, 0.07], [-0.4, 4.3, -0.4, 0.06], [0.1, 4.6, -0.5, 0.05]]) {
+    const drop = new OctahedronGeometry(r, 0);
+    g.addGeometry(drop, O(ST.neon, '#9fe8ff', { em: 0.8 }), (p, n) => [[x + p[0], y + p[1] * 1.5, z + p[2]], n]);
+  }
+  return g.geometry();
+}
 function models() {
   const M = {};
   const pole = O(ST.metal, '#3a3c48');
@@ -209,6 +256,8 @@ function models() {
   for (const v of [0, 1]) M['tung' + v] = tungFigure(v);
   // Christmas Town: every tree is a decorated Christmas tree (same hitbox rule: only the trunk below 1.45 m)
   for (const v of [0, 1]) M['xmas' + v] = xmasTree(v);
+  // Huss Valley: every tree is a giant runner mid-stride, panting "huss huss huss" (only shins + shoes below 1.45 m)
+  for (const v of [0, 1]) M['huss' + v] = husser(v);
   // parked car: body, cabin, glass, lights, wheels (tinted per instance)
   g = makeBuilder(512);
   boxP(g, 0, 0.28, 0, 0.92, 2.2, 0.92, O(ST.metal, '#ffffff'));
@@ -301,7 +350,7 @@ export function createProps(track, simProps, U) {
     let x = it.x;
     let z = it.z;
     let rot = it.rot || 0;
-    if (tung && !p && it.kind.startsWith('tree')) rot = faceOf(it);
+    if (tung && !p && it.kind.startsWith('tree')) rot = faceOf(it) + (theme === 'huss' ? (it.x * 3.1 + it.z > 0 ? 1 : -1) * Math.PI / 2 : 0); // (runners jog along the pavement)
     let tilt = 0;
     let lit = 1;
     if (p) {
@@ -419,12 +468,12 @@ export function createProps(track, simProps, U) {
   }
   // Tung Tung Town: the trees turn into Tung Tung Tung Sahurs (same instances, hitboxes + shadows; untinted)
   // (Christmas Town: they turn into decorated Christmas trees instead)
-  for (const v of [0, 1]) for (const th of ['tung', 'xmas']) geos[th + v].setAttribute('aProp', meshes['tree' + v].geometry.attributes.aProp);
+  for (const v of [0, 1]) for (const th of ['tung', 'xmas', 'huss']) geos[th + v].setAttribute('aProp', meshes['tree' + v].geometry.attributes.aProp);
   function setTheme(th = '') {
     th ||= '';
     if (theme === th) return;
     theme = th;
-    tung = th === 'tung';
+    tung = th === 'tung' || th === 'huss';
     for (const v of [0, 1]) meshes['tree' + v].geometry = geos[(th || 'tree') + v];
     force();
   }

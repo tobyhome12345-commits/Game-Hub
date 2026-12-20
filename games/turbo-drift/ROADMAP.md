@@ -118,3 +118,8 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - CM2: Christmas Town look: snowy roads with slush tracks, festive houses, snow on every ledge, twinkling red / green / gold lights, falling snow, a snowy dusk.
 - CM3: Every tree is a decorated Christmas tree; slippery packed-snow handling, sleigh bells, HO HO HO combo calls, snowy district names.
 
+
+## Done (Brainrot Mode)
+- Tung Tung Mode is now **Brainrot Mode**: pick Tung Tung Town or Huss Valley in the menu, and flip between them from the pause screen (or N).
+- **Huss Valley** (from the "huss huss huss, everybody's partying except me" meme): a party town at dusk with disco rainbow neon, searchlights, red running-track roads, blue track pavements and giant panting joggers instead of trees.
+- **Huss Runner**: a treadmill on wheels with a runner mid-stride (shirt = paint colour), huss-huss horn and pant sounds.

@@ -279,6 +279,15 @@ export function createAudio() {
         burst({ freq: 800 + v * 300, q: 3, type: 'bandpass', gain: 0.03 + v * 0.05, len: 0.04 });
       }
     }
+    // Huss Valley: a panting "huss" every few strides, quicker the faster you go
+    if (theme === 'huss' && c.speed > 2) {
+      plank += c.speed * dt;
+      if (plank > 6) {
+        plank %= 6;
+        const v = clamp(c.speed / 40, 0, 1);
+        huss(0, 0.025 + v * 0.03);
+      }
+    }
     // Christmas Town: sleigh bells shake faster the quicker you go (+ a soft crunch of snow)
     if (theme === 'xmas' && c.speed > 2) {
       plank += c.speed * dt;
@@ -323,6 +332,12 @@ export function createAudio() {
     s.start(t, Math.random());
     s.stop(t + len + 0.05);
   }
+  // one panted "huss": a breathy hiss with a soft voiced 'h' under it
+  function huss(at = 0, gain = 0.12) {
+    burst({ freq: 1900, q: 1.1, type: 'bandpass', gain, len: 0.17, at });
+    burst({ freq: 4200, q: 1.4, type: 'bandpass', gain: gain * 0.6, len: 0.13, at: at + 0.02 });
+    tone(150, 0.1, gain * 0.25, 'triangle', at, 0.8);
+  }
   function tone(freq, len = 0.15, gain = 0.12, type = 'sine', at = 0, slide = 0) {
     if (!ctx || !on) return;
     const t = ctx.currentTime + at;
@@ -358,6 +373,10 @@ export function createAudio() {
       if (big) tone(1760, 0.3, 0.07, 'triangle', 0.22);
     },
     link(mult) {
+      if (theme === 'huss') {
+        for (let i = 0; i < Math.min(mult, 5); i++) huss(i * 0.22, 0.1);
+        return;
+      }
       if (theme === 'xmas') {
         // Christmas Town: a little bell chime per multiplier step, up the scale
         const notes = [784, 880, 988, 1175, 1319];
@@ -409,6 +428,10 @@ export function createAudio() {
         }
         tone(170, 0.22, 0.14, 'triangle', 1.25, 0.9);
         tone(120, 0.38, 0.14, 'triangle', 1.5, 0.75);
+      } else if (kind === 'huss') {
+        // "huss huss huss": three hard breaths out, then a gasp in
+        for (let i = 0; i < 3; i++) huss(i * 0.3, 0.16);
+        burst({ freq: 3200, q: 1.5, type: 'bandpass', gain: 0.05, len: 0.3, at: 0.95 });
       } else if (kind === 'air') {
         for (const f of [146, 185, 220]) tone(f, 1.1, 0.07, 'sawtooth');
       } else {

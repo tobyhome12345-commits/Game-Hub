@@ -34,6 +34,7 @@ const TARGETS = {
   riot: { t100: [4.4, 6.5], top: [250, 295], brake: [20, 32], power: true, simSpin: true, sim: true },
   ute: { t100: [5.5, 8], top: [200, 240], brake: [20, 34], power: true, simSpin: true, sim: true },
   tung: { t100: [4.8, 7.5], top: [170, 210], brake: [20, 32], power: true, simSpin: true, sim: true },
+  huss: { t100: [4.8, 7.5], top: [170, 215], brake: [20, 32], power: true, simSpin: true, sim: true },
   bubble: { t100: [4.8, 8.5], top: [160, 205], brake: [20, 32], power: true, simSpin: true, sim: true },
   tempest: { t100: [3.4, 5], top: [220, 265], brake: [20, 32], power: false, simSpin: false, sim: false },
   stretch: { t100: [4.8, 8], top: [180, 230], brake: [22, 38], power: false, simSpin: false, sim: false, flick: 0.5 },

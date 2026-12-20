@@ -1982,3 +1982,24 @@ body.xmas .mode.on::before {
 body.xmas .logo b {
   color: #ff6a6a;
 }
+/* ---- Brainrot Mode: pick a meme town ---- */
+.brainrot-picks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: -6px 0 14px;
+}
+.brainrot-picks[hidden] {
+  display: none;
+}
+body.huss .mode.on {
+  border-color: rgba(255, 80, 180, 0.75);
+  background: linear-gradient(90deg, rgba(255, 60, 170, 0.16), rgba(60, 220, 255, 0.03));
+}
+body.huss .mode.on::before {
+  background: #ff4ab0;
+  box-shadow: 0 0 10px #ff4ab0;
+}
+body.huss .logo b {
+  color: #ff7ac8;
+}

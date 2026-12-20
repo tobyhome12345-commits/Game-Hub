@@ -173,7 +173,7 @@ export function createHud(V = TUNING) {
   }
   // the road under the tyres: wet (rainy night) or dry (sunny day)
   function setRoad(wet, road = '') {
-    el.road.textContent = road === 'wood' ? ' · 🪵 WOOD' : road === 'snow' ? ' · ❄ SNOW' : wet > 0 ? ' · 💧 WET' : ' · ☀ DRY';
+    el.road.textContent = road === 'wood' ? ' · 🪵 WOOD' : road === 'snow' ? ' · ❄ SNOW' : road === 'track' ? ' · 🏃 TRACK' : wet > 0 ? ' · 💧 WET' : ' · ☀ DRY';
     el.road.classList.toggle('wet', wet > 0 && !road);
   }
   return { el, dash, where, popup, fps, setUnits, setCar, setRoad, setTheme };
