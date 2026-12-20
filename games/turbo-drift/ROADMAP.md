@@ -106,3 +106,10 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - RL1 **Five rivals** in Drift Battle, beaten in order: MOCHI (rookie) → TANK → KAZE → VIXEN → OKAMI (boss). Each one is faster, drifts at a wilder angle and chases tighter than the last.
 - RL2 **Every rival drives a brand-new car, and beating them wins it:** Bubble (a tiny kei box car), Tempest RS (an AWD rally sedan with a wing, mud flaps and a lamp pod), Stretch (a party limo with rainbow lights and a disco ball), Volt (a silent one-gear electric fastback with its own motor whine) and Ronin (a rotary widebody with a swan-neck wing). They're locked 🔒 in the garage until you win them.
 - RL3 All five pass drivetest / feel (arcade + sim, dry + wet) / racetest (medal times written); battletest `ladder` checks each rival drives its own car and that they get tougher up the ladder.
+
+## Done (Tung Tung Mode)
+- TM1: A main-menu switch: the Tung Tung Sahur cart in Tung Tung Town (the cart left the normal garage; neither works outside the mode).
+- TM2: Tung Tung Town look: a wooden city (timber walls, plank roads + boardwalks, straw roofs, lanterns) at a sahur dawn.
+- TM3: Every tree is a Tung Tung Tung Sahur with a bat, facing the road.
+- TM4: Slick polished-plank handling, plank knocks, TUNG combo calls, Tung district names.
+

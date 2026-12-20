@@ -20,6 +20,8 @@ export function createAudio() {
   let ctx = null;
   let master = null;
   let on = true;
+  let tungRoad = false; // Tung Tung Town: wooden plank roads knock under the tyres
+  let plank = 0;
   let eng = null;
   let lastThrottle = 0;
   let blowT = 0;
@@ -267,6 +269,16 @@ export function createAudio() {
       splashT = 0.3;
     }
     lastPud = pw;
+    // plank roads: a hollow wooden "tung" at every board seam (every 3.2 m), faster as you go
+    if (tungRoad && c.speed > 2) {
+      plank += c.speed * dt;
+      if (plank > 3.2) {
+        plank %= 3.2;
+        const v = clamp(c.speed / 40, 0, 1);
+        tone(150 + v * 60 + Math.random() * 20, 0.07, 0.05 + v * 0.06, 'sine', 0, 0.6);
+        burst({ freq: 800 + v * 300, q: 3, type: 'bandpass', gain: 0.03 + v * 0.05, len: 0.04 });
+      }
+    }
     if (rain) {
       const v = clamp(c.speed / 45, 0, 1);
       rain.wg.gain.setTargetAtTime(v * v * 0.07 * (0.3 + 0.7 * rainK) * wetK * (1 + pw * 2.5), t, 0.1);
@@ -335,6 +347,14 @@ export function createAudio() {
       if (big) tone(1760, 0.3, 0.07, 'triangle', 0.22);
     },
     link(mult) {
+      if (tungRoad) {
+        // Tung Tung Town: one wooden knock per multiplier step (×3 = TUNG TUNG TUNG)
+        for (let i = 0; i < Math.min(mult, 5); i++) {
+          tone(230, 0.1, 0.18, 'sine', i * 0.12, 0.55);
+          burst({ freq: 950, q: 4, type: 'bandpass', gain: 0.12, len: 0.05, at: i * 0.12 });
+        }
+        return;
+      }
       tone(500 + mult * 120, 0.12, 0.08, 'square', 0, 1.3);
     },
     fail() {
@@ -398,5 +418,6 @@ export function createAudio() {
     eng.jbg.gain.setTargetAtTime(0, t, 0.05);
     rain?.wg.gain.setTargetAtTime(0, t, 0.1);
   }
-  return { start, update, sfx, setOn, quiet, setRain, thunder, setCar };
+  const setTung = (v) => (tungRoad = !!v);
+  return { start, update, sfx, setOn, quiet, setRain, thunder, setCar, setTung };
 }

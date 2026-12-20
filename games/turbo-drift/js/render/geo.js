@@ -31,6 +31,7 @@ export const ST = {
   awning: 16,
   leaf: 17, // tree crowns (soft light)
   metal: 18,
+  figure: 19, // carved + painted figures (Tung Tung Town): their own colours in every look
 };
 
 // '#rrggbb' | 0xrrggbb | [r, g, b] (0–255, sRGB) → [r, g, b] bytes

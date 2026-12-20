@@ -10,7 +10,7 @@ import { Mesh, SphereGeometry, ShaderMaterial, BackSide } from 'three';
 
 export function makeSky(U) {
   const m = new ShaderMaterial({
-    uniforms: { uSkyK: U.uSkyK, uTime: U.uTime, uFlash: U.uFlash, uTop: U.uSkyTop, uHor: U.uSkyHor, uFogCol: U.uFogCol, uRain: U.uRain, uDay: U.uDay, uSunDir: U.uSunDir },
+    uniforms: { uSkyK: U.uSkyK, uTime: U.uTime, uFlash: U.uFlash, uTop: U.uSkyTop, uHor: U.uSkyHor, uFogCol: U.uFogCol, uRain: U.uRain, uDay: U.uDay, uTung: U.uTung, uSunDir: U.uSunDir },
     vertexShader: /* glsl */ `
       varying vec3 vD;
       void main(){
@@ -27,6 +27,7 @@ export function makeSky(U) {
       uniform float uRain;
       uniform float uSkyK;
       uniform float uDay;
+      uniform float uTung;
       uniform vec3 uSunDir;
       varying vec3 vD;
       float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -45,9 +46,11 @@ export function makeSky(U) {
         float cl = smoothstep(.5, .74, n) * smoothstep(0., .18, y);
         vec3 cc = mix(vec3(.62, .67, .76), vec3(1.12, 1.1, 1.05), smoothstep(.4, .8, n2 + (n - .5) * .6));
         cc += vec3(1., .9, .72) * pow(sd, 12.) * .7; // bright edges toward the sun
+        cc *= mix(vec3(1.), vec3(1.2, .82, .78), uTung); // dawn: pink-gold clouds
         col = mix(col, cc, cl * .92);
         // the sun itself (dimmed when a cloud passes)
-        col += vec3(1., .96, .9) * smoothstep(.99955, .9999, sd) * 40. * (1. - cl * .85);
+        col += mix(vec3(1., .96, .9), vec3(1., .62, .3), uTung) * smoothstep(.99955, .9999, sd) * 40. * (1. - cl * .85);
+        col += vec3(1., .5, .25) * pow(sd, 4.) * .25 * uTung; // a big orange glow round the dawn sun
         // haze at the horizon (= the fog colour, so the city melts into it)
         return mix(col, uFogCol, smoothstep(.12, -.02, y));
       }

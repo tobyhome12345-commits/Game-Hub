@@ -20,6 +20,7 @@ export const ROAD = {
   aquaTo: 36, // ...fully afloat by here (~130 km/h)
   aquaGrip: 0.55, // grip left while fully afloat (× puddle grip)
   splash: 0.0006, // water drag per wheel in a puddle: m/s² per (m/s)² (all four ≈ 2 m/s² at 100 km/h)
+  wood: 0.55, // Tung Tung Town's polished plank roads: as slippery as a road this wet (no puddles) — slides run long
 };
 
 // how wet the road is: 0 = dry (sunny day) … 1 = soaked. Night streets stay damp even with the rain off.
@@ -72,10 +73,10 @@ export function puddleAt(x, z) {
 }
 
 // fill c.surf for this step: the wetness + how deep in water each wheel is (front-left, front-right, rear-left, rear-right)
-export function sampleSurface(c, wet) {
+export function sampleSurface(c, wet, wood = false) {
   const s = (c.surf ||= { wet: 0, pud: [0, 0, 0, 0] });
-  s.wet = wet;
-  if (!wet) {
+  s.wet = wood ? ROAD.wood : wet;
+  if (!wet || wood) {
     s.pud.fill(0);
     return s;
   }

@@ -59,6 +59,7 @@ export function sharedUniforms() {
     uSkyK: { value: 1 }, // sky brightness (dimmer while drawing the mirror: the road shows neon, not clouds)
     // ---- sunny day ----
     uDay: { value: 0 }, // 0 = neon night, 1 = sunny day
+    uTung: { value: 0 }, // 1 = Tung Tung Town (on top of uDay): wooden city, plank roads, dawn light
     uSunDir: { value: SUN_DIR.clone() },
     uSunCol: { value: new Color(1, 0.93, 0.82).multiplyScalar(3) },
     uBounce: { value: new Color(0.3, 0.28, 0.25) }, // sunlight bounced up off the street
@@ -149,6 +150,7 @@ uniform float uRain;
 uniform float uClip;
 uniform float uMirror;
 uniform float uDay;
+uniform float uTung;
 uniform vec3 uSunDir;
 uniform vec3 uSunCol;
 uniform vec3 uBounce;
@@ -228,6 +230,36 @@ vec3 dayCol(vec3 c, int st){
   if (wall) c *= max(l, .06 + .5 * l) / max(l, .002);
   if (st == 17 && c.g > c.r) { c.b = min(c.b, c.g * .32); c.r = max(c.r, c.g * .42); } // natural leaf green
   return c;
+}
+
+// Tung Tung Town: the whole city is carved from wood. Walls pick a timber
+// (pale pine, honey teak, dark walnut, cream-washed planks) from their
+// own colour, roofs are straw, pavements light boards, metal is bronze
+vec3 tungCol(vec3 c, int st){
+  float l = dot(c, vec3(.2126, .7152, .0722));
+  float h = fract(c.r * 13.1 + c.g * 7.7 + c.b * 3.3);
+  vec3 wood = h < .3 ? vec3(.56, .36, .19) : h < .55 ? vec3(.44, .24, .11) : h < .8 ? vec3(.24, .13, .07) : vec3(.72, .6, .44);
+  bool wall = st == 0 || st == 2 || st == 3 || st == 5;
+  if (wall || st == 14) return wood * (.75 + .5 * clamp(l * 2., 0., 1.));
+  if (st == 6) return vec3(.52, .4, .2); // straw
+  if (st == 7 || st == 15) return vec3(.6, .45, .28) * (.85 + .3 * l);
+  if (st == 16) return mix(vec3(.75, .2, .12), vec3(.9, .55, .15), h); // red + saffron cloth
+  if (st == 17) return mix(vec3(.85, .45, .12), vec3(.7, .22, .1), h); // autumn leaves
+  if (st == 18) return vec3(.42, .27, .13); // bronze + oiled wood
+  if (st == 10) return mix(c, vec3(1., .55, .2), .65); // lanterns: warm amber
+  return c;
+}
+// wooden planks: boards along u (w m wide, about 3.2 m long, staggered)
+// → .x = shade (grain + board-to-board tone), .y = gap (0..1)
+vec2 planks(vec2 p, float w, vec2 fw){
+  float row = floor(p.y / w);
+  float u = p.x / 3.2 + h21(vec2(row, 7.)) ;
+  float board = floor(u);
+  float gv = 1. - sbox(fract(p.y / w), .05, .95, fw.y / w * 2.);
+  float gu = 1. - sbox(fract(u), .012, .988, fw.x / 3.2 * 2.);
+  float grain = .82 + .18 * noise(vec2(p.x * .9, p.y * 14. + row * 3.)) + .1 * sin(p.y * 40. + noise(p * vec2(.6, 4.)) * 6.);
+  float tone = .78 + .4 * h21(vec2(board, row));
+  return vec2(grain * tone, max(gv, gu));
 }
 
 vec3 cityLight(vec3 P, vec3 N){
@@ -360,7 +392,8 @@ void main(){
   vec3 Tw = normalize(cross(vec3(0., 1., 0.), N) + vec3(1e-5, 0., 0.));
   vec3 vin = vec3(dot(-V, Tw), -V.y, dot(V, N));
   bool D = uDay > .5;
-  vec3 vc = D ? dayCol(vCol.rgb, st) : vCol.rgb;
+  bool TT = uTung > .5;
+  vec3 vc = TT ? tungCol(vCol.rgb, st) : D ? dayCol(vCol.rgb, st) : vCol.rgb;
   vec3 alb = vc;
   vec3 emis = vec3(0.);
   float glassK = 0.;   // sky / city reflection on glass
@@ -521,6 +554,7 @@ void main(){
     float gap = 1. - sbox(f.x, .04, .96, w.x) * sbox(f.y, .04, .96, w.y);
     float t = .8 + .25 * h21(floor(q));
     alb = vc * t * (1. - gap * .45) * (.85 + .3 * noise(vW.xz * .6));
+    if (TT) { vec2 pk = planks(vW.zx, .45, fwidth(vW.zx)); alb = vc * pk.x * (1. - pk.y * .6); }
     pud = smoothstep(.6, .66, fbm(vW.xz * .09 + 5.)) * .9;
     rough = .42 - gap * .2;
     wetK = .6 + .3 * gap;
@@ -532,6 +566,11 @@ void main(){
             : vec3(.07, .07, .085) * (.6 + .5 * n1) * (.75 + .5 * n2);
     float patch2 = smoothstep(.62, .66, fbm(vW.xz * .045 + 3.));
     alb = mix(alb, D ? vec3(.045, .045, .048) : vec3(.04, .04, .05), patch2);
+    if (TT) {
+      // a plank road: long boards, dark gaps, warm varnished tones
+      vec2 pk = planks(vW.xz, .6, fwidth(vW.xz));
+      alb = vec3(.3, .17, .08) * pk.x * (1. - pk.y * .75) * (.85 + .3 * n2);
+    }
     pud = puddleAt(vW.xz);
     rough = .3 + .16 * n2 - .08 * patch2;
     wetK = .75 + .25 * pud;
@@ -552,7 +591,7 @@ void main(){
     float fl = 1.;
     if (pat == 1) fl = step(.18, h21(vec2(floor(uTime * 9.), seed * 99.))) * .8 + .2;
     if (pat == 2) fl = .55 + .45 * sin(uTime * 3. + seed * 40.);
-    emis = vc * em * fl * (D ? .04 : 1.);
+    emis = vc * em * fl * (TT ? .32 : D ? .04 : 1.);
     alb = D ? mix(vec3(dot(vc, vec3(.3, .55, .15))), vc, .35) * .45 : vc * .1; // by day: a muted painted trim
   } else if (st == 11) {
     // ---- sign / billboard from the atlas (uv = atlas uv) ----
@@ -623,7 +662,18 @@ void main(){
     // ---- painted metal (poles, bins…) ----
     alb = vc * .6;
     rough = .5;
-    wetK = .2;
+    wetK = .2;  } else if (st == 19) {
+    // ---- carved, painted figures (the Tung Tung Tung Sahurs): wood grain running up ----
+    alb = vc * (.86 + .14 * noise(vec2(atan(vW.x, vW.z) * 3., vW.y * 9.)) + .08 * sin(vW.y * 31. + noise(vW.xz * 4.) * 4.));
+  }
+
+  // Tung Tung Town: walls are clad in horizontal boards
+  if (TT && (st == 0 || st == 5 || st == 14 || ((st == 2 || st == 3) && glassK < .05))) {
+    vec2 q = vec2(uv.x, uv.y) ;
+    float bw = .34;
+    float gap = 1. - sbox(fract(q.y / bw), .07, .93, fw.y / bw * 2.);
+    float gr = .84 + .16 * noise(vec2(q.x * 1.3, q.y * 9.)) + .06 * sin(q.y * 50. + noise(q * vec2(.5, 3.)) * 5.);
+    alb *= gr * (1. - gap * .45) * (.85 + .3 * h21(vec2(floor(q.y / bw), seed * 5.)));
   }
 
   // ---- lighting ----

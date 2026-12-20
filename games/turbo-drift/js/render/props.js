@@ -9,14 +9,83 @@
 //  headlights and fog work on them too.
 // =============================================================
 
-import { InstancedMesh, InstancedBufferAttribute, Matrix4, Quaternion, Vector3, Color, IcosahedronGeometry, ConeGeometry, CylinderGeometry, DynamicDrawUsage, Points, BufferGeometry, BufferAttribute, ShaderMaterial, AdditiveBlending } from 'three';
+import { InstancedMesh, InstancedBufferAttribute, Matrix4, Quaternion, Vector3, Color, IcosahedronGeometry, CircleGeometry, ConeGeometry, CylinderGeometry, DynamicDrawUsage, Points, BufferGeometry, BufferAttribute, ShaderMaterial, AdditiveBlending } from 'three';
 import { makeBuilder, O, ST } from './geo.js';
 import { worldMaterial } from './worldMat.js';
-import { heightAt } from '../core/track.js';
+import { heightAt, blocked } from '../core/track.js';
 
 // ---------- the models (local: y up from the ground, +z = towards the street) ----------
 function boxP(g, x, y0, z, hx, hz, y1, o, rot = 0) {
   g.box(x, z, hx, hz, y0, y1, rot, (i) => (i === 'bottom' ? null : typeof o === 'function' ? o(i) : o));
+}
+// a tube from a to b (radius ra → rb), for arms, legs + the bat
+function limb(g, a, b, ra, rb, o, segs = 7) {
+  const d = new Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const len = d.length();
+  const cyl = new CylinderGeometry(rb, ra, len, segs, 1, true);
+  cyl.translate(0, len / 2, 0);
+  const q = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), d.normalize());
+  const m = new Matrix4().makeRotationFromQuaternion(q).setPosition(a[0], a[1], a[2]);
+  cyl.applyMatrix4(m);
+  g.addGeometry(cyl, o);
+}
+function tungFigure(v) {
+  const g = makeBuilder(1024);
+  const F = ST.figure;
+  const bark = O(F, '#b07a45');
+  const dark = O(F, '#5a3a20');
+  const flip = v ? -1 : 1;
+  // the log body: rounded top + bottom, a pale cut ring on top
+  const prof = [];
+  const R = 0.62;
+  for (let k = 0; k <= 3; k++) {
+    const a = (k / 3) * (Math.PI / 2);
+    prof.push([R * Math.sin(a) * 0.98 + 0.01, 1.5 + 0.2 * (1 - Math.cos(a))]);
+  }
+  prof.push([R, 2.4], [R * 1.01, 3.4]);
+  for (let k = 0; k <= 2; k++) {
+    const a = (k / 2) * (Math.PI / 2);
+    prof.push([R * Math.cos(a) * 0.98 + 0.02, 4.25 + 0.16 * Math.sin(a)]);
+  }
+  for (let i = 0; i < prof.length - 1; i++) {
+    const [r0, y0] = prof[i];
+    const [r1, y1] = prof[i + 1];
+    const top = y0 >= 4.2;
+    const cone = new CylinderGeometry(r1, r0, y1 - y0, 11, 1, true);
+    cone.translate(0, (y0 + y1) / 2, 0);
+    g.addGeometry(cone, top ? O(F, '#e8c896') : bark);
+  }
+  g.disc(0, 0, 0.6, 4.41, O(F, '#e8c896'), 11);
+  g.disc(0, 0, 0.36, 4.415, O(F, '#c49a64'), 8);
+  // the face (front = +z): white eyes with big black pupils, angry brows (v 1: raised = surprised), a mouth
+  const ez = R + 0.01;
+  for (const sx of [-1, 1]) {
+    g.addGeometry(new CircleGeometry(0.16, 10), O(F, '#f4f0e6'), (p, n) => [[sx * 0.22 + p[0], 3.55 + p[1], ez + 0.01], n]);
+    g.addGeometry(new CircleGeometry(0.08, 8), O(F, '#121010'), (p, n) => [[sx * 0.2 + p[0], 3.53 + p[1], ez + 0.025], n]);
+    const tilt = v ? -0.25 : 0.35;
+    boxP(g, sx * 0.22, 3.76 + (v ? 0.06 : 0), ez - 0.02, 0.17, 0.035, 3.83 + (v ? 0.06 : 0), dark, sx * tilt);
+  }
+  if (v) {
+    g.addGeometry(new CircleGeometry(0.11, 10), O(F, '#3a1810'), (p, n) => [[p[0], 3.12 + p[1] * 1.2, ez + 0.01], n]);
+  } else boxP(g, 0, 3.12, ez - 0.02, 0.2, 0.05, 3.2, O(F, '#3a1810'));
+  // arms: shoulder → elbow → hand; the bat hand comes up in front, the other hangs down
+  const sh = 2.85;
+  const batSide = flip;
+  limb(g, [batSide * 0.58, sh, 0], [batSide * 0.95, 2.3, 0.35], 0.07, 0.06, bark);
+  limb(g, [batSide * 0.95, 2.3, 0.35], [batSide * 0.85, 2.55, 0.85], 0.06, 0.055, bark);
+  limb(g, [-batSide * 0.58, sh, 0], [-batSide * 0.92, 2.2, 0.1], 0.07, 0.06, bark);
+  limb(g, [-batSide * 0.92, 2.2, 0.1], [-batSide * 0.98, 1.65, 0.12], 0.06, 0.055, bark);
+  const hand = new IcosahedronGeometry(0.1, 0);
+  g.addGeometry(hand, bark, (p, n) => [[batSide * 0.85 + p[0], 2.55 + p[1], 0.85 + p[2]], n]);
+  g.addGeometry(hand, bark, (p, n) => [[-batSide * 0.98 + p[0], 1.6 + p[1], 0.12 + p[2]], n]);
+  // the bat: a fat tapered club held up over the shoulder
+  limb(g, [batSide * 0.85, 2.3, 0.8], [batSide * 0.95, 4.2, 0.25], 0.045, 0.14, O(F, '#d9a85a'), 8);
+  // legs: two thin sticks (inside the hitbox), little feet
+  for (const sx of [-1, 1]) {
+    limb(g, [sx * 0.16, 1.62, 0], [sx * 0.17, 0.08, 0.02], 0.065, 0.06, bark);
+    boxP(g, sx * 0.17, 0, 0.05, 0.08, 0.13, 0.1, dark);
+  }
+  return g.geometry();
 }
 function models() {
   const M = {};
@@ -101,6 +170,10 @@ function models() {
     }
     M['tree' + v] = g.geometry();
   }
+  // Tung Tung Town: every tree is a Tung Tung Tung Sahur — a big wooden log with a face, stick arms + legs
+  // and a bat (variant 0 bat in the right hand, 1 in the left + a surprised face). Below car height (≤ 1.45 m
+  // local, the smallest scale) everything stays inside the tree's hitbox (r 0.33 local), like the trunk did.
+  for (const v of [0, 1]) M['tung' + v] = tungFigure(v);
   // parked car: body, cabin, glass, lights, wheels (tinted per instance)
   g = makeBuilder(512);
   boxP(g, 0, 0.28, 0, 0.92, 2.2, 0.92, O(ST.metal, '#ffffff'));
@@ -172,11 +245,27 @@ export function createProps(track, simProps, U) {
   const scl = new Vector3(1, 1, 1);
   const tmpC = new Color();
   const slot = new Map(); // sim prop → [mesh, index]
+  let tung = false; // Tung Tung Town look (setTung)
+  // a Tung Tung Tung Sahur faces the road (down off the kerb) or else the most open way, give or take a little
+  function faceOf(it) {
+    if (it.face != null) return it.face;
+    let best = 0;
+    let bestD = -1;
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2;
+      let d = 1;
+      while (d <= 12 && !blocked(track, it.x + Math.sin(a) * d, it.z + Math.cos(a) * d, 0.3)) d++;
+      if (heightAt(track, it.x + Math.sin(a) * 3, it.z + Math.cos(a) * 3) < heightAt(track, it.x, it.z) - 0.05) d += 20; // (down off the kerb = the road)
+      if (d > bestD) (bestD = d), (best = a);
+    }
+    return (it.face = best + Math.sin(it.x * 3.7 + it.z * 1.3) * 0.35);
+  }
   function pose(it, mesh, i) {
     const p = it.ref;
     let x = it.x;
     let z = it.z;
     let rot = it.rot || 0;
+    if (tung && !p && it.kind.startsWith('tree')) rot = faceOf(it);
     let tilt = 0;
     let lit = 1;
     if (p) {
@@ -205,7 +294,7 @@ export function createProps(track, simProps, U) {
     ap.array[i * 4] = lit;
     ap.array[i * 4 + 1] = ((it.x * 13.1 + it.z * 7.7) % 1 + 1) % 1;
     if (mesh.instanceColor) {
-      if (it.color) tmpC.copy(it.color);
+      if (it.color && !(tung && it.kind.startsWith('tree'))) tmpC.copy(it.color);
       else if (it.kind === 'vend') tmpC.set(VEND[(p?.src.hue || 0) % 6]);
       else tmpC.setRGB(1, 1, 1);
       mesh.setColorAt(i, tmpC);
@@ -292,7 +381,15 @@ export function createProps(track, simProps, U) {
   function force() {
     timer = 0;
   }
-  return { meshes: group, byKind: meshes, update, force };
+  // Tung Tung Town: the trees turn into Tung Tung Tung Sahurs (same instances, hitboxes + shadows; untinted)
+  for (const v of [0, 1]) geos['tung' + v].setAttribute('aProp', meshes['tree' + v].geometry.attributes.aProp);
+  function setTung(on) {
+    if (tung === !!on) return;
+    tung = !!on;
+    for (const v of [0, 1]) meshes['tree' + v].geometry = geos[(tung ? 'tung' : 'tree') + v];
+    force();
+  }
+  return { meshes: group, byKind: meshes, update, force, setTung, get tung() { return tung; } };
 }
 
 // ---------- far-away lamp heads: soft glowing dots (one draw call) ----------

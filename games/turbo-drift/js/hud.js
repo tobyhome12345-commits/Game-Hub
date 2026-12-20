@@ -128,13 +128,18 @@ export function createHud(V = TUNING) {
   }
   // where am I (district colour + street)
   let lastWhere = '';
+  let tung = false;
+  const setTung = (on) => {
+    tung = !!on;
+    lastWhere = '';
+  };
   function where(w) {
     const key = w.district + '|' + w.street;
     if (key === lastWhere) return;
     const newDistrict = !lastWhere.startsWith(w.district + '|');
     lastWhere = key;
     const d = DISTRICTS[w.district] || { name: '', color: '#fff' };
-    el.whereD.textContent = d.name.toUpperCase();
+    el.whereD.textContent = (tung ? 'TUNG ' : '') + d.name.toUpperCase(); // (Tung Tung Town: every district is a Tung one)
     el.where.style.setProperty('--dc', d.color);
     el.whereS.textContent = w.street || '';
     if (newDistrict) {
@@ -167,11 +172,11 @@ export function createHud(V = TUNING) {
     }
   }
   // the road under the tyres: wet (rainy night) or dry (sunny day)
-  function setRoad(wet) {
-    el.road.textContent = wet > 0 ? ' · 💧 WET' : ' · ☀ DRY';
-    el.road.classList.toggle('wet', wet > 0);
+  function setRoad(wet, wood = false) {
+    el.road.textContent = wood ? ' · 🪵 WOOD' : wet > 0 ? ' · 💧 WET' : ' · ☀ DRY';
+    el.road.classList.toggle('wet', wet > 0 && !wood);
   }
-  return { el, dash, where, popup, fps, setUnits, setCar, setRoad };
+  return { el, dash, where, popup, fps, setUnits, setCar, setRoad, setTung };
 }
 
 export const fmtPts = (n) => Math.round(n).toLocaleString('en-US');

@@ -8,7 +8,7 @@
 // =============================================================
 
 import { createSim as makeSim, stepSim, resetCar, STEP } from '../js/core/sim.js';
-import { wetness } from '../js/core/surface.js';
+import { wetness, ROAD } from '../js/core/surface.js';
 import { placeCar } from '../js/core/car.js';
 import { TRACK, makeTrack, blocked, inBounds } from '../js/core/track.js';
 import { createDrift, stepDrift } from '../js/core/drift.js';
@@ -54,9 +54,11 @@ const CAR_IDS = args.car ? String(args.car).split(',') : Object.keys(CARS);
 for (const id of CAR_IDS) if (!CARS[id] || !TARGETS[id]) throw new Error(`no vehicle / targets for "${id}"`);
 let CAR = DEFAULT_CAR; // the vehicle under test
 // road surface: --wet = soaked rainy-night road only, --dry = sunny dry road only, default = both
-const SURFACES = args.wet ? [1] : args.dry ? [0] : [0, 1];
+//  --wood = Tung Tung Town's polished plank road only (slick like a road ROAD.wood wet, no puddles)
+const WOOD = !!args.wood;
+const SURFACES = WOOD ? [ROAD.wood] : args.wet ? [1] : args.dry ? [0] : [0, 1];
 let WET = 0; // how wet the road is for the run in progress (0 dry … 1 soaked)
-const createSim = (track, opts = {}) => makeSim(track, { ...opts, wet: WET });
+const createSim = (track, opts = {}) => makeSim(track, { ...opts, wet: WOOD ? 0 : WET, wood: WOOD && WET > 0 });
 // wet targets: same top speed, but slower off the line (wheelspin) and longer stops
 // (top speed a bit lower: water in the puddles drags at the tyres)
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -139,7 +141,7 @@ function fuzzDrive(S, r, secs, add) {
 }
 for (const wet of SURFACES) {
 WET = wet;
-console.log(`\n=========== ${wet ? 'WET ROAD (rainy neon night)' : 'DRY ROAD (sunny day)'} ===========`);
+console.log(`\n=========== ${WOOD ? 'WOOD ROAD (Tung Tung Town)' : wet ? 'WET ROAD (rainy neon night)' : 'DRY ROAD (sunny day)'} ===========`);
 for (CAR of CAR_IDS) {
 const TG = wet ? wetT(TARGETS[CAR]) : TARGETS[CAR];
 const TT = CARS[CAR].T;
