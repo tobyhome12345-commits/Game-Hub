@@ -2,7 +2,7 @@
 //  MOUNTTEST — checks Mt. Hayate (the mountain map) in Node
 // =============================================================
 //  node games/turbo-drift/tools/mounttest.mjs [--car=aurora|all|id,id]
-//       [--only=road,ground,decor,lap,fuzz,height,speed] [--wet] [--verbose]
+//       [--only=road,ground,decor,lap,fuzz,height,speed] [--wet] [--road=wood|track] [--verbose]
 //   road    the loop: tight bends ≥ 15 m radius, legs never closer than
 //           the carved corridors allow, slope ≤ MT.grade
 //   ground  the land is under the asphalt everywhere (never pokes through)
@@ -18,6 +18,7 @@ import { createSim, stepSim, resetCar, STEP } from '../js/core/sim.js';
 import { placeCar } from '../js/core/car.js';
 import { blocked, heightAt } from '../js/core/track.js';
 import { CARS } from '../js/core/cars.js';
+import { ROAD as SURF } from '../js/core/surface.js';
 import { MT, ROAD, DECOR, TREES, buildMountain, groundAt, roadsNear, nearestRoad } from '../js/core/mountain.js';
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => {
@@ -25,7 +26,8 @@ const args = Object.fromEntries(process.argv.slice(2).map((a) => {
   return [k, v ?? true];
 }));
 const V = !!args.verbose;
-const WET = args.wet ? 1 : 0;
+const SURF_ROAD = typeof args.road === 'string' ? args.road : ''; // Brainrot Mode: 'wood' (Tung Tung Peak) / 'track' (Huss Hill)
+const WET = args.wet ? 1 : SURF_ROAD ? SURF[SURF_ROAD] || 0 : 0; // (the bots drive a slick themed road like a wet one)
 const only = args.only ? String(args.only).split(',') : null;
 const want = (n) => !only || only.includes(n);
 const carArg = args.car || 'aurora';
@@ -168,7 +170,7 @@ function lapBot(S, maxT, careful) {
 if (want('lap')) {
   for (const id of CAR_LIST) {
     for (const handling of ['arcade', 'sim']) {
-      const S = createSim(TRACK, { handling, car: id, wet: WET });
+      const S = createSim(TRACK, { handling, car: id, wet: args.wet ? 1 : 0, road: SURF_ROAD });
       const r = lapBot(S, 1500, true); // (a careful driver: feels the tail and backs off)
       ok(`lap ${id}${handling === 'sim' ? ' (sim)' : ''}`, r.done && r.hits <= 6 && r.resets === 0, `${r.done ? 'full loop' : 'DID NOT FINISH'} in ${Math.floor(r.t / 60)}:${String(Math.floor(r.t % 60)).padStart(2, '0')}, ${r.hits} wall hits, ${r.resets} resets, biggest height step ${(r.maxH * 100).toFixed(0)} cm`);
     }
@@ -185,7 +187,7 @@ if (want('fuzz')) {
   for (const id of CAR_LIST.slice(0, 4)) {
     for (let k = 0; k < 24; k++) {
       runs++;
-      const S = createSim(TRACK, { handling: k % 2 ? 'sim' : 'arcade', car: id, wet: WET });
+      const S = createSim(TRACK, { handling: k % 2 ? 'sim' : 'arcade', car: id, wet: args.wet ? 1 : 0, road: SURF_ROAD });
       const i = Math.floor(r() * n);
       placeCar(S.car, ROAD.x[i], ROAD.z[i], Math.atan2(ROAD.tx[i], ROAD.tz[i]) + (r() < 0.5 ? 0 : Math.PI));
       S.car.vx = Math.sin(S.car.h) * r() * 40;

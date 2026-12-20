@@ -145,10 +145,26 @@ const THEMES = {
     sky: ['#9a8ad0', '#3a2a40', '#ffa060'], exposure: 0.95,
   },
 };
+// Brainrot Mode on Mt. Hayate: the same two themes (car, road, sky, calls), with mountain names
+const MOUNT_THEMES = {
+  tung: {
+    name: '🪵 Tung Tung Peak', pick: ['🪵 TUNG TUNG PEAK', 'Tung Tung Sahur cart · plank pass · sahur dawn on the mountain'],
+    tagline: 'TUNG TUNG PEAK · 12 KM PLANK PASS · SAHUR DAWN', cruise: 'Cruise the Tung Tung Peak pass · chain drifts for TUNGs',
+    roadText: '🪵 Wooden plank pass (Tung Tung Peak): polished boards, slick grip, long slides down the hairpins — tung tung tung!',
+    hello: '🪵 TUNG TUNG TUNG SAHUR! Welcome to Tung Tung Peak', always: '🪵 Tung Tung Peak is always sahur dawn',
+  },
+  huss: {
+    name: '🏃 Huss Hill', pick: ['🏃 HUSS HILL', "Huss Runner · a 12 km running track up the mountain · everybody's partying except you"],
+    tagline: "HUSS HILL · 12 KM OF CARDIO · EVERYBODY'S PARTYING EXCEPT YOU", cruise: 'Cruise Huss Hill · everybody is partying except you · huss huss huss',
+    roadText: '🏃 Rubber running track (Huss Hill): full grip, all uphill — no party, only cardio',
+    hello: '🏃 HUSS HUSS HUSS! Everybody went partying… you went up the mountain', always: '🏃 Huss Hill is always party time',
+  },
+};
+if (MOUNT) for (const k in MOUNT_THEMES) Object.assign(THEMES[k], MOUNT_THEMES[k]);
 const THEME_MODES = new Set(['free', 'score', 'rush', 'zones']);
 const THEME_CARS = new Set(Object.values(THEMES).map((t) => t.car));
 let theme = store.get('theme', null) ?? (store.get('tungMode', false) ? 'tung' : ''); // (old saves: the Tung switch)
-if (!THEMES[theme] || MOUNT) theme = ''; // (no themed version of the mountain yet: it's always itself)
+if (!THEMES[theme] || (MOUNT && !MOUNT_THEMES[theme])) theme = ''; // (the mountain has Brainrot Mode only, no Holiday version yet)
 const TH = () => THEMES[theme] || null;
 // theme groups: one main-menu switch + a picker each; the pause button / N key flips between the group's towns
 const GROUPS = {
@@ -874,7 +890,7 @@ function setTheme(th) {
   renderModes();
   modeLabel();
   if (theme) audio.sfx.horn(TH().horn);
-  toast(theme ? TH().hello : '🌃 Back to Neon Bay', 2);
+  toast(theme ? TH().hello : MOUNT ? '⛰ Back to Mt. Hayate' : '🌃 Back to Neon Bay', 2);
 }
 // the map picker (main menu)
 for (const b of document.querySelectorAll('#map-picks button[data-map]')) {
@@ -882,7 +898,13 @@ for (const b of document.querySelectorAll('#map-picks button[data-map]')) {
   b.addEventListener('click', () => setMap(b.dataset.map));
 }
 if (MOUNT) {
-  for (const g in GROUPS) $(GROUPS[g].btn).hidden = true; // (no Brainrot / Holiday version of the mountain yet)
+  $(GROUPS.holiday.btn).hidden = true; // (no Holiday version of the mountain yet; Brainrot has mountain names)
+  const bb = $(GROUPS.brainrot.btn).querySelector('small');
+  if (bb) bb.textContent = 'Meme mountains with their own cars: pick Tung Tung Peak or Huss Hill';
+  for (const b of $(GROUPS.brainrot.picks).querySelectorAll('button[data-th]')) {
+    const t = MOUNT_THEMES[b.dataset.th];
+    if (t) b.innerHTML = `<b>${t.pick[0]}</b><small>${t.pick[1]}</small>`;
+  }
   document.querySelector('.bigmap-head b').textContent = 'MT. HAYATE';
 }
 for (const g in GROUPS) {

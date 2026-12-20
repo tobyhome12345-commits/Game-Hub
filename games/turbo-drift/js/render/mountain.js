@@ -27,7 +27,7 @@ import { createRain } from './rain.js';
 import { createSplashes } from './splash.js';
 import { createLampGlow } from './props.js';
 import { mountainMaterial, KIND, LIT_K } from './mountainMat.js';
-import { makeMB, BUILD, treeGeometry, C } from './mountainGeo.js';
+import { makeMB, BUILD, treeGeometry, figureGeometry, C } from './mountainGeo.js';
 import { MT, ROAD, WALLS, DECOR, TREES, LIGHTS, LAKE, ZONES, groundAt, roadHeight, roadDistCoarse, nearestRoad, roadGradeInto, fbm, LAST } from '../core/mountain.js';
 
 const TILE = 600;
@@ -405,6 +405,7 @@ export function createMountainWorld(scene, track) {
   for (let i = 5; i < TREES.length; i += 6) counts[TREES[i]]++;
   const treeMeshes = [];
   const sets = [];
+  let theme = ''; // Brainrot Mode: '' | 'tung' | 'huss' (the trees turn into giant figures)
   const tint = new Color();
   for (let k = 0; k < NK; k++) {
     const pair = [false, true].map((low) => {
@@ -430,24 +431,27 @@ export function createMountainWorld(scene, track) {
     const cx = cam.x;
     const cz = cam.z;
     const nn = new Array(NK * 2).fill(0);
+    const nearD2 = (theme ? 110 : NEAR) ** 2; // (the Brainrot figures are heavier: detailed ones only up close)
     for (let i = 0; i < TREES.length; i += 6) {
       const dx = TREES[i] - cx;
       const dz = TREES[i + 2] - cz;
       const d2 = dx * dx + dz * dz;
       if (d2 > farTrees * farTrees) continue;
       const k = TREES[i + 5];
-      const low = d2 > NEAR * NEAR ? 1 : 0;
+      const low = d2 > nearD2 ? 1 : 0;
       const m = sets[k][low];
       const slot = nn[k * 2 + low]++;
       const sc = TREES[i + 3];
-      te.set(0, TREES[i + 4], 0);
+      const fig = theme && k < 6;
+      te.set(0, fig ? faceRot()[i / 6] + (theme === 'huss' ? ((i / 6) % 2 ? 1.57 : -1.57) : 0) : TREES[i + 4], 0);
       tq.setFromEuler(te);
       tv.set(TREES[i], TREES[i + 1], TREES[i + 2]);
       ts.set(sc, k === 6 ? sc * (0.6 + (i % 5) * 0.1) : sc, sc);
       tm.compose(tv, tq, ts);
       m.setMatrixAt(slot, tm);
       const v = 0.86 + ((i * 7919) % 100) / 400;
-      tint.setRGB(v, v * (0.97 + ((i * 31) % 10) / 160), v * 0.95);
+      if (fig) tint.setRGB(1, 1, 1);
+      else tint.setRGB(v, v * (0.97 + ((i * 31) % 10) / 160), v * 0.95);
       m.setColorAt(slot, tint);
     }
     for (let k = 0; k < NK; k++)
@@ -457,6 +461,30 @@ export function createMountainWorld(scene, track) {
         m.instanceMatrix.needsUpdate = true;
         if (m.instanceColor) m.instanceColor.needsUpdate = true;
       }
+  }
+
+  // Brainrot figures face the road (a jogger runs along it): worked out once, the first time a theme is on
+  let faces = null;
+  function faceRot() {
+    if (faces) return faces;
+    faces = new Float32Array(TREES.length / 6);
+    for (let i = 0, n = 0; i < TREES.length; i += 6, n++) {
+      const x = TREES[i];
+      const z = TREES[i + 2];
+      const q = TREES[i + 5] < 6 ? nearestRoad(x, z, 160) : null;
+      faces[n] = q ? Math.atan2(ROAD.x[q.i] - x, ROAD.z[q.i] - z) + (n % 3 === 0 ? 0.5 : -0.25 * (n % 2)) : TREES[i + 4];
+    }
+    return faces;
+  }
+  const treeGeos = sets.map((pair) => pair.map((m) => m.geometry));
+  const figGeos = {};
+  function setTheme(th = '') {
+    th = th === 'tung' || th === 'huss' ? th : '';
+    if (th === theme) return;
+    theme = th;
+    if (th && !figGeos[th]) figGeos[th] = [0, 1].map((v) => [false, true].map((low) => figureGeometry(th, v, low)));
+    for (let k = 0; k < 6; k++) for (let low = 0; low < 2; low++) sets[k][low].geometry = th ? figGeos[th][k % 2][low] : treeGeos[k][low];
+    lastSort = null;
   }
 
   // ---------- wind turbine rotors ----------
@@ -513,6 +541,9 @@ export function createMountainWorld(scene, track) {
   let day = false;
   const LOOK = {
     night: { amb: new Color('#36426a'), fog: new Color('#121a2a'), top: new Color('#03050c'), hor: new Color('#1c2642') },
+    // Brainrot Mode (the same light as the city's themed towns): a sahur dawn / a party dusk
+    tung: { amb: new Color('#e6b896').multiplyScalar(1.15), fog: new Color('#e9a77c'), top: new Color('#4a3a8a'), hor: new Color('#ffb27a'), sun: new Color(1, 0.72, 0.46).multiplyScalar(2.9), bounce: new Color(0.38, 0.24, 0.14) },
+    huss: { amb: new Color('#c4a0dc'), fog: new Color('#6e3f8c'), top: new Color('#16082e'), hor: new Color('#ff5aa8'), sun: new Color(1, 0.6, 0.74).multiplyScalar(1.8), bounce: new Color(0.36, 0.2, 0.3) },
     day: { amb: new Color('#bfcde2').multiplyScalar(1.4), fog: new Color('#b4c9de'), top: new Color('#2f6fd6'), hor: new Color('#b6d0ec'), sun: new Color(1, 0.93, 0.82).multiplyScalar(3), bounce: new Color(0.2, 0.25, 0.16) },
   };
   function fog() {
@@ -540,10 +571,16 @@ export function createMountainWorld(scene, track) {
     rainCount = drops;
     setRain(rainK);
   }
-  function setDay(on) {
-    day = !!on;
-    const L = day ? LOOK.day : LOOK.night;
+  function setDay(on, th = '') {
+    th = th === 'tung' || th === 'huss' ? th : '';
+    day = !!on || !!th;
+    const L = LOOK[th] || (day ? LOOK.day : LOOK.night);
     U.uDay.value = day ? 1 : 0;
+    U.uTung.value = th === 'tung' ? 1 : 0;
+    U.uHuss.value = th === 'huss' ? 1 : 0;
+    U.uXmas.value = 0;
+    U.uHall.value = 0;
+    setTheme(th);
     if (day) {
       U.uSunCol.value.copy(L.sun);
       U.uBounce.value.copy(L.bounce);
@@ -553,7 +590,7 @@ export function createMountainWorld(scene, track) {
     U.uSkyTop.value.copy(L.top);
     U.uSkyHor.value.copy(L.hor);
     U.uHead.value.w = day ? 0 : 1;
-    glow.visible = !day;
+    glow.visible = !day || !!th; // (the themed mountains keep their lanterns lit)
     storm.t = -1;
     U.uFlash.value = 0;
     setRain(rainK);
@@ -618,7 +655,7 @@ export function createMountainWorld(scene, track) {
     }
     return 0;
   }
-  const props = { meshes: [...treeMeshes, ...(rotors ? [rotors] : [])], byKind: {}, setTheme() {}, update() {} };
+  const props = { meshes: [...treeMeshes, ...(rotors ? [rotors] : [])], byKind: {}, setTheme, update() {} };
   const city = { group, chunks: [] };
   return {
     U,
@@ -635,7 +672,7 @@ export function createMountainWorld(scene, track) {
       return day;
     },
     get theme() {
-      return '';
+      return theme;
     },
     get fogColor() {
       return U.uFogCol.value;

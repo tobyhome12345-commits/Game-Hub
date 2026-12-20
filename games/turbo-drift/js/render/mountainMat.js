@@ -49,8 +49,10 @@ varying vec3 vN;
 varying vec4 vCol;
 varying vec4 vExt;
 varying vec2 vUv;
+varying float vInst;
 void main(){
   vec4 p = vec4(position, 1.);
+  vInst = 0.;
   vec3 n = normal;
   float kind = floor(aCol.a * 255. + .5);
 #ifdef USE_INSTANCING
@@ -63,6 +65,7 @@ void main(){
   }
   p = instanceMatrix * p;
   n = mat3(instanceMatrix) * n;
+  vInst = 1.;
 #endif
   vec4 w = modelMatrix * p;
   vW = w.xyz;
@@ -98,12 +101,47 @@ uniform vec3 uBounce;
 uniform sampler2DShadow uShadow;
 uniform mat4 uShadowMat;
 uniform vec4 uShadowP;
+uniform float uTung;
+uniform float uHuss;
+varying float vInst;
 varying vec3 vW;
 varying vec3 vN;
 varying vec4 vCol;
 varying vec4 vExt;
 varying vec2 vUv;
 ${COMMON}
+vec3 rainbow(float t){ return clamp(abs(fract(t + vec3(0., .667, .333)) * 6. - 3.) - 1., 0., 1.); }
+// wooden planks: boards along p.x (3.2 m long, staggered), rows w m wide along p.y → .x = shade, .y = gap
+vec2 planks(vec2 p, float w, vec2 fw){
+  float row = floor(p.y / w);
+  float u = p.x / 3.2 + h21(vec2(row, 7.));
+  float board = floor(u);
+  float gv = 1. - sbox(fract(p.y / w), .05, .95, fw.y / w * 2.);
+  float gu = 1. - sbox(fract(u), .012, .988, fw.x / 3.2 * 2.);
+  float grain = .82 + .18 * noise(vec2(p.x * .9, mod(p.y * 14. + row * 3., 256.))) + .1 * sin(p.y * 40. + noise(mod(p * vec2(.6, 4.), 256.)) * 6.);
+  float tone = .78 + .4 * h21(vec2(board, mod(row, 512.)));
+  return vec2(grain * tone, max(gv, gu));
+}
+// Brainrot Mode: re-paint the built things (not the instanced figures / rocks)
+// tung: timber + straw; huss: party paint (hot pink, deep purple, teal, midnight)
+vec3 themeCol(vec3 c, float kind, bool TT){
+  float l = dot(c, vec3(.2126, .7152, .0722));
+  float h = fract(c.r * 13.1 + c.g * 7.7 + c.b * 3.3);
+  float sh = .75 + .5 * clamp(l * 2., 0., 1.);
+  if (TT) {
+    if (kind == 11.) return vec3(.52, .4, .2) * (.85 + .3 * l); // straw roofs
+    if (kind == 8.) return mix(c, vec3(1., .55, .2), .65); // warm amber lanterns
+    if (kind == 0. || kind == 12. || kind == 13. || kind == 14. || kind == 6.)
+      return (h < .3 ? vec3(.56, .36, .19) : h < .55 ? vec3(.44, .24, .11) : h < .8 ? vec3(.24, .13, .07) : vec3(.72, .6, .44)) * sh;
+    if (kind == 16.) return mix(vec3(.75, .2, .12), vec3(.9, .55, .15), h);
+    return c;
+  }
+  if (kind == 11.) return vec3(.12, .1, .16);
+  if (kind == 0. || kind == 12. || kind == 13. || kind == 14.)
+    return (h < .3 ? vec3(.5, .08, .3) : h < .55 ? vec3(.2, .08, .38) : h < .8 ? vec3(.05, .28, .3) : vec3(.1, .09, .16)) * (.8 + .4 * clamp(l * 2., 0., 1.));
+  if (kind == 16.) return h < .5 ? vec3(1., .25, .65) : vec3(.15, .9, 1.);
+  return c;
+}
 
 vec3 skyCol(vec3 d){
   float t = clamp(d.y, 0., 1.);
@@ -152,6 +190,10 @@ void main(){
   vec3 V = toCam / max(dist, 1e-3);
   vec3 alb = vCol.rgb;
   bool day = uDay > .5;
+  bool TT = uTung > .5;
+  bool HU = uHuss > .5;
+  bool themed = TT || HU;
+  if (themed && vInst < .5) alb = themeCol(alb, kind, TT);
   float wetUp = day ? 0. : uWet * smoothstep(.55, .9, N.y); // (rain wets what faces the sky)
   float gloss = 0.; // 0 matte … 1 mirror-ish
   float glow = vExt.a * 16.;
@@ -162,6 +204,8 @@ void main(){
     // the land: mottled grass, rock strata on steep faces, darker in the folds
     float n1 = fbm(mod(P.xz * .45, 64.));
     float n2 = noise(mod(P.xz * 3.1, 256.));
+    if (TT) alb = mix(alb, vec3(.3, .25, .1), .35) * vec3(1.08, 1., .8); // golden dawn meadows
+    if (HU) alb = vec3(.06, .3, .09) * (.85 + .2 * step(.5, fract(P.x / 6.))); // striped sports turf
     alb *= .82 + .3 * n1 + (n2 - .5) * .14 * (1. - aa);
     float steep = 1. - N.y;
     float strata = sin(P.y * 2.3 + fbm(mod(P.xz * .12, 64.)) * 9.) * .5 + .5;
@@ -188,6 +232,18 @@ void main(){
     // drift marks on the bends: dark arcs in the outer half
     float rub = smoothstep(.55, .9, noise(vec2(u * 1.7, mod(v * .06, 256.)) + 3.)) * smoothstep(1., 3.5, abs(u)) * .35;
     alb *= 1. - rub;
+    if (TT) {
+      // a plank road: boards across it, dark gaps, warm varnished tones; darker edge boards
+      vec2 pk = planks(vec2(u + 5., mod(v, 480.)), .6, vec2(fw, max(fwidth(v), .01)));
+      alb = vec3(.3, .17, .08) * pk.x * (1. - pk.y * .75) * (.88 + .24 * g);
+      alb *= 1. - .35 * step(4.1, abs(u));
+    }
+    if (HU) {
+      // a red rubber running track: white lane lines every 1.65 m + edge lines
+      alb = vec3(.4, .075, .055) * (.82 + .3 * g);
+      float lane = sbox(abs(fract((u + 4.95) / 1.65) - .5) * 1.65, .77, .83, fw);
+      alb = mix(alb, vec3(.8), max(lane * step(abs(u), 4.), edge) * .9);
+    }
     gloss = day ? .03 : uWet * .55;
     if (!day && uWet > 0.) {
       float pd = puddleAt(P.xz);
@@ -256,8 +312,11 @@ void main(){
   if (!day) {
     if (kind == 4.) emit += alb * glow * 2.2; // lit windows
     else emit += alb * glow * 1.6;
-  } else emit += alb * glow * (kind == 8. ? .6 : 0.); // (by day a lamp is just a pale bulb)
-  if (kind == 8.) emit += alb * (day ? .25 : 1.6);
+  } else emit += alb * glow * (kind == 8. ? .6 : themed && kind == 4. ? .5 : 0.); // (by day a lamp is just a pale bulb; themed: lit windows)
+  if (kind == 8.) {
+    vec3 lc = HU && vInst < .5 ? rainbow(uTime * .12 + (P.x + P.z) * .004) * 1.2 : alb; // Huss: disco lamps
+    emit += lc * (day ? (themed ? .9 : .25) : 1.6);
+  }
   if (kind == 15.) emit += alb * 6. * step(.5, fract(uTime * .7 + P.x * .01)) * (day ? .4 : 1.);
   if (kind == 7.) {
     // delineators shine back at your headlights (retro-reflectors)
@@ -282,7 +341,7 @@ void main(){
 
 export function mountainMaterial(U, { side } = {}) {
   const uniforms = {};
-  for (const k of ['uTime', 'uCar', 'uCarY', 'uHead', 'uBrake', 'uAmb', 'uFlash', 'uFogCol', 'uFog', 'uWet', 'uRain', 'uSkyTop', 'uSkyHor', 'uDay', 'uSunDir', 'uSunCol', 'uBounce', 'uShadow', 'uShadowMat', 'uShadowP']) uniforms[k] = U[k];
+  for (const k of ['uTime', 'uCar', 'uCarY', 'uHead', 'uBrake', 'uAmb', 'uFlash', 'uFogCol', 'uFog', 'uWet', 'uRain', 'uSkyTop', 'uSkyHor', 'uDay', 'uSunDir', 'uSunCol', 'uBounce', 'uShadow', 'uShadowMat', 'uShadowP', 'uTung', 'uHuss']) uniforms[k] = U[k];
   const m = new ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, side: side ?? 0 });
   m.extensions = { derivatives: true };
   return m;

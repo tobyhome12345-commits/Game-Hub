@@ -876,3 +876,130 @@ export function treeGeometry(kind, low) {
   }
   return mb.geometry();
 }
+
+// ---------- Brainrot Mode figures (they stand in for the trees: same instances, local +z = the face) ----------
+// tung: a Tung Tung Sahur log guy with a bat (v 1: surprised face, bat in the other hand)
+// huss: a giant jogger mid-stride, running toward +z (v 0 pink top, v 1 cyan)
+// About 6 m tall (× the tree's scale); low = the far version (fewer sides, no face details).
+export function figureGeometry(theme, v, low) {
+  const mb = makeMB(2048);
+  mb.frame(0, 0, 0, 0);
+  const seg = low ? 5 : 9;
+  const P = K.plain;
+  const limb = (a, b, r, col) => {
+    mb.paint(col, P);
+    mb.beam(a, b, r);
+  };
+  // the far version: a handful of shapes (as cheap as a far tree)
+  if (low && theme === 'tung') {
+    mb.paint('#b07a45', K.wood);
+    mb.cyl(0, 2.0, 0, 0.85, 5.8, 0.85, 5);
+    mb.paint('#d9a85a', K.wood);
+    mb.beam([v ? -1.15 : 1.15, 3.1, 1.1], [v ? -1.28 : 1.28, 5.7, 0.35], 0.14);
+    for (const sx of [-1, 1]) limb([sx * 0.22, 2.1, 0], [sx * 0.24, -0.3, 0.03], 0.11, '#a8703e');
+    return mb.geometry();
+  }
+  if (low) {
+    const skin = v ? '#c98a5e' : '#e8b088';
+    limb([0.2, 3.0, 0], [0.16, -0.3, 0.1], 0.15, skin);
+    limb([-0.2, 3.0, 0], [-0.2, 2.2, -1.5], 0.15, skin);
+    limb([0.55, 4.45, 0.1], [0.6, 3.9, 0.9], 0.13, skin);
+    limb([-0.55, 4.45, 0.1], [-0.65, 3.5, -0.4], 0.13, skin);
+    mb.paint(v ? '#2ad8ff' : '#ff3d9a', P);
+    mb.cyl(0, 2.7, 0.06, 0.45, 4.55, 0.47, 4);
+    mb.paint(skin, P);
+    mb.box(0, 4.7, 0.2, 0.8, 5.6, 0.8);
+    return mb.geometry();
+  }
+  if (theme === 'tung') {
+    const flip = v ? -1 : 1;
+    const R = 0.85;
+    mb.paint('#b07a45', K.wood);
+    mb.cyl(0, 2.0, 0, R * 0.92, 2.3, R, seg, { top: false });
+    mb.cyl(0, 2.3, 0, R, 5.6, R * 0.98, seg, { top: false });
+    mb.paint('#e8c896', P);
+    mb.cyl(0, 5.6, 0, R * 0.98, 5.82, R * 0.8, seg);
+    if (!low) {
+      mb.paint('#c49a64', P);
+      mb.cyl(0, 5.82, 0, 0.45, 5.84, 0.45, seg);
+      // the face: white eyes + pupils, angry (v 1: raised) brows, a mouth
+      const ez = R + 0.02;
+      for (const sx of [-1, 1]) {
+        mb.paint('#f4f0e6', P);
+        mb.box(sx * 0.3, 4.55, ez, 0.36, 4.95, 0.04);
+        mb.paint('#121010', P);
+        mb.box(sx * 0.27, 4.6, ez + 0.03, 0.17, 4.82, 0.04);
+        mb.paint('#5a3a20', P);
+        const by = v ? 5.12 : 5.04;
+        mb.beam([sx * 0.12, by + (v ? 0.08 : -0.08), ez + 0.03], [sx * 0.5, by + (v ? -0.08 : 0.08), ez + 0.03], 0.05);
+      }
+      mb.paint('#3a1810', P);
+      if (v) mb.box(0, 3.9, ez, 0.26, 4.2, 0.04);
+      else mb.box(0, 4.0, ez, 0.5, 4.1, 0.04);
+    }
+    // arms: the bat arm comes up in front, the other hangs down
+    const b = '#a8703e';
+    limb([flip * 0.8, 3.8, 0], [flip * 1.3, 3.05, 0.5], 0.1, b);
+    limb([flip * 1.3, 3.05, 0.5], [flip * 1.15, 3.4, 1.15], 0.09, b);
+    limb([-flip * 0.8, 3.8, 0], [-flip * 1.25, 2.95, 0.12], 0.1, b);
+    limb([-flip * 1.25, 2.95, 0.12], [-flip * 1.32, 2.2, 0.15], 0.09, b);
+    // the bat over the shoulder
+    mb.paint('#d9a85a', K.wood);
+    const ba = [flip * 1.15, 3.1, 1.1];
+    const bb = [flip * 1.28, 5.7, 0.35];
+    mb.beam(ba, [(ba[0] + bb[0]) / 2, (ba[1] + bb[1]) / 2, (ba[2] + bb[2]) / 2], 0.07);
+    mb.beam([(ba[0] + bb[0]) / 2, (ba[1] + bb[1]) / 2, (ba[2] + bb[2]) / 2], bb, 0.16);
+    // stick legs + feet
+    for (const sx of [-1, 1]) {
+      limb([sx * 0.22, 2.1, 0], [sx * 0.24, 0.12, 0.03], 0.09, b);
+      mb.paint('#5a3a20', P);
+      mb.box(sx * 0.24, -0.3, 0.08, 0.24, 0.14, 0.38);
+    }
+  } else {
+    const skin = v ? '#c98a5e' : '#e8b088';
+    const shirt = v ? '#2ad8ff' : '#ff3d9a';
+    // legs: hips 3 m up, the front foot planted, the back one kicked up behind
+    limb([0.2, 3.0, 0], [0.18, 2.05, 0.35], 0.16, skin);
+    limb([0.18, 2.05, 0.35], [0.16, 0.18, 0.0], 0.12, skin);
+    limb([-0.2, 3.0, 0], [-0.2, 2.3, -0.65], 0.16, skin);
+    limb([-0.2, 2.3, -0.65], [-0.18, 2.25, -1.55], 0.12, skin);
+    mb.paint('#f4f4f8', P);
+    mb.box(0.16, -0.3, 0.08, 0.28, 0.2, 0.5);
+    mb.box(-0.18, 2.05, -1.7, 0.28, 2.45, 0.28);
+    // shorts + tank top + bib
+    mb.paint('#1c1e52', P);
+    mb.box(0, 2.65, 0, 0.9, 3.25, 0.62);
+    mb.paint(shirt, P);
+    mb.cyl(0, 3.2, 0.06, 0.42, 4.55, 0.47, seg);
+    if (!low) {
+      mb.paint('#ffffff', P);
+      mb.box(0, 3.65, 0.48, 0.42, 4.05, 0.03);
+    }
+    // arms pumping: one forward + up, one back
+    limb([0.52, 4.45, 0.1], [0.68, 3.8, 0.6], 0.12, skin);
+    limb([0.68, 3.8, 0.6], [0.55, 4.35, 1.05], 0.1, skin);
+    limb([-0.52, 4.45, 0.1], [-0.68, 3.75, -0.45], 0.12, skin);
+    limb([-0.68, 3.75, -0.45], [-0.6, 3.35, -0.05], 0.1, skin);
+    // head: headband, hair, cheeks, an open "huss" mouth
+    mb.paint(skin, P);
+    mb.ball(0, 5.15, 0.2, 0.48, 0.5, 0.48, low ? 5 : 8);
+    mb.paint('#ff2a3a', P);
+    mb.cyl(0, 5.28, 0.2, 0.5, 5.42, 0.5, seg, { top: false });
+    mb.paint('#2a1a10', P);
+    mb.ball(0, 5.48, 0.12, 0.44, 0.24, 0.44, low ? 4 : 6);
+    if (!low) {
+      for (const sx of [-1, 1]) {
+        mb.paint('#f08a6a', P);
+        mb.ball(sx * 0.28, 5.02, 0.55, 0.16, 0.14, 0.12, 5);
+        mb.paint('#1a0c06', P);
+        mb.box(sx * 0.17, 5.2, 0.66, 0.16, 5.24, 0.03);
+      }
+      mb.paint('#3a0a08', P);
+      mb.box(0, 4.85, 0.67, 0.2, 5.05, 0.03);
+      // sweat drops flying off
+      mb.paint('#9fe8ff', K.lamp);
+      for (const [x, y, z, r] of [[0.45, 5.75, -0.35, 0.09], [-0.5, 5.6, -0.5, 0.08], [0.12, 5.95, -0.65, 0.07]]) mb.ball(x, y, z, r, r * 1.5, r, 4);
+    }
+  }
+  return mb.geometry();
+}
