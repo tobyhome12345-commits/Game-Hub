@@ -61,7 +61,7 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - **Cone challenges:** knock-out or avoid courses in the Drift Lot.
 - **AI races:** bots driving with the same `stepCar` (the `lapBot` in `drivetest.mjs` is a start).
 - **Manual gearbox:** gear up / down keys and a clutch-kick for drift starts.
-- **More map:** hills or ramps, a mountain-road district, and a proper waterfront. A new district is just a `DISTRICTS` profile + letters in `DISTRICT_MAP`.
+- **More map:** ramps and a proper waterfront (the mountain road is now its own map: Mt. Hayate). Next for the mountain: themed versions (Brainrot / Holiday), time trials and battles on the pass, a downhill run, fog banks. A new district is just a `DISTRICTS` profile + letters in `DISTRICT_MAP`.
 - **Online leaderboards:** later, maybe.
 
 ## Done (detailed models)
@@ -140,3 +140,9 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - Body kits: 7 bolt-on slots (spoiler, front, side skirts, arches, bonnet, roof, exhaust) that fit themselves to every car's real shape.
 - Decals: 14 liveries, 2 colours, race number, side text, sponsor stickers; presets + 🎲 random.
 - All free from the start, saved per car, looks only (the handling never changes).
+
+## Done (Mt. Hayate, the mountain map)
+- MT1 **A second map**: Mt. Hayate, a 12.1 km mountain pass loop (picked on the main menu; switching reloads). 10 zones: Hayate Village, Rice Fields, Cedar Valley, The Hairpin Stairs, Summit Spiral, The Ridge Run, West Switchbacks, Tea Terraces, Old Mill Village, Lakeside. Hairpin stacks, cliffs and rock cuts, 10 % grades, from 17 m up to 410 m.
+- MT2 **Hills that you feel**: the physics stays flat, but gravity pulls you down the slope (`gradeFn`), so climbs slow you and descents run away.
+- MT3 **Lots to see**: ~120 houses and shops, barns, cabins, a fuel stop, a shrine with a torii, a summit lookout + rest house, radio masts, 6 wind turbines, a lake with a pier, boats and a boathouse, an old mill with a water wheel, rice paddies, tea rows, power lines, street lamps, vending machines, stone lanterns, chevrons, corner mirrors, km posts and ~13,500 trees and rocks.
+- MT4 Day + night (rain, wet road, puddles, baked lamp light, lightning), minimap + full map (height-shaded with contour lines), car tilts on slopes. Only Free Roam + Drift Score there for now; no themed (Brainrot / Holiday) version yet.

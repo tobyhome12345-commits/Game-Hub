@@ -15,9 +15,9 @@
 
 import { DISTRICTS, WALL, quayZ } from '../core/track.js';
 
-const E = 1560; // half the mapped area (m)
-const S = 0.6; // paper pixels per metre
-const SIZE = Math.round(E * 2 * S);
+let E = 1560; // half the mapped area (m) (Mt. Hayate: bigger, see createMaps)
+let S = 0.6; // paper pixels per metre
+let SIZE = Math.round(E * 2 * S);
 
 const px = (x) => (x + E) * S;
 
@@ -31,6 +31,67 @@ const LANDMARKS = [
 function hexA(hex, a) {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+// ---------- Mt. Hayate's paper map: land shaded by height, the lake, the road coloured by zone ----------
+function drawMountainPaper(track) {
+  const c = document.createElement('canvas');
+  c.width = c.height = SIZE;
+  const g = c.getContext('2d');
+  const img = g.createImageData(SIZE, SIZE);
+  const STEP = 6; // paper px per height sample
+  const n = Math.ceil(SIZE / STEP) + 1;
+  const H = new Float32Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) H[j * n + i] = track.groundFn(i * STEP / S - E, j * STEP / S - E);
+  const hAt = (i, j) => H[Math.min(n - 1, j) * n + Math.min(n - 1, i)];
+  for (let y = 0; y < SIZE; y++)
+    for (let x = 0; x < SIZE; x++) {
+      const i = Math.floor(x / STEP);
+      const j = Math.floor(y / STEP);
+      const h = hAt(i, j);
+      const shade = Math.max(-1, Math.min(1, (hAt(i, j) - hAt(i + 1, j + 1)) / (STEP / S) * 1.6)); // light from the north-west
+      const k = 4 * (y * SIZE + x);
+      let r;
+      let gg;
+      let b;
+      if (h < track.water - 0.2) [r, gg, b] = [8, 34, 52];
+      else {
+        const t = Math.min(1, Math.max(0, h / 600));
+        r = 14 + t * 34;
+        gg = 26 + t * 26;
+        b = 22 + t * 34;
+        const l = 1 + shade * 0.7;
+        r *= l;
+        gg *= l;
+        b *= l;
+        // contour lines every 50 m
+        if (Math.abs(((h + 25) % 50) - 25) < 0.9) [r, gg, b] = [r + 14, gg + 14, b + 18];
+      }
+      img.data[k] = r;
+      img.data[k + 1] = gg;
+      img.data[k + 2] = b;
+      img.data[k + 3] = 255;
+    }
+  g.putImageData(img, 0, 0);
+  // the road: a dark casing, then each stretch in its zone's colour
+  const R = track.road;
+  const line = (w, col, from = 0, to = R.n) => {
+    g.strokeStyle = col;
+    g.lineWidth = w;
+    g.lineJoin = g.lineCap = 'round';
+    g.beginPath();
+    for (let i = from; i <= to; i++) g.lineTo(px(R.x[i % R.n]), px(R.z[i % R.n]));
+    g.stroke();
+  };
+  line(7, '#05040b');
+  line(4, '#d8d4f0');
+  let from = 0;
+  for (let i = 1; i <= R.n; i++) {
+    if (i < R.n && R.zone[i] === R.zone[from]) continue;
+    line(2, hexA(track.zones[R.zone[from]].color, 0.9), from, i);
+    from = i;
+  }
+  return c;
 }
 
 // ---------- the paper map (drawn once) ----------
@@ -147,6 +208,21 @@ function drawPaper(track) {
 
 // where each district / landmark sits (for labels)
 function places(track) {
+  if (track.mountain) {
+    // a label at the middle of each zone's longest stretch of road
+    const R = track.road;
+    const runs = {};
+    let from = 0;
+    for (let i = 1; i <= R.n; i++) {
+      if (i < R.n && R.zone[i] === R.zone[from]) continue;
+      const z = R.zone[from];
+      if (!runs[z] || i - from > runs[z].len) runs[z] = { len: i - from, mid: (from + i) >> 1 };
+      from = i;
+    }
+    const districts = Object.entries(runs).map(([id, r]) => ({ id, name: track.zones[id].name, color: track.zones[id].color, x: R.x[r.mid], z: R.z[r.mid] - 60 }));
+    const marks = (track.marks || []).map((m) => ({ ...m }));
+    return { districts, marks };
+  }
   const acc = {};
   for (const b of track.blocks) {
     const a = (acc[b.district] ||= { x: 0, z: 0, n: 0 });
@@ -174,7 +250,15 @@ function places(track) {
 }
 
 export function createMaps(track) {
-  const paper = drawPaper(track);
+  if (track.mountain) {
+    E = 2250;
+    S = 0.5;
+  } else {
+    E = 1560;
+    S = 0.6;
+  }
+  SIZE = Math.round(E * 2 * S);
+  const paper = track.mountain ? drawMountainPaper(track) : drawPaper(track);
   const info = places(track);
   // route = the gates still to drive (time trial), target = the next gate / zone { x, z, color }
   const state = { waypoint: null, onWaypoint: null, route: null, target: null, cops: null }; // cops: [{ x, z, sees }] (Cop Chase)
@@ -339,13 +423,13 @@ export function createMaps(track) {
     const dpr = Math.min(2, devicePixelRatio || 1);
     big.width = Math.round(big.clientWidth * dpr);
     big.height = Math.round(big.clientHeight * dpr);
-    fit = Math.min(big.width, big.height) / (2 * 1590);
+    fit = Math.min(big.width, big.height) / (2 * (E + 30));
   }
   const scale = () => fit * view.zoom; // canvas px per metre
   const toScreen = (x, z) => [big.width / 2 + (x - view.cx) * scale(), big.height / 2 + (z - view.cz) * scale()];
   const toWorld = (sx, sy) => [view.cx + (sx - big.width / 2) / scale(), view.cz + (sy - big.height / 2) / scale()];
   function clampView() {
-    const lim = 1590 - 1590 / view.zoom;
+    const lim = (E + 30) - (E + 30) / view.zoom;
     view.cx = Math.max(-lim, Math.min(lim, view.cx));
     view.cz = Math.max(-lim, Math.min(lim, view.cz));
   }
@@ -361,7 +445,7 @@ export function createMaps(track) {
     bg.imageSmoothingEnabled = true;
     bg.drawImage(paper, ox, oy, SIZE * (sc / S), SIZE * (sc / S));
     // street names when zoomed in
-    if (view.zoom >= 2.2) {
+    if (view.zoom >= 2.2 && track.X) {
       bg.font = `600 ${11 * dpr}px Outfit, sans-serif`;
       bg.fillStyle = 'rgba(220,216,255,0.75)';
       bg.textAlign = 'center';
@@ -479,7 +563,7 @@ export function createMaps(track) {
     const [x, z] = toWorld((e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr);
     const w = state.waypoint;
     if (w && Math.hypot(w.x - x, w.z - z) * scale() < 22 * dpr) setWaypoint(null);
-    else if (Math.abs(x) < WALL && z < WALL && z > quayZ(x)) setWaypoint({ x, z });
+    else if (track.mountain ? Math.abs(x) < E && Math.abs(z) < E : Math.abs(x) < WALL && z < WALL && z > quayZ(x)) setWaypoint({ x, z });
     drawBig();
   });
   const zoomBy = (f, sx, sy) => {

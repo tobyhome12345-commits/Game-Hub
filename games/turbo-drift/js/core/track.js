@@ -763,6 +763,7 @@ export const KERB = 0.14;
 // block types where only the sidewalk ring is raised (the inside is at road level)
 export const RING = new Set(['lot', 'yard', 'quay', 'parking', 'tower', 'stalls', 'court', 'site', 'station', 'arena', 'silos']);
 export function heightAt(track, x, z) {
+  if (track.heightFn) return track.heightFn(x, z); // (another map, e.g. the mountain: its own road height)
   const b = blockAt(track, x, z);
   if (!b) return 0;
   if (RING.has(b.type)) {
@@ -776,6 +777,7 @@ export function heightAt(track, x, z) {
 const PLACE_NAMES = { plaza: 'Prism Plaza', lot: 'The Drift Lot', park: 'Park', tower: 'Tower Loop', yard: 'Container Yard', quay: 'The Quay', parking: 'Car Park', stalls: 'Night Stalls', court: 'Sports Courts', basin: 'The Basin', site: 'Building Site', station: 'Fuel Stop', arena: 'The Arena', silos: 'Grain Silos' };
 // where am I? → { district, street } for the HUD
 export function whereIs(track, x, z) {
+  if (track.whereFn) return track.whereFn(x, z);
   const { X, Z } = track;
   const i = lineAt(X, x, 2);
   const j = lineAt(Z, z, 2);
@@ -798,6 +800,7 @@ export function whereIs(track, x, z) {
 
 // a safe place on a street near (x, z), facing along the street (for "R = reset")
 export function safeSpot(track, x, z, h = 0, r = 3.5) {
+  if (track.spotFn) return track.spotFn(x, z, h, r);
   const { X, Z } = track;
   if (!X) return { ...track.spawn };
   const tries = [];

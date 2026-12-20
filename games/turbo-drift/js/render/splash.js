@@ -9,7 +9,7 @@
 //  flat flash where the drop hit. Lit by the light map + headlights.
 // =============================================================
 
-import { BufferGeometry, BufferAttribute, Mesh, ShaderMaterial, AdditiveBlending, Vector3 } from 'three';
+import { Vector2, BufferGeometry, BufferAttribute, Mesh, ShaderMaterial, AdditiveBlending, Vector3 } from 'three';
 import { LM_SCALE } from './worldMat.js';
 
 export const SPLASH_MAX = 3000;
@@ -41,6 +41,7 @@ export function createSplashes(U) {
     uHead: U.uHead,
     uFlash: U.uFlash,
     uCenter: { value: new Vector3() },
+    uGrade: { value: new Vector2() }, // (a hilly map: the road's slope round the centre)
     uDensity: { value: 0.5 },
   };
   const mat = new ShaderMaterial({
@@ -58,6 +59,7 @@ export function createSplashes(U) {
       uniform vec4 uHead;
       uniform float uFlash;
       uniform vec3 uCenter;
+      uniform vec2 uGrade;
       uniform float uDensity;
       varying vec3 vC;
       varying vec2 vQ;
@@ -77,6 +79,7 @@ export function createSplashes(U) {
         vec2 base = (aSeed.zx + jit * .37) * BOX;
         vec3 p = vec3(0., .015, 0.);
         p.xz = uCenter.xz + (fract((base - uCenter.xz) / BOX) - .5) * BOX;
+        p.y += uCenter.y + dot(p.xz - uCenter.xz, uGrade);
         vec4 a = viewMatrix * vec4(p, 1.);
         float d = -a.z;
         float sz = (.14 + aSeed.w * .12) * (.6 + .6 * life) * (1. + d * .012);
@@ -132,10 +135,12 @@ export function createSplashes(U) {
   mesh.frustumCulled = false;
   mesh.renderOrder = 4;
   const fwd = new Vector3();
-  function update(camera) {
+  // gy / gx, gz: the ground's height + slope round the centre (0 in the flat city)
+  function update(camera, gy = 0, gx = 0, gz = 0) {
     camera.getWorldDirection(fwd);
     const k = Math.hypot(fwd.x, fwd.z) || 1;
-    uniforms.uCenter.value.set(camera.position.x + (fwd.x / k) * 10, 0, camera.position.z + (fwd.z / k) * 10);
+    uniforms.uCenter.value.set(camera.position.x + (fwd.x / k) * 10, gy, camera.position.z + (fwd.z / k) * 10);
+    uniforms.uGrade.value.set(gx, gz);
   }
   function setAmount(k, count) {
     uniforms.uDensity.value = Math.min(1, (k * count) / N);

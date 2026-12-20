@@ -62,7 +62,7 @@ function pool(n, material) {
   g.setAttribute('aAlpha', aa);
   const pts = new Points(g, material);
   pts.frustumCulled = false;
-  const P = Array.from({ length: n }, () => ({ life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, s0: 0, s1: 0, a: 0 }));
+  const P = Array.from({ length: n }, () => ({ life: 0, max: 1, g: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, s0: 0, s1: 0, a: 0 }));
   let next = 0;
   let lim = n; // how many of the pool are used (particle quality)
   return {
@@ -75,6 +75,7 @@ function pool(n, material) {
       const p = P[next];
       next = (next + 1) % lim;
       Object.assign(p, o);
+      p.g = GROUND.fn ? GROUND.fn(p.x, p.z) : 0; // (the mountain: particles ride on the road's height where they were born)
       p.life = p.max;
     },
     update(dt, fn) {
@@ -88,7 +89,7 @@ function pool(n, material) {
         fn(p, dt);
         const k = 1 - Math.max(0, p.life) / p.max; // 0 → 1 over its life
         pos[i * 3] = p.x;
-        pos[i * 3 + 1] = p.y;
+        pos[i * 3 + 1] = p.y + p.g;
         pos[i * 3 + 2] = p.z;
         size[i] = p.s0 + (p.s1 - p.s0) * k;
         alpha[i] = p.a * (k < 0.15 ? k / 0.15 : 1 - (k - 0.15) / 0.85);
@@ -102,6 +103,8 @@ function pool(n, material) {
   };
 }
 
+// the ground under the effects (set by main.js on the mountain; null = the flat city)
+const GROUND = { fn: null };
 export function createFx(scene, startQuality = 'medium') {
   let quality = startQuality;
   const smoke = pool(520, pointsMaterial({ additive: false, color: '#cbc4ea' }));
@@ -138,10 +141,11 @@ export function createFx(scene, startQuality = 'medium') {
     const len = Math.hypot(dx, dz) || 1;
     const nx = (-dz / len) * W * 0.5;
     const nz = (dx / len) * W * 0.5;
-    const y = 0.012;
+    const y = 0.012 + (GROUND.fn ? GROUND.fn(ax, az) : 0);
+    const yb = 0.012 + (GROUND.fn ? GROUND.fn(bx, bz) : 0); // (the far end sits on its own road height)
     const o = qNext * 18;
     // two triangles, wound to face up
-    const v = [ax + nx, y, az + nz, bx + nx, y, bz + nz, bx - nx, y, bz - nz, ax + nx, y, az + nz, bx - nx, y, bz - nz, ax - nx, y, az - nz];
+    const v = [ax + nx, y, az + nz, bx + nx, yb, bz + nz, bx - nx, yb, bz - nz, ax + nx, y, az + nz, bx - nx, yb, bz - nz, ax - nx, y, az - nz];
     skPos.set(v, o);
     dirtyFrom = Math.min(dirtyFrom, qNext);
     dirtyTo = Math.max(dirtyTo, qNext);
@@ -389,5 +393,5 @@ export function createFx(scene, startQuality = 'medium') {
   function setDay(on) {
     day = !!on;
   }
-  return { update, clear, setScale, setLight, setQuality, setDay, noMirror: [smoke.pts, spray.pts, skids], pointSizes: [sparks.pts.material.uniforms.uScale], stats: () => ({ smoke: smoke.alive(), spray: spray.alive(), sparks: sparks.alive() }) };
+  return { update, clear, setScale, setLight, setQuality, setDay, setGround: (fn) => (GROUND.fn = fn), noMirror: [smoke.pts, spray.pts, skids], pointSizes: [sparks.pts.material.uniforms.uScale], stats: () => ({ smoke: smoke.alive(), spray: spray.alive(), sparks: sparks.alive() }) };
 }

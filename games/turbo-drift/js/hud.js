@@ -138,7 +138,7 @@ export function createHud(V = TUNING) {
     if (key === lastWhere) return;
     const newDistrict = !lastWhere.startsWith(w.district + '|');
     lastWhere = key;
-    const d = DISTRICTS[w.district] || { name: '', color: '#fff' };
+    const d = DISTRICTS[w.district] || { name: w.name || '', color: w.color || '#fff' }; // (Mt. Hayate's zones bring their own name + colour)
     el.whereD.textContent = prefix + d.name.toUpperCase(); // (a themed town: 'TUNG DOWNTOWN', 'SNOWY DOWNTOWN')
     el.where.style.setProperty('--dc', d.color);
     el.whereS.textContent = w.street || '';

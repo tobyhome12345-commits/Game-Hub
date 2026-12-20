@@ -103,12 +103,15 @@ export function createChaseCam(camera, track) {
     const clear = clearDist(pose.x, pose.z, -fx, -fz, want + 0.5) - 0.5;
     const target = clamp(clear, 2.2, want);
     dist += (target - dist) * Math.min(1, (target < dist ? 14 : 3) * dt);
-    pos.set(pose.x - fx * dist, fit.height + sp * 0.3 + (want - dist) * 0.15, pose.z - fz * dist);
+    // (the mountain: everything rides on the road's height, and the camera never dips into the hillside)
+    const gy = track.heightFn ? track.heightFn(pose.x, pose.z) : 0;
+    pos.set(pose.x - fx * dist, gy + fit.height + sp * 0.3 + (want - dist) * 0.15, pose.z - fz * dist);
+    if (track.groundFn) pos.y = Math.max(pos.y, track.groundFn(pos.x, pos.z) + 0.9);
     if (c.impact > 3) shake = Math.min(0.5, shake + c.impact * 0.02);
     shake *= Math.exp(-dt * 7);
     if (shake > 0.002 && CAM.shake) pos.add(new Vector3((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake * 0.6, (Math.random() - 0.5) * shake));
     camera.position.copy(pos);
-    look.set(pose.x + Math.sin(pose.h) * CAM.lookAhead * 0.5 + fx * CAM.lookAhead * 0.5, fit.lookUp, pose.z + Math.cos(pose.h) * CAM.lookAhead * 0.5 + fz * CAM.lookAhead * 0.5);
+    look.set(pose.x + Math.sin(pose.h) * CAM.lookAhead * 0.5 + fx * CAM.lookAhead * 0.5, gy + fit.lookUp, pose.z + Math.cos(pose.h) * CAM.lookAhead * 0.5 + fz * CAM.lookAhead * 0.5);
     camera.lookAt(look);
     const wantFov = CAM.fov + (CAM.fovFast - CAM.fov) * sp * sp + (c.drifting ? 3 : 0);
     fov += (wantFov - fov) * Math.min(1, dt * 3);

@@ -12,7 +12,7 @@ import {
 } from 'three';
 import { createFx } from './render/fx.js';
 import { createAudio } from './audio.js';
-import { TRACK, heightAt, whereIs } from './core/track.js';
+import { TRACK as CITY, heightAt, whereIs } from './core/track.js';
 import { createSim, stepSim, resetCar, restart, setVehicle, STEP } from './core/sim.js';
 import { wetness, ROAD } from './core/surface.js';
 import { CARS, CAR_LIST, CLASSES, DEFAULT_CAR, carSpec, carT, measureCar } from './core/cars.js';
@@ -64,6 +64,22 @@ const store = {
     }
   },
 };
+// ---------- the map: Neon Bay (the city) or Mt. Hayate (the mountain pass, loaded only when picked) ----------
+const MAPS = ['bay', 'touge'];
+const QS = new URLSearchParams(location.search);
+let mapId = (TEST && QS.get('map')) || store.get('map', 'bay');
+if (!MAPS.includes(mapId)) mapId = 'bay';
+const MOUNT = mapId === 'touge';
+const mountRender = MOUNT ? import('./render/mountain.js') : null; // (starts loading straight away, alongside the core)
+const TRACK = MOUNT ? (await import('./core/mountain.js')).buildMountain() : CITY;
+const MOUNT_MODES = new Set(['free', 'score']); // (races, battles, chases + rush / zones are set in the city's streets)
+// switching maps reloads the page (each map builds its whole world once)
+function setMap(id) {
+  if (id === mapId || !MAPS.includes(id)) return;
+  store.set('map', id);
+  if (TEST) QS.set('map', id), (location.search = QS.toString());
+  else location.reload();
+}
 // graphics + display + game options (see ui/settings.js); paint + underglow are saved on their own
 const savedGfx = store.get('gfx', null);
 const settings = loadSettings(savedGfx, store.get('quality', null), matchMedia('(pointer: coarse)').matches);
@@ -132,7 +148,7 @@ const THEMES = {
 const THEME_MODES = new Set(['free', 'score', 'rush', 'zones']);
 const THEME_CARS = new Set(Object.values(THEMES).map((t) => t.car));
 let theme = store.get('theme', null) ?? (store.get('tungMode', false) ? 'tung' : ''); // (old saves: the Tung switch)
-if (!THEMES[theme]) theme = '';
+if (!THEMES[theme] || MOUNT) theme = ''; // (no themed version of the mountain yet: it's always itself)
 const TH = () => THEMES[theme] || null;
 // theme groups: one main-menu switch + a picker each; the pause button / N key flips between the group's towns
 const GROUPS = {
@@ -223,7 +239,7 @@ function applyGraphics() {
   }
   audio?.setRain(day ? 0 : settings.rain, !day);
   // wet-street mirror at night, sun shadows by day
-  refl.setOn(!day && settings.mirror > 0, settings.mirror);
+  refl.setOn(!day && !MOUNT && settings.mirror > 0, settings.mirror); // (the mountain road has no mirror pass: gloss + puddles only)
   sun.setQuality(settings.shadows, SHADOW_R[settings.shadows] ?? 170);
   sun.setOn(day && settings.shadows > 0);
   // the car: what its paint reflects + its lights
@@ -250,7 +266,7 @@ function applyGraphics() {
     moon.color.set('#d8dcff');
     moon.position.set(-0.4, 1, -0.6);
   }
-  $('tagline').textContent = TH() ? TH().tagline : `NEON BAY · 34 DISTRICTS · ${day ? 'SUNNY DAY' : 'NIGHT RAIN'}`;
+  $('tagline').textContent = TH() ? TH().tagline : MOUNT ? `MT. HAYATE · 12 KM PASS · ${day ? 'SUNNY DAY' : 'NIGHT RAIN'}` : `NEON BAY · 34 DISTRICTS · ${day ? 'SUNNY DAY' : 'NIGHT RAIN'}`;
   document.body.classList.toggle('day', day);
   document.body.classList.toggle('tung', theme === 'tung');
   document.body.classList.toggle('xmas', theme === 'xmas');
@@ -336,7 +352,7 @@ scene.add(moon);
 // ---------- game objects ----------
 const sim = createSim(TRACK, { handling: settings.handling, car: carId, T: carT(carId, tuneOf(carId)) });
 const car = sim.car;
-world = createWorld(scene, TRACK, sim.props);
+world = MOUNT ? (await mountRender).createMountainWorld(scene, TRACK) : createWorld(scene, TRACK, sim.props);
 refl = createReflection(renderer, world.U);
 refl.skip(world.rain.mesh, world.splash.mesh, world.beams.mesh, world.steam.pts);
 refl.pointSize(world.glow.material.uniforms.uScale);
@@ -375,6 +391,7 @@ const skyBase = new Color('#bdbbe6');
 const tint = new Color();
 const cam = createChaseCam(camera, TRACK);
 fx = createFx(scene, settings.particles);
+if (MOUNT) fx.setGround(TRACK.heightFn);
 refl.skip(...fx.noMirror);
 refl.pointSize(...fx.pointSizes);
 if (TEST) window.__fx = fx;
@@ -390,11 +407,12 @@ const input = createInput({ onPause: togglePause, onReset: manualReset, onMute: 
 applyGraphics();
 
 const game = { state: 'loading', paused: false, acc: 0, mode: MODES[store.get('mode', 'free')] ? store.get('mode', 'free') : 'free', count: 0, timeLeft: 0, flash: 0, flashKind: '' };
+if (MOUNT && !MOUNT_MODES.has(game.mode)) game.mode = 'free';
 const D = createDrift();
 const bests = store.get('bests', {}); // { free: n, score: n, rush: n, zones: n }
 // time trials: trials[raceId][carId] = { t: best time (s), bonus: best drift bonus, splits: [gate times of the best run] }
 const trials = store.get('trials', {});
-const ROUTES = Object.fromEntries(RACES.map((r) => [r.id, raceRoute(TRACK, r)]));
+const ROUTES = Object.fromEntries(RACES.map((r) => [r.id, raceRoute(CITY, r)])); // (races are set in Neon Bay's streets)
 game.raceId = RACE_BY_ID[store.get('race', '')] ? store.get('race', '') : RACES[0].id;
 game.battleId = BATTLE_BY_ID[store.get('battle', '')] ? store.get('battle', '') : BATTLES[0].id;
 const battles = store.get('battles', {}); // { courseId: { won, played, best } }
@@ -848,6 +866,7 @@ function setTheme(th) {
   store.set('theme', theme);
   if (GROUP()) store.set(GROUP(), (groupPick[GROUP()] = theme));
   if (theme && !THEME_MODES.has(game.mode)) game.mode = 'free';
+  if (MOUNT && !MOUNT_MODES.has(game.mode)) game.mode = 'free';
   const id = theme ? TH().car : normalCar;
   if (id !== carId) swapCar(id);
   applyGraphics();
@@ -856,6 +875,15 @@ function setTheme(th) {
   modeLabel();
   if (theme) audio.sfx.horn(TH().horn);
   toast(theme ? TH().hello : '🌃 Back to Neon Bay', 2);
+}
+// the map picker (main menu)
+for (const b of document.querySelectorAll('#map-picks button[data-map]')) {
+  b.classList.toggle('on', b.dataset.map === mapId);
+  b.addEventListener('click', () => setMap(b.dataset.map));
+}
+if (MOUNT) {
+  for (const g in GROUPS) $(GROUPS[g].btn).hidden = true; // (no Brainrot / Holiday version of the mountain yet)
+  document.querySelector('.bigmap-head b').textContent = 'MT. HAYATE';
 }
 for (const g in GROUPS) {
   $(GROUPS[g].btn).addEventListener('click', () => setTheme(GROUP() === g ? '' : groupPick[g]));
@@ -870,6 +898,7 @@ function renderModes() {
   box.innerHTML = '';
   for (const m of MODE_LIST) {
     if (theme && !THEME_MODES.has(m.id)) continue; // (races + battles are set in the normal city)
+    if (MOUNT && !MOUNT_MODES.has(m.id)) continue; // (the mountain: free roam + drift score for now)
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'mode' + (m.id === game.mode ? ' on' : '');
@@ -1090,7 +1119,7 @@ function startDrive() {
   game.timeLeft = m.time;
   game.flash = 0;
   modeLabel();
-  hud.el.objText.textContent = m.time ? 'Bank as many drift points as you can before time runs out' : (TH()?.cruise || 'Cruise Neon Bay · chain drifts for points');
+  hud.el.objText.textContent = m.time ? 'Bank as many drift points as you can before time runs out' : (TH()?.cruise || (MOUNT ? 'Cruise the Mt. Hayate pass · chain drifts through the hairpins' : 'Cruise Neon Bay · chain drifts for points'));
   hud.el.bestLabel.textContent = m.bestLabel.toUpperCase();
   hud.el.best.textContent = bests[m.id] ? fmtPts(bests[m.id]) : '—';
   $('total-label').textContent = race ? 'DRIFT BONUS' : m.kind === 'rush' ? 'CHECKPOINTS' : m.kind === 'battle' ? 'JUDGES' : 'SCORE';
@@ -1567,6 +1596,16 @@ function tick(dt) {
     if (n >= 24) game.acc = 0;
   }
 }
+// the mountain: the car pitches up / down the slope and leans with the road's camber
+const tiltG = [0, 0];
+function tilt(root, p) {
+  TRACK.gradeFn(p.x, p.z, tiltG);
+  const s = Math.sin(p.h);
+  const c = Math.cos(p.h);
+  root.rotation.order = 'YXZ';
+  root.rotation.x = -Math.atan(tiltG[0] * s + tiltG[1] * c);
+  root.rotation.z = Math.atan(tiltG[0] * c - tiltG[1] * s);
+}
 const carLight = [0, 0, 0];
 const shade = { k: 0, target: 0, t: 0 }; // how much the car is in a building's shadow (day)
 const menuCam = { d: 8.6, y: 2.6 };
@@ -1588,6 +1627,7 @@ function draw(dt) {
     rp.h = rival.prev.h + wrap(rc.h - rival.prev.h) * a;
     rival.view.update(rc, rp, dt);
     rival.view.root.position.y = heightAt(TRACK, rp.x, rp.z);
+    if (MOUNT) tilt(rival.view.root, rp);
     // the chase cam can end up in the rival's bonnet when it chases you: hide it then
     const cdx = camera.position.x - rp.x;
     const cdz = camera.position.z - rp.z;
@@ -1628,8 +1668,10 @@ function draw(dt) {
     const tall = Math.max(1, (carSpec(carId).cam?.height ?? 2.35) / 2.35);
     menuCam.d += ((garage ? 6.2 : 8.6) * big - menuCam.d) * Math.min(1, dt * 2.5);
     menuCam.y += ((garage ? 1.5 : 2.6) * tall - menuCam.y) * Math.min(1, dt * 2.5);
-    camera.position.set(pose.x + Math.sin(t * 0.15) * menuCam.d, menuCam.y, pose.z + Math.cos(t * 0.15) * menuCam.d);
-    camera.lookAt(pose.x, 0.7 * tall, pose.z);
+    const gy = heightAt(TRACK, pose.x, pose.z);
+    camera.position.set(pose.x + Math.sin(t * 0.15) * menuCam.d, gy + menuCam.y, pose.z + Math.cos(t * 0.15) * menuCam.d);
+    if (TRACK.groundFn) camera.position.y = Math.max(camera.position.y, TRACK.groundFn(camera.position.x, camera.position.z) + 0.8);
+    camera.lookAt(pose.x, gy + 0.7 * tall, pose.z);
   } else cam.update(car, pose, dt);
   // on wide screens the menu sits on the left, so shift the picture right
   const shift = onMenu && innerWidth > 760 ? Math.round(-innerWidth * 0.17) : 0;
@@ -1642,11 +1684,13 @@ function draw(dt) {
     // test hook: look at the car from any angle
     const [yaw, dist, hgt, at] = game.view;
     const a = pose.h + yaw;
-    camera.position.set(pose.x + Math.sin(a) * dist, hgt, pose.z + Math.cos(a) * dist);
-    if (at) camera.lookAt(at[0], at[1], at[2]);
-    else camera.lookAt(pose.x, 0.6, pose.z);
+    const gy = heightAt(TRACK, pose.x, pose.z);
+    camera.position.set(pose.x + Math.sin(a) * dist, gy + hgt, pose.z + Math.cos(a) * dist);
+    if (at) camera.lookAt(at[0], at[1] + (at.length > 3 ? 0 : gy), at[2]);
+    else camera.lookAt(pose.x, gy + 0.6, pose.z);
   }
   carView.root.position.y = heightAt(TRACK, pose.x, pose.z);
+  if (MOUNT) tilt(carView.root, pose);
   // the garage tab: draw the showroom instead of the city
   const inStudio = studioOn();
   $('menu').classList.toggle('studio', inStudio);
@@ -1664,7 +1708,7 @@ function draw(dt) {
     shade.t -= dt;
     if (shade.t <= 0 || dt === 0) {
       shade.t = 0.08;
-      shade.target = shadeAt(TRACK, pose.x, pose.z, 1.1);
+      shade.target = world.shadeAt ? world.shadeAt(pose.x, pose.z, 1.1) : shadeAt(TRACK, pose.x, pose.z, 1.1);
     }
     shade.k += (shade.target - shade.k) * (dt > 0 ? Math.min(1, dt * 7) : 1);
     moon.intensity = 3.1 * (1 - shade.k * 0.88);

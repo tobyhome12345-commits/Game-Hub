@@ -15,6 +15,7 @@ import { safeSpot } from './track.js';
 import { sampleSurface } from './surface.js';
 
 export const STEP = 1 / 120; // physics rate
+const G = 9.81;
 const SUB = 0.25; // m: never move further than this in one sub-step
 
 export function createSim(track, opts = {}) {
@@ -45,9 +46,18 @@ export function stepSim(S, inp, dt = STEP) {
   const n = Math.max(1, Math.min(8, Math.ceil((c.speed * dt) / SUB)));
   const h = dt / n;
   let left = 0;
+  // a hilly map (the mountain): gravity pulls the car down the road's slope
+  // (not while it's held still on the brakes / handbrake)
+  const gf = S.track.gradeFn;
+  const held = c.speed < 1 && (inp.brake > 0.3 || inp.handbrake);
   for (let i = 0; i < n; i++) {
     sampleSurface(c, S.wet, S.road);
     stepCar(c, inp, h);
+    if (gf && !held) {
+      const g = gf(c.x, c.z);
+      c.vx -= g[0] * G * h;
+      c.vz -= g[1] * G * h;
+    }
     left = Math.max(left, collideCar(c, S.track, ct));
   }
   c.scrape = ct.scrape;
