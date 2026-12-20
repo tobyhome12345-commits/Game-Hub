@@ -12,10 +12,13 @@
 //                    (you drive through something you can see)
 //   • far geometry = triangles that sit far from their chunk's centre,
 //                    so the chunk can be hidden while they're close
+//   • skyline      = the fake far-away ring of buildings (no hitboxes) must
+//                    stay outside the walls (a round ring round a square
+//                    city pokes in at the corners)
 //  Prints MAP OK when every list is empty.
 // =============================================================
 
-import { TRACK, WALL, blocked } from '../js/core/track.js';
+import { TRACK, WALL, blocked, quayZ } from '../js/core/track.js';
 import { buildCity, CH } from '../js/render/city.js';
 import { sharedUniforms } from '../js/render/worldMat.js';
 
@@ -188,7 +191,16 @@ if (farList.length) {
   for (const f of farList) by[`${f.cx},${f.cz}`] = Math.max(by[`${f.cx},${f.cz}`] || 0, f.d);
   for (const [k, d] of Object.entries(by).slice(0, 12)) console.log(`  chunk ${k}: up to ${d.toFixed(0)} m out`);
 }
-void WALL;
-const ok = !gw.length && !gv.length && !farList.length;
+// ---- 4. the skyline ring (the last mesh in the group, no hitboxes) stays outside the city ----
+const kids = city.group.children;
+const skyP = kids[kids.length - 1].geometry.attributes.position;
+const skyIn = new Set();
+for (let i = 0; i < skyP.count; i++) {
+  const x = skyP.getX(i);
+  const z = skyP.getZ(i);
+  if (Math.abs(x) < WALL + 30 && z < WALL + 30 && z > quayZ(x) - 30) skyIn.add(`${Math.round(x / 50) * 50},${Math.round(z / 50) * 50}`);
+}
+console.log(`\nSKYLINE INSIDE THE CITY: ${skyIn.size} spots${skyIn.size ? ': ' + [...skyIn].slice(0, 12).join(' ') : ''}`);
+const ok = !gw.length && !gv.length && !farList.length && !skyIn.size;
 console.log(ok ? '\nMAP OK' : '\nMAP PROBLEMS');
 process.exit(ok ? 0 : 1);

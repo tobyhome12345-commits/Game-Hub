@@ -832,7 +832,10 @@ export function buildCity(track, U) {
   // skyline outside the walls (can't be reached): one mesh, gentler fog
   const sk = makeBuilder(8192);
   const r = rng(91);
-  for (let k = 0; k < 340; k++) {
+  // (the ring is round but the city is square: near its corners a ring building could land INSIDE the walls,
+  // drawn over the streets with no hitbox — so every one must clear the walls by OUT m)
+  const OUT = 60;
+  for (let k = 0, tries = 0; k < 340 && tries < 4000; tries++) {
     const a = r() * Math.PI * 2;
     const d = 1600 + r() * 900;
     const x = Math.cos(a) * d * 1.05;
@@ -840,6 +843,8 @@ export function buildCity(track, U) {
     if (z < -1500 && z > -2600) continue; // the bay
     const hx = 15 + r() * 25;
     const hz = 15 + r() * 25;
+    if (x + hx > -WALL - OUT && x - hx < WALL + OUT && z + hz > -1530 - OUT && z - hz < WALL + OUT) continue;
+    k++;
     const h = 40 + Math.pow(r(), 1.3) * 260;
     const st = r() < 0.6 ? ST.glass : ST.office;
     const tint = (st === ST.glass ? PAL.glass : PAL.office)[Math.floor(r() * 6)];
