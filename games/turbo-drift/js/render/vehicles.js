@@ -170,6 +170,117 @@ function topStripe(k, sh, z0, z1, x, w, col, n = 14) {
 
 // ======================================================================
 const BUILDERS = {
+  // ---- Interceptor: a black-and-white police muscle sedan (light bar, push bar, spotlight) ----
+  cop(k) {
+    const { put, T, paint, trim, chrome, lamp, tail, rev } = k;
+    const R = T.wheelR;
+    const AR = R + 0.09;
+    const A = { axles: [T.a, -T.b], y: R, r: AR, x: T.halfW - 0.4 };
+    const sh = makeShell({
+      smooth: 'mono', NT: 3.2, NB: 6, arches: A,
+      keys: [
+        [-2.25, 0.8, 0.3, 0.74, 0.8, 0],
+        [-2.16, 0.9, 0.22, 0.8, 0.86, 0],
+        [-1.7, 0.95, 0.2, 0.82, 0.88, 0.05],
+        [-1.2, 0.96, 0.19, 0.8, 0.87, 0.06],
+        [-0.5, 0.95, 0.19, 0.77, 0.84, 0.03],
+        [0.4, 0.95, 0.19, 0.76, 0.82, 0.02],
+        [1.3, 0.96, 0.19, 0.77, 0.8, 0.06],
+        [1.75, 0.94, 0.2, 0.74, 0.76, 0.03],
+        [2.08, 0.88, 0.22, 0.64, 0.66, 0],
+        [2.25, 0.76, 0.27, 0.52, 0.54, 0],
+      ],
+    });
+    shellPut(k, sh, { arches: A, flare: 0.03 });
+    cabinPut(k, sh.cabin([
+      [-1.7, 0.82, 0.6, 0.88],
+      [-1.3, 0.84, 0.66, 1.2],
+      [-0.75, 0.85, 0.68, 1.4],
+      [-0.1, 0.85, 0.69, 1.44],
+      [0.4, 0.86, 0.68, 1.4],
+      [0.95, 0.88, 0.66, 1.06],
+      [1.25, 0.89, 0.64, 0.8],
+    ], { smooth: 'mono', tumble: 0.03, paint: framed({ roof: [-1.1, 0.45], pillars: [[-1.7, -1.2], [-0.36, -0.22]] }) }));
+    // livery: white doors + roof (the paint), black fenders, bonnet, boot and sills
+    const BLACK = '#0b0c10';
+    const panel = (z0, z1, y0, y1, col, n = 10) => {
+      for (const sx of [-1, 1])
+        for (let i = 0; i < n; i++)
+          for (let r = 0; r < 3; r++) {
+            const za = z0 + ((z1 - z0) * i) / n;
+            const zb = z0 + ((z1 - z0) * (i + 1)) / n;
+            const ya = y0 + ((y1 - y0) * r) / 3;
+            const yb = y0 + ((y1 - y0) * (r + 1)) / 3;
+            const zm = (za + zb) / 2;
+            const ym = (ya + yb) / 2;
+            const ok = A.axles.every((az) => Math.hypot(zm - az, ym - R) > AR + 0.05);
+            if (ok) put(box(0.006, yb - ya + 0.004, zb - za + 0.004), trim, sx * (sh.side(zm, ym) + 0.004), ym, zm, 0, 0, 0, col);
+          }
+    };
+    panel(1.22, 2.18, 0.26, 0.74, BLACK, 12);
+    panel(-2.16, -1.24, 0.26, 0.76, BLACK, 12);
+    topStripe(k, sh, 1.3, 2.18, 0, 1.5, BLACK, 12);
+    topStripe(k, sh, -2.14, -1.78, 0, 1.5, BLACK, 5);
+    strip(k, sh, -1.2, 1.2, 0.27, trim, BLACK, 0.035, 20, 0.004);
+    // a gold star badge on each front door + a blue stripe under the windows
+    for (const sx of [-1, 1]) {
+      const x = sh.side(0.45, 0.52) + 0.008;
+      put(cylX(0.15, 0.008, 5), trim, sx * x, 0.53, 0.45, 0, 0, 0, '#e8b83a');
+      put(cylX(0.08, 0.01, 16), trim, sx * (x + 0.002), 0.53, 0.45, 0, 0, 0, '#1b3a8a');
+    }
+    strip(k, sh, -1.22, 1.22, 0.64, trim, '#1b3a8a', 0.014, 20, 0.005);
+    seam(k, sh, 0.92, 0.24, 0.78, 6, -0.12);
+    seam(k, sh, -0.25, 0.24, 0.8, 6);
+    seam(k, sh, -1.22, 0.24, 0.8, 6, 0.1);
+    handles(k, sh, 0.62, 0.72, DARK);
+    handles(k, sh, -0.5, 0.74, DARK);
+    mirrors(k, 0.92, 0.94, 0.98, 0.9, 0.08);
+    // the light bar: a dark base, red on one side, blue on the other, white takedown lamps in the middle
+    put(rb(1.3, 0.07, 0.3, 0.025), trim, 0, 1.47, -0.12, 0, 0, 0, '#16161c');
+    for (const sx of [-1, 1]) {
+      put(rb(0.52, 0.09, 0.24, 0.03), sx > 0 ? k.sirenR : k.sirenB, sx * 0.34, 1.54, -0.12);
+      put(box(0.02, 0.1, 0.25), trim, sx * 0.075, 1.54, -0.12, 0, 0, 0, '#16161c');
+      put(rod([sx * 0.6, 1.44, -0.12], [sx * 0.62, 1.42, -0.12], 0.012, 5), trim, 0, 0, 0, 0, 0, 0, DARK);
+    }
+    put(box(0.13, 0.06, 0.2), lamp, 0, 1.53, -0.12, 0, 0, 0, HEAD);
+    // spotlight on the driver's A-pillar + antennas
+    put(cylZ(0.06, 0.06, 0.14, 12, false), chrome, 0.86, 1.08, 0.9);
+    put(disc(0.05, 12), lamp, 0.86, 1.08, 0.975, 0, 0, 0, HEAD);
+    put(rod([0.3, 1.43, -0.9], [0.32, 1.85, -1.0], 0.005, 5), trim, 0, 0, 0, 0, 0, 0, DARK);
+    put(rod([-0.3, 1.2, -1.75], [-0.32, 1.62, -1.85], 0.005, 5), trim, 0, 0, 0, 0, 0, 0, DARK);
+    // front: lamps, a black grille, the push bar (bull bar) with two red/blue flashers
+    const heads = [];
+    for (const sx of [-1, 1]) {
+      const z = 2.1;
+      const y = sh.top(z, 0.6) + 0.004;
+      put(rb(0.4, 0.06, 0.16, 0.015), trim, sx * 0.6, y - 0.025, z, -0.45, sx * 0.12, 0, DARK);
+      put(box(0.3, 0.035, 0.1), lamp, sx * 0.62, y - 0.01, z + 0.02, -0.45, sx * 0.12, 0, HEAD);
+      heads.push([sx * 0.6, y - 0.02, z + 0.16]);
+    }
+    grille(k, 0, 0.42, 2.26, 0.9, 0.16, 4, { frame: DARK, slat: '#22222a' });
+    for (const sx of [-1, 1]) {
+      put(rod([sx * 0.42, 0.2, 2.24], [sx * 0.42, 0.66, 2.36], 0.025, 8), trim, 0, 0, 0, 0, 0, 0, BLACK);
+      put(box(0.14, 0.05, 0.03), sx > 0 ? k.sirenR : k.sirenB, sx * 0.24, 0.56, 2.36);
+    }
+    put(rod([-0.46, 0.62, 2.35], [0.46, 0.62, 2.35], 0.025, 8), trim, 0, 0, 0, 0, 0, 0, BLACK);
+    put(rod([-0.46, 0.3, 2.28], [0.46, 0.3, 2.28], 0.025, 8), trim, 0, 0, 0, 0, 0, 0, BLACK);
+    put(box(1.7, 0.04, 0.2), trim, 0, 0.2, 2.2, 0, 0, 0, '#1a1a20');
+    plate(k, 0.3, 2.29, 1, 0.34, 0.08);
+    // rear: lamps, boot spoiler lip, twin exhausts
+    const tails = [];
+    for (const sx of [-1, 1]) {
+      put(rb(0.42, 0.13, 0.04, 0.02), trim, sx * 0.58, 0.7, -2.22, 0, 0, 0, '#22050a');
+      put(box(0.36, 0.09, 0.02), tail, sx * 0.58, 0.7, -2.24);
+      put(box(0.08, 0.04, 0.02), rev, sx * 0.3, 0.7, -2.24);
+      tails.push([sx * 0.58, 0.7, -2.3]);
+      put(cylZ(0.055, 0.055, 0.2, 14, true), chrome, sx * 0.5, 0.25, -2.22);
+      put(disc(0.045, 12), trim, sx * 0.5, 0.25, -2.31, 0, 0, 0, GAP);
+    }
+    put(rb(1.5, 0.03, 0.1, 0.012), trim, 0, sh.top(-2.05, 0.3) + 0.02, -2.05, 0, 0, 0, BLACK);
+    plate(k, 0.48, -2.25, -1, 0.34, 0.08);
+    put(box(1.5, 0.04, 0.24), trim, 0, 0.21, -2.12, 0.15, 0, 0, '#1a1a20');
+    return { heads, tails, wheel: { spokes: 6, spoke: '#2a2c34', lip: '#16161c', caliper: '#c8c8d0' } };
+  },
   // ---- Pip: a tiny tall hot hatch (round lamps, flared arches, big rear spoiler) ----
   pip(k) {
     const { put, T, paint, glass, trim, chrome, lamp, tail, rev } = k;

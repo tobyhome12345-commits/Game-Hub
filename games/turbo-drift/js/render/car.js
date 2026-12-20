@@ -183,13 +183,17 @@ export function createCarView(env, opts = {}) {
   const lampMat = new MeshBasicMaterial({ vertexColors: true });
   const tailMat = new MeshBasicMaterial({ color: new Color('#ff1e3c') });
   const revMat = new MeshBasicMaterial({ color: new Color('#ffffff').multiplyScalar(0.15) });
+  // police light bar (only the Interceptor uses these): flashed by update() while setSiren(true)
+  const sirenR = new MeshBasicMaterial({ color: new Color('#ff1e3c').multiplyScalar(0.25) });
+  const sirenB = new MeshBasicMaterial({ color: new Color('#1e5aff').multiplyScalar(0.25) });
+  let siren = false;
   let heads = [];
   let tails = []; // [x, y, z] of each tail flare
   let nozzles = [];
   let extraAxles = [];
   let wheelLook = {};
   if (model) {
-    const M = buildModel(id, { put, T: CT, paint: paintMat, glass: glassMat, chrome: chromeMat, trim: trimMat, lamp: lampMat, tail: tailMat, rev: revMat, well: wellMat });
+    const M = buildModel(id, { put, T: CT, paint: paintMat, glass: glassMat, chrome: chromeMat, trim: trimMat, lamp: lampMat, tail: tailMat, rev: revMat, well: wellMat, sirenR, sirenB });
     heads = M.heads;
     tails = M.tails;
     nozzles = M.nozzles || [];
@@ -475,6 +479,21 @@ export function createCarView(env, opts = {}) {
     const bn = c.burn || 0;
     for (let i = 0; i < flameMats.length; i++) flameMats[i].opacity = i % 2 ? 0.12 + sp * 0.2 + bn * 0.25 : 0.05 + sp * 0.12 + bn * 0.18;
     under.material.opacity = (0.7 + Math.sin(pulse * 3) * 0.1 + Math.min(0.25, c.speed * 0.005)) * dayK;
+    if (siren) {
+      // wig-wag: red, red, blue, blue (a double flash each), ~2.5 cycles a second
+      const ph = (pulse * 2.5) % 1;
+      const fl = (a) => (ph > a && ph < a + 0.09) || (ph > a + 0.16 && ph < a + 0.25);
+      const lit = dayK < 1 ? 4 : 6;
+      sirenR.color.set('#ff1e3c').multiplyScalar(fl(0) ? lit : 0.25);
+      sirenB.color.set('#1e5aff').multiplyScalar(fl(0.5) ? lit : 0.25);
+    }
+  }
+  function setSiren(on) {
+    siren = on;
+    if (!on) {
+      sirenR.color.set('#ff1e3c').multiplyScalar(0.25);
+      sirenB.color.set('#1e5aff').multiplyScalar(0.25);
+    }
   }
   function setPaint(hex) {
     paintMat.color.set(hex);
@@ -522,5 +541,5 @@ export function createCarView(env, opts = {}) {
   }
 
   const flameParts = flames.flatMap((f) => [f.f, ...f.g.children]);
-  return { root, body, update, paintMat, setPaint, setGlow, setLights, setDay, setShade, casters, beams, flares: [...headFlares, ...tailFlares, ...flameParts], dispose };
+  return { root, body, update, paintMat, setPaint, setGlow, setSiren, setLights, setDay, setShade, casters, beams, flares: [...headFlares, ...tailFlares, ...flameParts], dispose };
 }

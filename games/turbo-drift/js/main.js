@@ -34,6 +34,7 @@ import { MODES, MODE_LIST } from './core/modes.js';
 import { RACES, RACE_BY_ID, MEDALS, ZONES, raceRoute, medalFor, paceFor, createRace, stepRace, createRush, stepRush, createZones, stepZones } from './core/races.js';
 import { PAR } from './core/par.js';
 import { BATTLES, BATTLE_BY_ID, RIVALS, RIVAL_BY_ID, rivalOpen, createBattle, startRun, stepBattle, judgeScore } from './core/battle.js';
+import { CHASE, COP_CAR, createChase, stepChase } from './core/chase.js';
 import { placeCar } from './core/car.js';
 import { wallGap } from './core/collide.js';
 import { fmtPts, fmtTime, fmtDist } from './hud.js';
@@ -79,7 +80,10 @@ const ladder = store.get('ladder', null) || {};
   if (oldWins && !ladder.kaze) (ladder.kaze = { won: oldWins, played: Object.values(old).reduce((a, r) => a + (r.played || 0), 0) }), store.set('ladder', ladder);
 }
 const CAR_RIVAL = Object.fromEntries(RIVALS.map((r) => [r.car, r]));
-const carLocked = (id) => !TEST && !!CAR_RIVAL[id] && !ladder[CAR_RIVAL[id].id]?.won;
+const chaseRec = store.get('chase', null) || { heat: 0, played: 0, escapes: 0 }; // Cop Chase: best heat reached (Heat 4 wins the Interceptor)
+const COP_UNLOCK = 4;
+const carLocked = (id) => !TEST && (id === COP_CAR ? (chaseRec.heat || 0) < COP_UNLOCK : !!CAR_RIVAL[id] && !ladder[CAR_RIVAL[id].id]?.won);
+const lockText = (id) => (id === COP_CAR ? [`REACH HEAT ${COP_UNLOCK}`, `Reach Heat ${COP_UNLOCK} in Cop Chase to win this car`] : [`BEAT ${CAR_RIVAL[id].name}`, `Beat ${CAR_RIVAL[id].name} in Drift Battle to win this car`]);
 const ladderOpen = (i) => rivalOpen(ladder, i) || !!ladder[RIVALS[i].id]?.won;
 // Themed modes (switches on the main menu): each is ITS car in ITS town. Neither exists outside it: the car isn't
 // in the normal garage and the town isn't a normal time of day. Races + battles stay in the normal city (their
@@ -223,6 +227,7 @@ function applyGraphics() {
   if (day) dayEnv ||= createDayEnv(renderer, SUN_DIR);
   carView.setDay(day, day ? dayEnv : env);
   rival?.view.setDay(day, day ? dayEnv : env);
+  for (const v of copPool) v.view.setDay(day, day ? dayEnv : env);
   fx?.setDay(day);
   // night: Neutral keeps neon saturated. Day: ACES = a sunny, contrasty film curve
   // (Neutral's toe would turn sunny-day shade into navy blue)
@@ -337,11 +342,13 @@ refl.onPass = (on) => world.mirrorPass(on, camera.position, settings.mirror < 0.
 sun = createSun(renderer, world.U);
 sun.cast(world.city.group, ...world.props.meshes);
 let carView = null;
+const copPool = []; // Cop Chase car views: { view, cop, prev, pose, hit, who }
 let rival = null; // the Drift Battle rival: { sim, view, prev, pose, hit } (made when a battle starts)
 // build the model for the current vehicle (again when you swap in the garage)
 function mountCar() {
   carView?.dispose();
   carView = createCarView(env, { U: world.U, paint: paint.hex, car: carId, T: car.T });
+  carView.setSiren(carId === COP_CAR); // (drive the Interceptor: its light bar flashes)
   carView.setGlow(paint.glow);
   scene.add(carView.root);
   for (const m of carView.casters) m.layers.enable(CASTERS);
@@ -351,6 +358,7 @@ mountCar();
 const marker = createMarker();
 scene.add(marker.mesh);
 // Drift Zones: a wide, low ring of pink light round the zone
+const chaseEl = { stars: $('heat-stars'), heat: document.querySelector('#chase-box .heat'), bust: $('bust-fill'), bustBar: document.querySelector('.cbar.bust'), lose: $('lose-fill') };
 const zoneRing = createMarker('#ff3d9a', { r: ZONES.r, h: 14, seg: 72 });
 scene.add(zoneRing.mesh);
 // the car is lit by the 2 nearest street lamps (2 pooled lights, always in the scene → no shader rebuilds)
@@ -412,6 +420,38 @@ function makeRival(B) {
   refl.skip(view.root); // (not drawn again in the wet-road mirror: keeps the draw calls in check)
   rival = { sim: rs, view, prev: { x: 0, z: 0, h: 0 }, pose: { x: 0, z: 0, h: 0 }, hit: { scrape: 0, impact: 0, x: 0, z: 0, nx: 0, nz: 0 } };
   return rs;
+}
+// Cop Chase: one car view per cop (a pool, so new cops don't rebuild a model mid-chase): copPool (above)
+function copView(cop) {
+  let v = copPool.find((p) => !p.cop);
+  if (!v) {
+    const view = createCarView(env, { U: world.U, paint: '#eef0f6', car: COP_CAR, T: carSpec(COP_CAR).T });
+    view.setGlow('#3a7bff');
+    view.setSiren(true);
+    scene.add(view.root); // (no sun shadow + not drawn again in the wet-road mirror: up to 4 cops stay cheap)
+    refl.skip(view.root);
+    v = { view, cop: null, prev: { x: 0, z: 0, h: 0 }, pose: { x: 0, z: 0, h: 0 }, hit: { scrape: 0, impact: 0, x: 0, z: 0, nx: 0, nz: 0 }, who: 2 + copPool.length };
+    copPool.push(v);
+  }
+  v.view.setDay(isDay(), isDay() ? dayEnv : env);
+  const c = cop.sim.car;
+  v.cop = cop;
+  v.prev.x = v.pose.x = c.x;
+  v.prev.z = v.pose.z = c.z;
+  v.prev.h = v.pose.h = c.h;
+  v.view.root.visible = true;
+  return v;
+}
+function freeCop(cop) {
+  const v = copPool.find((p) => p.cop === cop);
+  if (!v) return;
+  v.cop = null;
+  v.view.root.visible = false;
+}
+function dropCops() {
+  for (const v of copPool) (v.cop = null), (v.view.root.visible = false);
+  maps.state.cops = null;
+  audio.setSiren(0);
 }
 function syncRival() {
   if (!rival) return;
@@ -623,9 +663,10 @@ function renderGarage() {
     const lock = carLocked(v.id);
     b.className = 'car-btn' + (v.id === carId ? ' on' : '') + (lock ? ' locked' : '');
     b.style.setProperty('--cls', CLASSES[v.cls].color);
-    b.innerHTML = lock ? `<b>🔒 ${v.name}</b><small>BEAT ${CAR_RIVAL[v.id].name}</small>` : `<b>${v.name}</b><small>${CLASSES[v.cls].name.toUpperCase()}</small>`;
-    if (lock) b.title = `Beat ${CAR_RIVAL[v.id].name} in Drift Battle to win this car`;
-    b.addEventListener('click', () => (lock ? toast(`🔒 Beat ${CAR_RIVAL[v.id].name} in Drift Battle to win the ${v.name}!`, 2.6) : chooseCar(v.id)));
+    const lt = lock ? lockText(v.id) : null;
+    b.innerHTML = lock ? `<b>🔒 ${v.name}</b><small>${lt[0]}</small>` : `<b>${v.name}</b><small>${CLASSES[v.cls].name.toUpperCase()}</small>`;
+    if (lock) b.title = lt[1];
+    b.addEventListener('click', () => (lock ? toast(`🔒 ${lt[1].replace('this car', `the ${v.name}`)}!`, 2.6) : chooseCar(v.id)));
     box.appendChild(b);
   }
   const v = carSpec(carId);
@@ -932,13 +973,16 @@ function startDrive() {
   restart(sim);
   resetDrift(D);
   fx.clear();
-  game.race = game.rush = game.zones = game.battle = null;
+  game.race = game.rush = game.zones = game.battle = game.chase = null;
   dropRival();
+  dropCops();
   marker.color('#ffd23f');
   marker.set(maps.state.waypoint);
   zoneRing.set(null);
   maps.state.route = maps.state.target = null;
-  if (m.kind === 'battle') {
+  if (m.kind === 'chase') {
+    game.chase = createChase(TRACK, sim, { seed: (Math.random() * 2e9) | 0, wet: sim.wet });
+  } else if (m.kind === 'battle') {
     const B = createBattle(TRACK, BATTLE_BY_ID[game.battleId], null, { wet: sim.wet, rival: RIVAL_BY_ID[game.rivalId] });
     B.rs = makeRival(B);
     startRun(B, car, placeCar);
@@ -979,6 +1023,8 @@ function startDrive() {
   hud.el.bestLabel.textContent = m.bestLabel.toUpperCase();
   hud.el.best.textContent = bests[m.id] ? fmtPts(bests[m.id]) : '—';
   $('total-label').textContent = race ? 'DRIFT BONUS' : m.kind === 'rush' ? 'CHECKPOINTS' : m.kind === 'battle' ? 'JUDGES' : 'SCORE';
+  $('chase-box').hidden = m.kind !== 'chase';
+  if (m.kind === 'chase') hud.el.objText.textContent = 'Here they come! Keep moving · lose the cops to escape';
   if (m.kind === 'battle') {
     hud.el.bestLabel.textContent = game.battle.rival.name;
     hud.el.best.textContent = '—';
@@ -988,7 +1034,7 @@ function startDrive() {
     hud.el.best.textContent = mine ? fmtRace(mine.t) : fmtRace(parOf(race.id) * MEDALS[0][1]) + ' 🥇';
     hud.el.bestLabel.textContent = mine ? 'BEST TIME' : 'GOLD TIME';
   } else if (m.kind === 'rush') hud.el.best.textContent = bests.rush || '—';
-  hud.el.timer.hidden = !m.time && !race && m.kind !== 'rush';
+  hud.el.timer.hidden = !m.time && !race && m.kind !== 'rush' && m.kind !== 'chase';
   game.objT = 0;
   show(null);
   $('hud').hidden = false;
@@ -997,8 +1043,9 @@ function startDrive() {
 function toMenu() {
   maps.close();
   restoreTime();
-  game.race = game.rush = game.zones = game.battle = null;
+  game.race = game.rush = game.zones = game.battle = game.chase = null;
   dropRival();
+  dropCops();
   marker.color('#ffd23f');
   marker.set(maps.state.waypoint);
   zoneRing.set(null);
@@ -1021,6 +1068,7 @@ function finish() {
   if (m.kind === 'race') return finishRace();
   if (m.kind === 'rush') return finishRush();
   if (m.kind === 'battle') return finishBattle();
+  if (m.kind === 'chase') return finishChase();
   $('r-title').textContent = 'TIME UP';
   $('r-stats').classList.remove('four');
   const score = D[m.best];
@@ -1099,6 +1147,34 @@ function finishBattle() {
     : `<div><small>vs ${B.rival.name}</small><strong>${lr.won} / ${lr.played}</strong><em class="parts">${lr.won ? `${CARS[B.rival.car].name} is in your garage` : `beat ${B.rival.name} to win the ${CARS[B.rival.car].name}`}</em></div>`;
   $('r-stats').innerHTML = pair.map(row).join('') + prize;
   if (first) renderGarage();
+  show('results');
+}
+function finishChase() {
+  const C = game.chase;
+  const score = Math.round(C.pts + D.total);
+  const isNew = score > (bests.chase || 0);
+  if (isNew) {
+    bests.chase = score;
+    store.set('bests', bests);
+  }
+  const unlock = C.maxHeat >= COP_UNLOCK && (chaseRec.heat || 0) < COP_UNLOCK;
+  chaseRec.heat = Math.max(chaseRec.heat || 0, C.maxHeat);
+  chaseRec.played = (chaseRec.played || 0) + 1;
+  chaseRec.escapes = (chaseRec.escapes || 0) + C.escapes;
+  store.set('chase', chaseRec);
+  dropCops();
+  $('r-title').textContent = C.done && C.bust >= 1 ? '🚨 BUSTED!' : 'CHASE OVER';
+  $('r-stats').classList.add('four');
+  $('r-big').textContent = fmtPts(score);
+  $('r-sub').innerHTML = `TOTAL SCORE · ${isNew ? '<em>NEW BEST!</em>' : `BEST ${fmtPts(bests.chase || 0)}`}`;
+  const stars = (n) => '★'.repeat(n) + '☆'.repeat(CHASE.maxHeat - n);
+  $('r-stats').innerHTML = `
+    <div><small>Time on the run</small><strong>${fmtTime(Math.floor(C.t))}</strong></div>
+    <div><small>Top heat</small><strong class="stars">${stars(C.maxHeat)}</strong></div>
+    <div><small>Escapes</small><strong>${C.escapes}</strong></div>
+    <div><small>Drift points</small><strong>${fmtPts(D.total)}</strong></div>
+    ${unlock ? `<div class="prize"><small>🔓 New car!</small><strong>${CARS[COP_CAR].name}</strong><em class="parts">You reached Heat ${COP_UNLOCK}: the police car is yours. Pick it in the Garage!</em></div>` : (chaseRec.heat || 0) < COP_UNLOCK ? `<div><small>🔒 ${CARS[COP_CAR].name}</small><strong>Heat ${COP_UNLOCK}</strong><em class="parts">reach Heat ${COP_UNLOCK} to win the police car</em></div>` : ''}`;
+  if (unlock) renderGarage();
   show('results');
 }
 function finishRush() {
@@ -1192,6 +1268,7 @@ function step(dt) {
     handleRush();
   }
   if (game.battle) stepBattleGame();
+  if (game.chase) stepChaseGame();
   if (game.timeLeft > 0) {
     game.timeLeft -= STEP;
     if (game.timeLeft <= 0) {
@@ -1199,6 +1276,48 @@ function step(dt) {
       finish();
     }
   }
+}
+
+// Cop Chase: the cops drive (their own sims), then what happened → pop-ups, sounds, the end
+function stepChaseGame() {
+  const C = game.chase;
+  C.wet = sim.wet;
+  for (const v of copPool) {
+    if (!v.cop) continue;
+    const c = v.cop.sim.car;
+    v.prev.x = c.x;
+    v.prev.z = c.z;
+    v.prev.h = c.h;
+  }
+  stepChase(C, STEP);
+  for (const v of copPool) {
+    if (!v.cop) continue;
+    const ct = v.cop.sim.contact;
+    if (ct.impact > v.hit.impact || ct.scrape > v.hit.scrape) Object.assign(v.hit, ct);
+  }
+  for (const e of C.events) {
+    if (e.type === 'spawn') copView(e.cop);
+    else if (e.type === 'despawn') freeCop(e.cop);
+    else if (e.type === 'spotted') hud.popup('🚨 SPOTTED!', '#ff2e4d');
+    else if (e.type === 'bump') {
+      audio.sfx.impact(4 + e.speed * 1.5);
+      cam.bump(Math.min(0.35, 0.08 + e.speed * 0.02));
+    } else if (e.type === 'heat') {
+      hud.popup(`HEAT ${'★'.repeat(e.heat)}`, '#ffd23f');
+      toast(e.heat >= CHASE.maxHeat ? 'MAX HEAT: every cop in Neon Bay is after you!' : `Heat ${e.heat}: more cops, faster cops!`, 2.4);
+      audio.sfx.bank(2000);
+    } else if (e.type === 'escape') {
+      hud.popup(`ESCAPED! +${fmtPts(e.pts)}`, '#3dff9a');
+      toast(`You lost them! +${fmtPts(e.pts)} · they'll be back at Heat ${Math.min(CHASE.maxHeat, e.heat + 1)}…`, 3);
+      audio.sfx.bank(8000);
+    } else if (e.type === 'busted') {
+      C.events.length = 0;
+      hud.popup('BUSTED!', '#ff2e4d');
+      finish();
+      return;
+    }
+  }
+  C.events.length = 0;
 }
 
 // Drift Battle: the rival drives, both cars get judged; between runs it coasts to a stop
@@ -1407,6 +1526,24 @@ function draw(dt) {
     fx.update(rc, rp, driving ? dt : 0, rival.hit, 1);
     rival.hit.scrape = rival.hit.impact = 0;
   }
+  if (game.chase) {
+    let near = Infinity;
+    for (const v of copPool) {
+      if (!v.cop) continue;
+      const rc = v.cop.sim.car;
+      const rp = v.pose;
+      rp.x = v.prev.x + (rc.x - v.prev.x) * a;
+      rp.z = v.prev.z + (rc.z - v.prev.z) * a;
+      rp.h = v.prev.h + wrap(rc.h - v.prev.h) * a;
+      v.view.update(rc, rp, dt);
+      v.view.root.position.y = heightAt(TRACK, rp.x, rp.z);
+      fx.update(rc, rp, driving ? dt : 0, v.hit, v.who);
+      v.hit.scrape = v.hit.impact = 0;
+      near = Math.min(near, Math.hypot(rp.x - pose.x, rp.z - pose.z));
+    }
+    maps.state.cops = game.chase.cops.map((cp) => ({ x: cp.sim.car.x, z: cp.sim.car.z, sees: cp.sees }));
+    audio.setSiren(driving && near < 400 ? Math.min(1, 40 / Math.max(20, near)) : 0, near < 45);
+  }
   if (driving) audio.update(car, dt, frameHit.scrape);
   else audio.quiet();
   frameHit.scrape = frameHit.impact = 0;
@@ -1577,6 +1714,22 @@ function drawHud(dt) {
     const yr = Bt.lead === 'you' ? 'lead' : 'chase';
     el.total.textContent = Bt.phase === 'run' ? judgeScore(Bt.you, yr).score.toFixed(1) : (Bt.runs.at(-1)?.you.score ?? 0).toFixed(1);
     el.best.textContent = Bt.phase === 'run' ? judgeScore(Bt.them, yr === 'lead' ? 'chase' : 'lead').score.toFixed(1) : (Bt.runs.at(-1)?.rival.score ?? 0).toFixed(1);
+  } else if (game.chase) {
+    const C = game.chase;
+    el.total.textContent = fmtPts(Math.round(C.pts + D.total));
+    const t = fmtTime(Math.floor(C.t));
+    if (el.timer.textContent !== t) el.timer.textContent = t;
+    el.timer.classList.toggle('low', C.bust > 0.4);
+    const st = '★'.repeat(C.heat) + '☆'.repeat(CHASE.maxHeat - C.heat);
+    if (chaseEl.stars.textContent !== st) chaseEl.stars.textContent = st;
+    chaseEl.heat.classList.toggle('hot', C.heat >= 4);
+    chaseEl.bust.style.width = `${(C.bust * 100).toFixed(0)}%`;
+    chaseEl.bustBar.classList.toggle('on', C.bust > 0.05);
+    chaseEl.lose.style.width = `${(C.lost * 100).toFixed(0)}%`;
+    if (game.objT <= 0.2) {
+      const txt = C.calm > 0 ? `You lost them! Cops back in ${Math.ceil(C.calm)} s · heat ${C.heat}` : !C.cops.length ? 'Police on the way…' : C.bust > 0.05 ? 'MOVE! A cop is boxing you in!' : C.seenBy ? `${C.seenBy} cop${C.seenBy > 1 ? 's' : ''} on your tail · ${fmtDist(C.nearest, settings.units)} · break the line of sight!` : C.lost > 0 ? 'Out of sight… keep going to escape!' : `${C.cops.length} cop${C.cops.length > 1 ? 's' : ''} hunting you · nearest ${fmtDist(C.nearest, settings.units)}`;
+      if (el.objText.textContent !== txt) el.objText.textContent = txt;
+    }
   } else el.total.textContent = Ru ? String(Ru.n) : fmtPts(D.total);
   // live drift box
   game.flash = Math.max(0, game.flash - dt);
@@ -1680,6 +1833,12 @@ if (TEST) {
     battle: (id) => {
       game.battleId = id;
       renderModes();
+    },
+    get chase() {
+      return game.chase;
+    },
+    get cops() {
+      return copPool;
     },
     get rival() {
       return rival;

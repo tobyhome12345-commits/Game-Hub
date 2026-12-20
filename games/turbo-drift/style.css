@@ -2015,3 +2015,16 @@ body.hall .mode.on::before {
 body.hall .logo b {
   color: #ff9a3a;
 }
+
+/* ---------- Cop Chase HUD ---------- */
+.chase-box { margin-top: 8px; display: grid; gap: 5px; }
+.chase-box small { font-size: 9px; letter-spacing: 0.14em; opacity: 0.75; width: 54px; display: inline-block; }
+.chase-box .heat span { color: #ffd23f; letter-spacing: 0.12em; text-shadow: 0 0 8px rgba(255, 210, 63, 0.6); font-size: 14px; }
+.chase-box .heat.hot span { animation: heatPulse 0.6s ease-in-out infinite alternate; }
+@keyframes heatPulse { to { color: #ff3d5a; text-shadow: 0 0 12px rgba(255, 61, 90, 0.9); } }
+.cbar { display: flex; align-items: center; }
+.cbar i { flex: 1; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.cbar b { display: block; height: 100%; width: 0; border-radius: 3px; transition: width 0.1s linear; }
+.cbar.bust b { background: linear-gradient(90deg, #ff2e4d, #3a7bff); box-shadow: 0 0 8px #ff2e4d; }
+.cbar.lose b { background: linear-gradient(90deg, #22e5ff, #3dff9a); box-shadow: 0 0 8px #3dff9a; }
+.cbar.bust.on small { color: #ff5a6e; opacity: 1; }

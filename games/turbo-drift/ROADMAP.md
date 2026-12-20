@@ -128,3 +128,10 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - Christmas Mode is now **Holiday Mode**: pick Christmas Town or Pumpkin Hollow in the menu, and flip between them from the pause screen (or N).
 - **Pumpkin Hollow** (Halloween): spooky stone + timber houses, leaf-covered roads with leaves tumbling down, flickering lanterns, dead twisted trees with hanging jack-o'-lanterns and ghosts, a big moon with bats flying past.
 - **Jack-O-Rod**: a hot rod with a giant glowing jack-o'-lantern body, a blown V8 out front and a skeleton in a witch hat at the wheel; leaf-crunch, spooky horn and music-box combo sounds.
+
+## Done (Cop Chase)
+- New mode 🚨 **Cop Chase** (`js/core/chase.js`): police bots with the same car physics hunt you through the street grid (shortest-path routes, ramming when they see you). Heat 1–5 (more + faster cops), a BUSTED meter (stop near a cop and you're caught), ESCAPED bonuses for losing them.
+- New car: the **Interceptor** police sedan with a flashing light bar + siren horn, won by reaching Heat 4.
+- Siren sound that grows as the cops close in, cop blips on the minimap, heat / busted / escape HUD.
+- Check: `tools/chasetest.mjs` → CHASE OK.
+- Ideas: spike strips + roadblocks at high heat, a helicopter spotlight, play AS the cops (bust a fleeing bot).

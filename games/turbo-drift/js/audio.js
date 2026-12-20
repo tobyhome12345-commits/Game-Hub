@@ -426,6 +426,12 @@ export function createAudio() {
     // the horn (H): a car's two-tone beep, a truck's air horn, or a vehicle's own (sound.horn):
     // 'jingle' = the start of a Christmas tune with sleigh bells, 'tung' = wooden knocks… then "sahur"
     horn(kind) {
+      if (kind === 'siren') {
+        // a police "whoop-whoop"
+        tone(520, 0.32, 0.09, 'sawtooth', 0, 2.4);
+        tone(520, 0.32, 0.09, 'sawtooth', 0.36, 2.4);
+        return;
+      }
       if (kind === 'jingle') {
         const E = 659;
         const notes = [E, E, E, E, E, E, E, 784, 523, 587, E];
@@ -486,7 +492,41 @@ export function createAudio() {
     eng.jrg.gain.setTargetAtTime(0, t, 0.05);
     eng.jbg.gain.setTargetAtTime(0, t, 0.05);
     rain?.wg.gain.setTargetAtTime(0, t, 0.1);
+    sir?.g.gain.setTargetAtTime(0, t, 0.1);
   }
   const setTheme = (th) => (theme = th || '');
-  return { start, update, sfx, setOn, quiet, setRain, thunder, setCar, setTheme };
+  // police sirens (Cop Chase): k = loudness 0..1 (from the nearest cop's distance), yelp = fast warble up close
+  let sir = null;
+  function setSiren(k, yelp = false) {
+    if (!ctx) return;
+    if (!sir) {
+      if (k <= 0) return;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = 2600;
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 0.3;
+      const lg = ctx.createGain();
+      lg.gain.value = 330;
+      lfo.connect(lg);
+      const oscs = [0, 7].map((det) => {
+        const o = ctx.createOscillator();
+        o.type = 'sawtooth';
+        o.frequency.value = 960 + det * 9;
+        lg.connect(o.frequency);
+        o.connect(f);
+        o.start();
+        return o;
+      });
+      f.connect(g).connect(master);
+      lfo.start();
+      sir = { g, lfo, oscs };
+    }
+    const t = ctx.currentTime;
+    sir.g.gain.setTargetAtTime(on ? clamp(k, 0, 1) * 0.07 : 0, t, 0.15);
+    sir.lfo.frequency.setTargetAtTime(yelp ? 3.6 : 0.32, t, 0.3);
+  }
+  return { start, update, sfx, setOn, quiet, setRain, thunder, setCar, setTheme, setSiren };
 }

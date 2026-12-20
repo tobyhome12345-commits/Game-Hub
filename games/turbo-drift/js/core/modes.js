@@ -7,7 +7,8 @@
 //  kind:   'race' = time trial on a route from races.js (best time per
 //          race per vehicle + a drift bonus), 'rush' = Checkpoint Rush,
 //          'zones' = Drift Zones (points only count inside the zone),
-//          'battle' = tandem Drift Battle vs a rival bot (battle.js)
+//          'battle' = tandem Drift Battle vs a rival bot (battle.js),
+//          'chase' = Cop Chase (chase.js: outrun the police, don't get busted)
 //  Ideas for later (see ROADMAP.md): ghost cars, AI races, cone challenges.
 // =============================================================
 
@@ -75,6 +76,17 @@ export const MODES = {
     kind: 'battle',
     best: 'wins',
     bestLabel: 'Battles won',
+  },
+  chase: {
+    id: 'chase',
+    name: 'Cop Chase',
+    icon: '🚨',
+    blurb: 'The cops are after you! Outrun them, lose them for big bonuses and survive as the heat rises. Stop near a cop and you\'re BUSTED.',
+    time: 0,
+    count: true,
+    kind: 'chase',
+    best: 'total',
+    bestLabel: 'Best score',
   },
 };
 

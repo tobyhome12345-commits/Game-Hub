@@ -177,7 +177,7 @@ export function createMaps(track) {
   const paper = drawPaper(track);
   const info = places(track);
   // route = the gates still to drive (time trial), target = the next gate / zone { x, z, color }
-  const state = { waypoint: null, onWaypoint: null, route: null, target: null };
+  const state = { waypoint: null, onWaypoint: null, route: null, target: null, cops: null }; // cops: [{ x, z, sees }] (Cop Chase)
 
   // ===== minimap =====
   const mini = document.getElementById('minimap');
@@ -233,6 +233,35 @@ export function createMaps(track) {
       for (const g of state.route) mg.lineTo(...toMini(g.x, g.z));
       mg.stroke();
       mg.restore();
+    }
+    // police (Cop Chase): flashing red / blue dots, an arrow on the rim when out of range
+    if (state.cops && state.cops.length) {
+      const fl = (performance.now() / 250) % 2 < 1;
+      const u = miniPx / 180;
+      const edge = R - 10 * u;
+      state.cops.forEach((cp, i) => {
+        let [sx, sy] = toMini(cp.x, cp.z);
+        sx -= R;
+        sy -= R;
+        const d = Math.hypot(sx, sy);
+        const col = (fl ? i % 2 : 1 - (i % 2)) ? '#ff2e4d' : '#3a7bff';
+        mg.save();
+        mg.translate(R, R);
+        if (d > edge) {
+          mg.translate((sx * edge) / d, (sy * edge) / d);
+          mg.rotate(Math.atan2(sy, sx) + Math.PI / 2);
+          tri(mg, 8 * u, col);
+        } else {
+          mg.translate(sx, sy);
+          mg.fillStyle = col;
+          mg.shadowColor = col;
+          mg.shadowBlur = 8 * u;
+          mg.beginPath();
+          mg.arc(0, 0, (cp.sees ? 6 : 4.5) * u, 0, Math.PI * 2);
+          mg.fill();
+        }
+        mg.restore();
+      });
     }
     const tg = state.target;
     if (tg) {
