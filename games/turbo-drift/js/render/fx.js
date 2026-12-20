@@ -167,13 +167,23 @@ export function createFx(scene, startQuality = 'medium') {
     ];
   };
   fitWheels(T);
-  const last = WHEELS.map(() => ({ on: false, x: 0, z: 0 }));
+  let last = WHEELS.map(() => ({ on: false, x: 0, z: 0 }));
   let smokeAcc = 0;
   let sprayAcc = 0;
   let puddleAcc = 0;
   const PUD = [2, 3, 0, 1]; // WHEELS order (rear-left, rear-right, front-left, front-right) → c.surf.pud (FL, FR, RL, RR)
 
-  function update(c, pose, dt, contact) {
+  // more than one car (a battle rival): each keeps its own skid / smoke state, swapped in here
+  const saved = new Map();
+  let cur = 0;
+  function swap(who) {
+    saved.set(cur, { WHEELS, wheelsFor, last, smokeAcc, sprayAcc, puddleAcc });
+    const st = saved.get(who) || { WHEELS: [], wheelsFor: null, last: [0, 1, 2, 3].map(() => ({ on: false, x: 0, z: 0 })), smokeAcc: 0, sprayAcc: 0, puddleAcc: 0 };
+    ({ WHEELS, wheelsFor, last, smokeAcc, sprayAcc, puddleAcc } = st);
+    cur = who;
+  }
+  function update(c, pose, dt, contact, who = 0) {
+    if (who !== cur) swap(who);
     fitWheels(c.T || T);
     const sh = Math.sin(pose.h);
     const chh = Math.cos(pose.h);
@@ -346,6 +356,7 @@ export function createFx(scene, startQuality = 'medium') {
     skA.clearUpdateRanges();
     skA.needsUpdate = true;
     for (const L of last) L.on = false;
+    for (const st of saved.values()) for (const L of st.last) L.on = false;
   }
 
   function setScale(h) {

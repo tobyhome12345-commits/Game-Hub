@@ -38,6 +38,12 @@ export function createReflection(renderer, U) {
   function skip(...objs) {
     hidden.push(...objs);
   }
+  function unskip(...objs) {
+    for (const o of objs) {
+      const i = hidden.indexOf(o);
+      if (i >= 0) hidden.splice(i, 1);
+    }
+  }
   function pointSize(...uniforms) {
     sized.push(...uniforms);
   }
@@ -88,5 +94,5 @@ export function createReflection(renderer, U) {
     U.uRefl.value = rt.texture;
     U.uReflOn.value = 1;
   }
-  return { render, setOn, setSize, skip, pointSize, set onPass(f) { onPass = f; }, get on() { return on; }, rt };
+  return { render, setOn, setSize, skip, unskip, pointSize, set onPass(f) { onPass = f; }, get on() { return on; }, rt };
 }

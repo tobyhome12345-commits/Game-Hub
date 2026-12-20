@@ -91,3 +91,8 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 
 ## Done (drift tuning garage)
 - DT1 Tune every vehicle in the garage: steering angle kit, steering speed, rear tyres, front grip, engine stages, gearing, weight reduction, hydro handbrake, ride height (+ Stock / Street drift / Pro drift / Grip presets). Saved per car, stats re-measured live, stock stays bit-for-bit the same; drivetest `cartune`.
+
+## Done (drift battle)
+- DB1 **Drift Battle** mode: tandem battles vs the rival KAZE on 4 courses (Lantern Park Touge, Market Mayhem, Chrome Tandem, Downtown Showdown). Run 1 you chase, run 2 you lead; judges score angle, commitment, speed and (chasing) how close you stay; contact, wall hits, spins and overtaking cost marks; a near tie = "One more time!".
+- DB2 The rival is a real drifting bot on the same physics (your car, stock tune), car-to-car bumping, per-car smoke + skids; `tools/battletest.mjs` → BATTLE OK.
+- Later: more rivals with their own cars + skill levels, a battle ladder, live judge meters.

@@ -6,7 +6,8 @@
 //  best:   what "best" means for this mode (stored per mode)
 //  kind:   'race' = time trial on a route from races.js (best time per
 //          race per vehicle + a drift bonus), 'rush' = Checkpoint Rush,
-//          'zones' = Drift Zones (points only count inside the zone)
+//          'zones' = Drift Zones (points only count inside the zone),
+//          'battle' = tandem Drift Battle vs a rival bot (battle.js)
 //  Ideas for later (see ROADMAP.md): ghost cars, AI races, cone challenges.
 // =============================================================
 
@@ -63,6 +64,17 @@ export const MODES = {
     kind: 'zones',
     best: 'total',
     bestLabel: 'Best score',
+  },
+  battle: {
+    id: 'battle',
+    name: 'Drift Battle',
+    icon: '⚔️',
+    blurb: 'Tandem battle vs a rival: one run chasing, one leading. Judges score your angle, commitment and how close you chase.',
+    time: 0,
+    count: true,
+    kind: 'battle',
+    best: 'wins',
+    bestLabel: 'Battles won',
   },
 };
 

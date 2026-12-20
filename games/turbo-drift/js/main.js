@@ -33,6 +33,7 @@ import { createDrift, stepDrift, resetDrift, bank, bankProgress } from './core/d
 import { MODES, MODE_LIST } from './core/modes.js';
 import { RACES, RACE_BY_ID, MEDALS, ZONES, raceRoute, medalFor, paceFor, createRace, stepRace, createRush, stepRush, createZones, stepZones } from './core/races.js';
 import { PAR } from './core/par.js';
+import { BATTLES, BATTLE_BY_ID, createBattle, startRun, stepBattle, judgeScore } from './core/battle.js';
 import { placeCar } from './core/car.js';
 import { wallGap } from './core/collide.js';
 import { fmtPts, fmtTime, fmtDist } from './hud.js';
@@ -145,6 +146,7 @@ function applyGraphics() {
   // the car: what its paint reflects + its lights
   if (day) dayEnv ||= createDayEnv(renderer, SUN_DIR);
   carView.setDay(day, day ? dayEnv : env);
+  rival?.view.setDay(day, day ? dayEnv : env);
   fx?.setDay(day);
   // night: Neutral keeps neon saturated. Day: ACES = a sunny, contrasty film curve
   // (Neutral's toe would turn sunny-day shade into navy blue)
@@ -253,6 +255,7 @@ refl.onPass = (on) => world.mirrorPass(on, camera.position, settings.mirror < 0.
 sun = createSun(renderer, world.U);
 sun.cast(world.city.group, ...world.props.meshes);
 let carView = null;
+let rival = null; // the Drift Battle rival: { sim, view, prev, pose, hit } (made when a battle starts)
 // build the model for the current vehicle (again when you swap in the garage)
 function mountCar() {
   carView?.dispose();
@@ -299,6 +302,36 @@ const bests = store.get('bests', {}); // { free: n, score: n, rush: n, zones: n 
 const trials = store.get('trials', {});
 const ROUTES = Object.fromEntries(RACES.map((r) => [r.id, raceRoute(TRACK, r)]));
 game.raceId = RACE_BY_ID[store.get('race', '')] ? store.get('race', '') : RACES[0].id;
+game.battleId = BATTLE_BY_ID[store.get('battle', '')] ? store.get('battle', '') : BATTLES[0].id;
+const battles = store.get('battles', {}); // { courseId: { won, played, best } }
+game.battle = null;
+// the battle rival: its own sim (same road) + its own car model, made when a battle starts
+function dropRival() {
+  if (!rival) return;
+  refl.unskip(rival.view.root);
+  rival.view.dispose();
+  scene.remove(rival.view.root);
+  rival = null;
+}
+function makeRival(B) {
+  dropRival();
+  const rs = createSim(TRACK, { handling: 'arcade', car: carId, wet: sim.wet });
+  const view = createCarView(env, { U: world.U, paint: B.rival.paint, car: carId, T: rs.car.T });
+  view.setGlow(B.rival.glow);
+  view.setDay(isDay(), isDay() ? dayEnv : env);
+  scene.add(view.root);
+  for (const m of view.casters) m.layers.enable(CASTERS);
+  refl.skip(view.root); // (not drawn again in the wet-road mirror: keeps the draw calls in check)
+  rival = { sim: rs, view, prev: { x: 0, z: 0, h: 0 }, pose: { x: 0, z: 0, h: 0 }, hit: { scrape: 0, impact: 0, x: 0, z: 0, nx: 0, nz: 0 } };
+  return rs;
+}
+function syncRival() {
+  if (!rival) return;
+  const c = rival.sim.car;
+  rival.prev.x = rival.pose.x = c.x;
+  rival.prev.z = rival.pose.z = c.z;
+  rival.prev.h = rival.pose.h = c.h;
+}
 game.race = game.rush = game.zones = null;
 game.timeBefore = null; // the time of day to go back to after a race forced its own
 const fmtRace = (t) => {
@@ -599,7 +632,28 @@ function renderModes() {
   const isRace = m.kind === 'race';
   $('time-box').hidden = isRace; // a race picks its own road (wet night / dry day)
   const rb = $('races');
-  rb.hidden = !isRace;
+  rb.hidden = !isRace && m.kind !== 'battle';
+  if (m.kind === 'battle') {
+    rb.innerHTML = '';
+    for (const b of BATTLES) {
+      const rec = battles[b.id];
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'race' + (b.id === game.battleId ? ' on' : '');
+      el.innerHTML = `<span class="road battle">⚔ ${b.pts.length - 2} CORNERS</span><b>${b.name}</b><small>${b.area} · vs KAZE</small><em>${rec ? `${rec.won} / ${rec.played} won` : '—'}</em>`;
+      el.title = b.blurb;
+      el.addEventListener('click', () => {
+        game.battleId = b.id;
+        store.set('battle', b.id);
+        renderModes();
+      });
+      rb.appendChild(el);
+    }
+    const rec = battles[game.battleId];
+    const won = Object.values(battles).reduce((a, r) => a + r.won, 0);
+    $('bests').innerHTML = `<div><small>Battles won</small><strong>${won}</strong></div><div><small>Best score here</small><strong>${rec?.best ? rec.best.toFixed(1) : '—'}</strong></div><div><small>Rival</small><strong>KAZE</strong></div>`;
+    return;
+  }
   if (isRace) {
     rb.innerHTML = '';
     for (const r of RACES) {
@@ -713,12 +767,22 @@ function startDrive() {
   restart(sim);
   resetDrift(D);
   fx.clear();
-  game.race = game.rush = game.zones = null;
+  game.race = game.rush = game.zones = game.battle = null;
+  dropRival();
   marker.color('#ffd23f');
   marker.set(maps.state.waypoint);
   zoneRing.set(null);
   maps.state.route = maps.state.target = null;
-  if (race) {
+  if (m.kind === 'battle') {
+    const B = createBattle(TRACK, BATTLE_BY_ID[game.battleId], null, { wet: sim.wet });
+    B.rs = makeRival(B);
+    startRun(B, car, placeCar);
+    B.events.length = 0;
+    game.battle = B;
+    game.nextRun = 0;
+    syncRival();
+    marker.color('#22e5ff');
+  } else if (race) {
     const route = ROUTES[race.id];
     placeCar(car, route.start.x, route.start.z, route.start.h);
     game.race = createRace(route);
@@ -749,7 +813,11 @@ function startDrive() {
   hud.el.objText.textContent = m.time ? 'Bank as many drift points as you can before time runs out' : 'Cruise Neon Bay · chain drifts for points';
   hud.el.bestLabel.textContent = m.bestLabel.toUpperCase();
   hud.el.best.textContent = bests[m.id] ? fmtPts(bests[m.id]) : '—';
-  $('total-label').textContent = race ? 'DRIFT BONUS' : m.kind === 'rush' ? 'CHECKPOINTS' : 'SCORE';
+  $('total-label').textContent = race ? 'DRIFT BONUS' : m.kind === 'rush' ? 'CHECKPOINTS' : m.kind === 'battle' ? 'JUDGES' : 'SCORE';
+  if (m.kind === 'battle') {
+    hud.el.bestLabel.textContent = 'KAZE';
+    hud.el.best.textContent = '—';
+  }
   if (race) {
     const mine = trials[race.id]?.[carId];
     hud.el.best.textContent = mine ? fmtRace(mine.t) : fmtRace(parOf(race.id) * MEDALS[0][1]) + ' 🥇';
@@ -764,7 +832,8 @@ function startDrive() {
 function toMenu() {
   maps.close();
   restoreTime();
-  game.race = game.rush = game.zones = null;
+  game.race = game.rush = game.zones = game.battle = null;
+  dropRival();
   marker.color('#ffd23f');
   marker.set(maps.state.waypoint);
   zoneRing.set(null);
@@ -786,6 +855,7 @@ function finish() {
   maps.state.route = maps.state.target = null;
   if (m.kind === 'race') return finishRace();
   if (m.kind === 'rush') return finishRush();
+  if (m.kind === 'battle') return finishBattle();
   $('r-title').textContent = 'TIME UP';
   $('r-stats').classList.remove('four');
   const score = D[m.best];
@@ -827,6 +897,27 @@ function finishRace() {
   $('r-stats').innerHTML = `
     <div><small>Drift bonus</small><strong>${fmtPts(D.total)}</strong>${tag(bonusNew)}</div>
     ${MEDALS.map(([id, k, icon]) => `<div class="${done && t <= par * k ? 'got' : 'miss'}"><small>${icon} ${id}</small><strong>${fmtRace(par * k)}</strong></div>`).join('')}`;
+  show('results');
+}
+function finishBattle() {
+  const B = game.battle;
+  const rec = (battles[B.course.id] ||= { won: 0, played: 0, best: 0 });
+  const win = B.winner === 'you';
+  rec.played++;
+  if (win) rec.won++;
+  rec.best = Math.max(rec.best, B.final.you);
+  store.set('battles', battles);
+  $('r-title').textContent = win ? 'YOU WIN THE BATTLE!' : `${B.rival.name} WINS`;
+  $('r-stats').classList.remove('four');
+  $('r-big').textContent = `${B.final.you.toFixed(1)} – ${B.final.rival.toFixed(1)}`;
+  $('r-sub').innerHTML = `${win ? '<em>🏆 WINNER</em> · ' : ''}YOU – ${B.rival.name} · ${B.course.name.toUpperCase()}${B.omt ? ` · ${B.omt} × ONE MORE TIME` : ''}`;
+  const pair = B.runs.slice(-2);
+  const row = (r) => {
+    const mine = r.you;
+    const tip = r.lead === 'you' ? 'You led' : 'You chased';
+    return `<div><small>${tip}</small><strong>${mine.score.toFixed(1)} – ${r.rival.score.toFixed(1)}</strong><em class="parts">${Math.round(mine.commit * 100)}% sideways · ${Math.round(mine.angle * 100)}% angle${r.lead === 'rival' ? ` · ${Math.round(mine.prox * 100)}% close` : ''}${mine.pen ? ` · −${mine.pen}` : ''}</em></div>`;
+  };
+  $('r-stats').innerHTML = pair.map(row).join('') + `<div><small>Won here</small><strong>${rec.won} / ${rec.played}</strong><em class="parts">best score ${rec.best.toFixed(1)}</em></div>`;
   show('results');
 }
 function finishRush() {
@@ -919,6 +1010,7 @@ function step(dt) {
     stepRush(game.rush, TRACK, car, STEP);
     handleRush();
   }
+  if (game.battle) stepBattleGame();
   if (game.timeLeft > 0) {
     game.timeLeft -= STEP;
     if (game.timeLeft <= 0) {
@@ -926,6 +1018,64 @@ function step(dt) {
       finish();
     }
   }
+}
+
+// Drift Battle: the rival drives, both cars get judged; between runs it coasts to a stop
+function stepBattleGame() {
+  const B = game.battle;
+  const rs = B.rs;
+  rs.wet = B.wet = sim.wet;
+  rival.prev.x = rs.car.x;
+  rival.prev.z = rs.car.z;
+  rival.prev.h = rs.car.h;
+  if (B.phase === 'run') stepBattle(B, car, STEP, (s, inp, dt) => stepSim(s, inp, dt));
+  else stepSim(rs, { brake: 1 }, STEP);
+  const ct = rs.contact;
+  if (ct.impact > rival.hit.impact || ct.scrape > rival.hit.scrape) Object.assign(rival.hit, ct);
+  rs.events.length = 0;
+  for (const e of B.events) {
+    if (e.type === 'run') {
+      hud.popup(e.lead === 'you' ? 'YOU LEAD!' : `CHASE ${B.rival.name}!`, '#22e5ff');
+    } else if (e.type === 'contact') {
+      hud.popup(e.who === 'you' ? `CONTACT −${8}` : `${B.rival.name} HIT YOU`, e.who === 'you' ? '#ff5a6e' : '#ffd23f');
+      audio.sfx.impact(4 + e.speed * 2);
+      cam.bump(0.15);
+    } else if (e.type === 'pass') {
+      hud.popup(e.who === 'you' ? 'NO PASSING! −20' : `${B.rival.name} PASSED`, '#ff5a6e');
+    } else if (e.type === 'end') {
+      const ys = e.you.score.toFixed(1);
+      const rsc = e.rival.score.toFixed(1);
+      toast(`Run ${e.run + 1} · ${e.lead === 'you' ? 'you led' : 'you chased'} · judges: YOU ${ys} – ${rsc} ${B.rival.name}${e.lost ? ' (leader lost the course)' : ''}`, 3.2);
+      audio.sfx.bank(4000);
+      if (B.phase !== 'done') game.nextRun = 3.4;
+    } else if (e.type === 'omt') {
+      hud.popup('ONE MORE TIME!', '#ffd23f');
+      toast(`Too close to call (${e.you.toFixed(1)} – ${e.rival.toFixed(1)}): ONE MORE TIME!`, 3.2);
+    } else if (e.type === 'done') {
+      B.events.length = 0;
+      finish();
+      return;
+    }
+  }
+  B.events.length = 0;
+  if (game.nextRun > 0) {
+    game.nextRun -= STEP;
+    if (game.nextRun <= 0) nextBattleRun();
+  }
+}
+function nextBattleRun() {
+  const B = game.battle;
+  bank(D);
+  handleDrift();
+  resetDrift(D);
+  startRun(B, car, placeCar);
+  syncPose();
+  syncRival();
+  fx.clear();
+  cam.snap();
+  input.reset();
+  game.acc = 0;
+  game.count = 3.4;
 }
 
 // race / rush / zone events → pop-ups, sounds, the beam
@@ -1059,6 +1209,23 @@ function draw(dt) {
   carView.update(car, pose, dt);
   const driving = game.state === 'drive' && !game.paused;
   fx.update(car, pose, driving ? dt : 0, frameHit);
+  if (rival) {
+    const rc = rival.sim.car;
+    const rp = rival.pose;
+    rp.x = rival.prev.x + (rc.x - rival.prev.x) * a;
+    rp.z = rival.prev.z + (rc.z - rival.prev.z) * a;
+    rp.h = rival.prev.h + wrap(rc.h - rival.prev.h) * a;
+    rival.view.update(rc, rp, dt);
+    rival.view.root.position.y = heightAt(TRACK, rp.x, rp.z);
+    // the chase cam can end up in the rival's bonnet when it chases you: hide it then
+    const cdx = camera.position.x - rp.x;
+    const cdz = camera.position.z - rp.z;
+    const along = Math.abs(cdx * Math.sin(rp.h) + cdz * Math.cos(rp.h));
+    const side = Math.abs(cdx * Math.cos(rp.h) - cdz * Math.sin(rp.h));
+    rival.view.root.visible = !(along < rc.T.halfL + 0.9 && side < rc.T.halfW + 0.9 && camera.position.y < 2.6 + rc.T.cgH * 2);
+    fx.update(rc, rp, driving ? dt : 0, rival.hit, 1);
+    rival.hit.scrape = rival.hit.impact = 0;
+  }
   if (driving) audio.update(car, dt, frameHit.scrape);
   else audio.quiet();
   frameHit.scrape = frameHit.impact = 0;
@@ -1184,7 +1351,7 @@ function drawHud(dt) {
   const Ru = game.rush;
   const Zs = game.zones;
   game.objT -= dt;
-  if (game.objT <= 0 && (R || Ru || Zs)) {
+  if (game.objT <= 0 && (R || Ru || Zs || game.battle)) {
     game.objT = 0.2;
     let txt = '';
     if (R) {
@@ -1194,9 +1361,26 @@ function drawHud(dt) {
     else if (Zs && Zs.zone) txt = Zs.inside ? `In the zone: drift! · moves in ${Math.ceil(Zs.stay)} s` : `Get to the pink zone · ${fmtDist(Math.max(0, Math.hypot(Zs.zone.x - pose.x, Zs.zone.z - pose.z) - Zs.zone.r), settings.units)} · moves in ${Math.ceil(Zs.stay)} s`;
     if (el.objText.textContent !== txt) el.objText.textContent = txt;
   }
-  maps.state.route = R && !R.done ? R.route.gates.slice(R.next, R.next + 6) : null;
+  const Bt = game.battle;
+  if (Bt && game.objT <= 0.2 && rival) {
+    const gap = Math.hypot(rival.sim.car.x - car.x, rival.sim.car.z - car.z);
+    const n = Bt.run % 2 === 0 ? 1 : 2;
+    const what = Bt.phase !== 'run' ? 'Judges are scoring…' : Bt.lead === 'you' ? `You lead: drift every corner · ${Bt.rival.name} is ${Math.round(gap)} m behind` : `Chase ${Bt.rival.name}: stay close and sideways · ${Math.round(gap)} m`;
+    const txt = `Run ${n} / 2${Bt.omt ? ` (one more time ×${Bt.omt})` : ''} · ${what}`;
+    if (el.objText.textContent !== txt) el.objText.textContent = txt;
+  }
+  if (Bt) {
+    // the course ahead on the minimap + the next corner's beam
+    const P = Bt.path;
+    const ahead = P.corners.filter((c) => c.i > Bt.yIdx - 4).slice(0, 5);
+    const end = { x: P.P[P.end][0], z: P.P[P.end][1] };
+    maps.state.route = Bt.phase === 'run' ? [...ahead, end] : null;
+    const nx = ahead[0] || end;
+    maps.state.target = Bt.phase === 'run' ? { x: nx.x, z: nx.z, r: 0, color: '#22e5ff' } : null;
+    marker.set(Bt.phase === 'run' && Bt.lead === 'you' ? nx : null);
+  } else maps.state.route = R && !R.done ? R.route.gates.slice(R.next, R.next + 6) : null;
   const tg = R && !R.done ? R.route.gates[R.next] : Ru?.gate || Zs?.zone || null;
-  maps.state.target = tg ? { x: tg.x, z: tg.z, r: Zs ? Zs.zone.r : 0, color: R ? '#22e5ff' : Zs ? '#ff3d9a' : '#ffd23f' } : null;
+  if (!Bt) maps.state.target = tg ? { x: tg.x, z: tg.z, r: Zs ? Zs.zone.r : 0, color: R ? '#22e5ff' : Zs ? '#ff3d9a' : '#ffd23f' } : null;
   // timer + total
   if (R || Ru) {
     const t = R ? fmtRace(R.t) : fmtTime(Math.ceil(Ru.time));
@@ -1207,7 +1391,12 @@ function drawHud(dt) {
     if (el.timer.textContent !== t) el.timer.textContent = t;
     el.timer.classList.toggle('low', game.timeLeft < 10);
   }
-  el.total.textContent = Ru ? String(Ru.n) : fmtPts(D.total);
+  if (Bt) {
+    // live judges' marks for this run (you) + the rival's next to "best"
+    const yr = Bt.lead === 'you' ? 'lead' : 'chase';
+    el.total.textContent = Bt.phase === 'run' ? judgeScore(Bt.you, yr).score.toFixed(1) : (Bt.runs.at(-1)?.you.score ?? 0).toFixed(1);
+    el.best.textContent = Bt.phase === 'run' ? judgeScore(Bt.them, yr === 'lead' ? 'chase' : 'lead').score.toFixed(1) : (Bt.runs.at(-1)?.rival.score ?? 0).toFixed(1);
+  } else el.total.textContent = Ru ? String(Ru.n) : fmtPts(D.total);
   // live drift box
   game.flash = Math.max(0, game.flash - dt);
   const live = D.chain > 0;
@@ -1303,7 +1492,14 @@ if (TEST) {
       renderModes();
     },
     get run() {
-      return { race: game.race, rush: game.rush, zones: game.zones };
+      return { race: game.race, rush: game.rush, zones: game.zones, battle: game.battle };
+    },
+    battle: (id) => {
+      game.battleId = id;
+      renderModes();
+    },
+    get rival() {
+      return rival;
     },
     trials,
   };

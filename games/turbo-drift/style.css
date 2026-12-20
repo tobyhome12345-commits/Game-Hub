@@ -993,6 +993,17 @@ body.touch-mode .obj-stats b {
   letter-spacing: 0.2em;
   color: #9fdcff;
 }
+.race .road.battle {
+  color: #ff3d9a;
+}
+.stats .parts {
+  display: block;
+  font-style: normal;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+  margin-top: 2px;
+}
 .race .road.dry {
   color: #ffd27a;
 }
