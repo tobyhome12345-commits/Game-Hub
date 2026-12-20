@@ -33,7 +33,7 @@ import { createDrift, stepDrift, resetDrift, bank, bankProgress } from './core/d
 import { MODES, MODE_LIST } from './core/modes.js';
 import { RACES, RACE_BY_ID, MEDALS, ZONES, raceRoute, medalFor, paceFor, createRace, stepRace, createRush, stepRush, createZones, stepZones } from './core/races.js';
 import { PAR } from './core/par.js';
-import { BATTLES, BATTLE_BY_ID, RIVALS, RIVAL_BY_ID, rivalOpen, createBattle, startRun, stepBattle, judgeScore } from './core/battle.js';
+import { BATTLES, BATTLE_BY_ID, RIVALS, RIVAL_BY_ID, rivalOpen, createBattle, startRun, stepBattle, judgeScore, rivalScore } from './core/battle.js';
 import { CHASE, COP_CAR, createChase, stepChase } from './core/chase.js';
 import { placeCar } from './core/car.js';
 import { wallGap } from './core/collide.js';
@@ -1713,7 +1713,7 @@ function drawHud(dt) {
     // live judges' marks for this run (you) + the rival's next to "best"
     const yr = Bt.lead === 'you' ? 'lead' : 'chase';
     el.total.textContent = Bt.phase === 'run' ? judgeScore(Bt.you, yr).score.toFixed(1) : (Bt.runs.at(-1)?.you.score ?? 0).toFixed(1);
-    el.best.textContent = Bt.phase === 'run' ? judgeScore(Bt.them, yr === 'lead' ? 'chase' : 'lead').score.toFixed(1) : (Bt.runs.at(-1)?.rival.score ?? 0).toFixed(1);
+    el.best.textContent = Bt.phase === 'run' ? rivalScore(Bt.them, yr === 'lead' ? 'chase' : 'lead').score.toFixed(1) : (Bt.runs.at(-1)?.rival.score ?? 0).toFixed(1);
   } else if (game.chase) {
     const C = game.chase;
     el.total.textContent = fmtPts(Math.round(C.pts + D.total));

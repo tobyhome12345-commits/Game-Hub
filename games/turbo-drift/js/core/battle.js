@@ -69,6 +69,7 @@ export const JUDGE = {
   maxOmt: 2,
   gap: 13, // m: the chaser starts this far behind
   stall: 15, // s: a leader that gets < 10 m further along the course in this long has lost it
+  rivalK: 0.8, // the rival's marks × this (owner request: battles were too hard to win)
 };
 
 // ---------- the course as a dense line (2 m apart) with its corners ----------
@@ -313,6 +314,13 @@ export function judgeScore(J, role) {
   return { score: Math.round(clamp(raw - pen, 0, 100) * 10) / 10, commit, angle, speed, prox, pen };
 }
 
+// the rival's marks: the same judging, scaled down by JUDGE.rivalK
+export function rivalScore(J, role) {
+  const r = judgeScore(J, role);
+  r.score = Math.round(r.score * JUDGE.rivalK * 10) / 10;
+  return r;
+}
+
 // ---------- the battle ----------
 //  B.phase: 'grid' (cars placed, waiting for GO) → 'run' → 'gap' (between runs) → … → 'done'
 //  main.js / the tests: startRun(B, you) places both cars, then stepBattle(B, you, dt) each step
@@ -416,7 +424,7 @@ function endRun(B, lost) {
   const yRole = B.lead === 'you' ? 'lead' : 'chase';
   const rRole = B.lead === 'you' ? 'chase' : 'lead';
   const you = judgeScore(B.you, yRole);
-  const rival = judgeScore(B.them, rRole);
+  const rival = rivalScore(B.them, rRole);
   if (lost) (B.lead === 'you' ? you : rival).score = 0; // never finished the course
   B.runs.push({ lead: B.lead, you, rival, lost });
   B.total.you += you.score;
