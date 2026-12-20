@@ -861,6 +861,408 @@ const BUILDERS = {
     return { heads, tails, wheel: { style: 'disc', spoke: '#a8703e', lip: '#5c3518', caliper: '#1a1b20' } };
   },
 
+  // ---- Bubble (MOCHI): a tall kei box car (big round "eyes", a smile, roof rack, engine vents at the back) ----
+  bubble(k) {
+    const { put, T, paint, trim, chrome, lamp, tail, rev } = k;
+    const R = T.wheelR;
+    const AR = R + 0.07;
+    const A = { axles: [T.a, -T.b], y: R, r: AR, x: T.halfW - 0.32 };
+    const sh = makeShell({
+      smooth: 'mono', NT: 4.5, NB: 8, arches: A,
+      keys: [
+        [-1.7, 0.64, 0.28, 0.72, 0.8, 0],
+        [-1.64, 0.71, 0.22, 0.8, 0.86, 0],
+        [-1.2, 0.74, 0.2, 0.82, 0.88, 0.02],
+        [0.0, 0.74, 0.2, 0.8, 0.86, 0.01],
+        [1.0, 0.74, 0.2, 0.8, 0.86, 0.02],
+        [1.36, 0.73, 0.21, 0.76, 0.84, 0],
+        [1.58, 0.7, 0.24, 0.68, 0.74, 0],
+        [1.7, 0.6, 0.28, 0.56, 0.62, 0],
+      ],
+    });
+    shellPut(k, sh, { arches: A });
+    cabinPut(k, sh.cabin([
+      [-1.66, 0.69, 0.62, 0.86],
+      [-1.6, 0.7, 0.64, 1.54],
+      [-1.0, 0.71, 0.65, 1.62],
+      [0.3, 0.71, 0.65, 1.62],
+      [0.72, 0.72, 0.64, 1.55],
+      [1.22, 0.73, 0.62, 0.9],
+    ], { smooth: 'mono', tumble: 0.02, crown: 0.03, paint: framed({ roof: [-1.45, 0.55], pillars: [[-1.66, -1.3], [-0.28, -0.14]] }) }));
+    seam(k, sh, 0.55, 0.24, 0.84, 6, -0.05);
+    seam(k, sh, -0.2, 0.24, 0.84, 6);
+    seam(k, sh, -1.0, 0.24, 0.84, 6);
+    handles(k, sh, 0.35, 0.74, '#f2f2ee');
+    handles(k, sh, -0.4, 0.74, '#f2f2ee');
+    strip(k, sh, -1.6, 1.55, 0.52, trim, '#f2f2ee', 0.018, 24, 0.004); // a cream belt stripe
+    strip(k, sh, -1.6, 1.55, 0.47, trim, '#7dff3d', 0.006, 24, 0.004);
+    for (const sx of [-1, 1]) {
+      put(rb(0.06, 0.06, 1.2, 0.025), trim, sx * 0.73, 0.23, -0.04, 0, 0, 0, PLASTIC); // sill
+      for (let i = 0; i < 4; i++) put(box(0.012, 0.03, 0.2), trim, sx * (sh.side(-1.35, 0.72 - i * 0.05) + 0.004), 0.72 - i * 0.05, -1.35, 0, 0, 0, DARK); // engine vents
+      put(rb(0.012, 0.025, 0.06, 0.008), lamp, sx * (sh.side(1.2, 0.66) + 0.006), 0.66, 1.2, 0, 0, 0, AMBER);
+    }
+    mirrors(k, 0.72, 0.98, 0.95, 0.85, 0.08);
+    // roof rack (rails + cross bars + a little crate)
+    for (const sx of [-1, 1]) for (const p of tube([[sx * 0.56, 1.64, 0.4], [sx * 0.56, 1.7, 0.3], [sx * 0.56, 1.7, -1.2], [sx * 0.56, 1.64, -1.3]], 0.016, 6)) put(p, trim, 0, 0, 0, 0, 0, 0, '#c9ccd6');
+    for (const z of [0.1, -0.5, -1.0]) put(rod([-0.56, 1.7, z], [0.56, 1.7, z], 0.014, 6), trim, 0, 0, 0, 0, 0, 0, '#c9ccd6');
+    put(rb(0.62, 0.22, 0.5, 0.03), trim, 0, 1.82, -0.5, 0, 0.1, 0, '#c88a4a');
+    put(box(0.64, 0.02, 0.06), trim, 0, 1.86, -0.5, 0, 0.1, 0, '#7a4f25');
+    // front: big round eyes, a smile, little bumper
+    const heads = [];
+    for (const sx of [-1, 1]) {
+      roundLamp(k, sx * 0.44, 0.64, 1.66, 0.1, HEAD, -0.12);
+      put(disc(0.035, 12), trim, sx * 0.44, 0.66, 1.69, -0.12, 0, 0, DARK);
+      put(new SphereGeometry(0.012, 6, 4), lamp, sx * 0.425, 0.69, 1.7, 0, 0, 0, WARM);
+      heads.push([sx * 0.44, 0.64, 1.75]);
+    }
+    put(new TorusGeometry(0.17, 0.02, 6, 20, Math.PI), trim, 0, 0.56, 1.69, -0.1, 0, Math.PI, DARK); // the smile
+    put(rb(1.36, 0.12, 0.12, 0.05), trim, 0, 0.3, 1.66, 0, 0, 0, '#e9e9e2');
+    plate(k, 0.38, 1.73, 1, 0.3, 0.07);
+    for (const sx of [-1, 1]) put(rod([sx * 0.04, 0.9, 1.25], [sx * 0.4, 0.9, 1.2], 0.008, 5), trim, 0, 0, 0, 0, 0, 0, DARK);
+    // rear: round tail lamps, hatch handle, a tiny exhaust, a sticker
+    const tails = [];
+    for (const sx of [-1, 1]) {
+      roundLamp(k, sx * 0.52, 0.66, -1.69, 0.065, 'tail', 0, 0, -1);
+      put(box(0.07, 0.03, 0.02), rev, sx * 0.52, 0.55, -1.7);
+      tails.push([sx * 0.52, 0.66, -1.76]);
+    }
+    put(rb(1.36, 0.12, 0.12, 0.05), trim, 0, 0.3, -1.66, 0, 0, 0, '#e9e9e2');
+    plate(k, 0.46, -1.71, -1, 0.3, 0.07);
+    put(rb(0.18, 0.03, 0.03, 0.01), trim, 0, 0.62, -1.72, 0, 0, 0, CHROME);
+    put(cylZ(0.035, 0.035, 0.14, 12, true), chrome, 0.4, 0.2, -1.7);
+    put(disc(0.07, 16), trim, -0.3, 0.98, -1.68, 0, 0, 0, '#7dff3d'); // round sticker on the back glass
+    return { heads, tails, wheel: { spokes: 4, spoke: '#f2f2ee', lip: '#e9e9e2', caliper: '#7dff3d' } };
+  },
+
+  // ---- Tempest RS (KAZE): a rally sedan (hood scoop, lamp pod, big wing, mud flaps, roof vent, door roundels) ----
+  tempest(k) {
+    const { put, T, paint, trim, chrome, lamp, tail, rev } = k;
+    const R = T.wheelR;
+    const AR = R + 0.09;
+    const A = { axles: [T.a, -T.b], y: R, r: AR, x: T.halfW - 0.38 };
+    const sh = makeShell({
+      smooth: 'mono', NT: 3.0, NB: 6, arches: A,
+      keys: [
+        [-2.28, 0.78, 0.3, 0.72, 0.8, 0],
+        [-2.2, 0.86, 0.22, 0.8, 0.88, 0],
+        [-1.8, 0.91, 0.2, 0.82, 0.9, 0.06],
+        [-1.3, 0.92, 0.19, 0.8, 0.88, 0.08],
+        [-0.6, 0.9, 0.19, 0.76, 0.84, 0.03],
+        [0.4, 0.89, 0.19, 0.74, 0.82, 0.01],
+        [1.28, 0.92, 0.19, 0.76, 0.8, 0.08],
+        [1.7, 0.9, 0.2, 0.72, 0.74, 0.04],
+        [2.05, 0.84, 0.22, 0.6, 0.62, 0],
+        [2.28, 0.7, 0.26, 0.48, 0.5, 0],
+      ],
+    });
+    shellPut(k, sh, { arches: A, flare: 0.04 });
+    cabinPut(k, sh.cabin([
+      [-1.82, 0.8, 0.6, 0.9],
+      [-1.4, 0.82, 0.66, 1.18],
+      [-0.8, 0.83, 0.68, 1.38],
+      [-0.1, 0.83, 0.69, 1.42],
+      [0.4, 0.84, 0.68, 1.38],
+      [0.95, 0.86, 0.66, 1.05],
+      [1.25, 0.87, 0.64, 0.8],
+    ], { smooth: 'mono', tumble: 0.03, paint: framed({ roof: [-1.1, 0.4], pillars: [[-1.82, -1.25], [-0.36, -0.22]] }) }));
+    seam(k, sh, 0.85, 0.24, 0.76, 6, -0.12);
+    seam(k, sh, -0.3, 0.24, 0.8, 6);
+    seam(k, sh, -1.25, 0.24, 0.8, 6, 0.1);
+    handles(k, sh, 0.6, 0.72, DARK);
+    handles(k, sh, -0.55, 0.74, DARK);
+    // livery: two hood/roof stripes, a white door roundel with a number plate-dark ring, sill stripe
+    topStripe(k, sh, -2.1, 2.15, 0.14, 0.1, '#f2f2f6', 22);
+    strip(k, sh, -2.0, 2.0, 0.34, trim, '#f2f2f6', 0.03, 30, 0.004);
+    for (const sx of [-1, 1]) {
+      put(cylX(0.2, 0.01, 24), trim, sx * (sh.side(0.15, 0.52) + 0.006), 0.52, 0.15, 0, 0, 0, '#f2f2f6');
+      put(cylX(0.13, 0.012, 20), trim, sx * (sh.side(0.15, 0.52) + 0.008), 0.52, 0.15, 0, 0, 0, '#16161c');
+      put(rb(0.06, 0.06, 1.7, 0.025), trim, sx * 0.9, 0.22, -0.02, 0, 0, 0, PLASTIC);
+      // mud flaps behind each wheel
+      for (const az of A.axles) put(box(0.3, 0.26, 0.012), trim, sx * (T.halfW - 0.2), 0.16, az - AR - 0.05, 0, 0, 0, '#1a1a20');
+      put(rb(0.012, 0.025, 0.06, 0.008), lamp, sx * (sh.side(1.05, 0.62) + 0.006), 0.62, 1.05, 0, 0, 0, AMBER);
+    }
+    mirrors(k, 0.88, 0.92, 0.98, 0.9, 0.08);
+    // roof vent + antenna, hood scoop + vents
+    put(rb(0.3, 0.06, 0.32, 0.02), paint, 0, 1.46, 0.0, 0.05, 0, 0);
+    put(box(0.24, 0.035, 0.02), trim, 0, 1.47, 0.16, 0, 0, 0, DARK);
+    put(rod([0.2, 1.42, -0.9], [0.22, 1.78, -1.0], 0.006, 5), trim, 0, 0, 0, 0, 0, 0, DARK);
+    put(rb(0.5, 0.09, 0.42, 0.03), paint, 0, sh.top(1.55, 0.25) + 0.035, 1.55, -0.06, 0, 0);
+    put(box(0.4, 0.05, 0.02), trim, 0, sh.top(1.55, 0.25) + 0.05, 1.77, 0, 0, 0, DARK);
+    for (const sx of [-1, 1]) louvres(k, sh, 1.6, 1.9, 4, 0.18, sx * 0.48);
+    // front: lamps, mesh grille, a 4-lamp pod, splitter, tow hook
+    const heads = [];
+    for (const sx of [-1, 1]) {
+      const z = 2.1;
+      const y = sh.top(z, 0.58) + 0.004;
+      put(rb(0.36, 0.05, 0.16, 0.015), trim, sx * 0.58, y - 0.02, z, -0.45, sx * 0.12, 0, DARK);
+      put(box(0.26, 0.03, 0.1), lamp, sx * 0.6, y - 0.005, z + 0.02, -0.45, sx * 0.12, 0, HEAD);
+      heads.push([sx * 0.58, y - 0.02, z + 0.16]);
+    }
+    grille(k, 0, 0.36, 2.25, 0.7, 0.14, 3, { frame: DARK, slat: '#2a2a32' });
+    put(rb(1.2, 0.05, 0.08, 0.02), trim, 0, 0.62, 2.24, 0, 0, 0, '#1a1a20'); // lamp pod bar
+    for (const x of [-0.45, -0.15, 0.15, 0.45]) roundLamp(k, x, 0.62, 2.3, 0.075, HEAD, 0, 0, 1, DARK);
+    put(box(1.6, 0.03, 0.22), trim, 0, 0.2, 2.2, 0, 0, 0, '#1a1a20');
+    put(rb(0.05, 0.1, 0.12, 0.012), trim, 0.4, 0.24, 2.3, 0, 0, 0, '#ff3d9a');
+    plate(k, 0.24, 2.29, 1, 0.34, 0.08);
+    for (const sx of [-1, 1]) put(rod([sx * 0.04, 0.86, 1.18], [sx * 0.42, 0.86, 1.12], 0.008, 5), trim, 0, 0, 0, 0, 0, 0, DARK);
+    // rear: big wing on uprights with end plates, lamps, diffuser, fat exhaust
+    put(fin([[0.86, -1.82], [-0.86, -1.82], [-0.88, -2.12], [0.88, -2.12]], 0.04, 'flat'), trim, 0, 1.12, 0, 0, 0, 0, CARBON);
+    for (const sx of [-1, 1]) {
+      put(fin([[-1.76, 1.04], [-2.16, 1.06], [-2.18, 1.24], [-1.8, 1.22]], 0.022), trim, sx * 0.885, 0, 0, 0, 0, 0, CARBON);
+      put(fin([[-1.86, 0.84], [-2.0, 0.84], [-2.06, 1.12], [-1.94, 1.12]], 0.03), trim, sx * 0.45, 0, 0, 0, 0, 0, CARBON);
+    }
+    const tails = [];
+    for (const sx of [-1, 1]) {
+      put(rb(0.36, 0.12, 0.04, 0.02), trim, sx * 0.6, 0.68, -2.24, 0, 0, 0, '#22050a');
+      put(box(0.3, 0.08, 0.02), tail, sx * 0.6, 0.68, -2.26);
+      put(box(0.08, 0.04, 0.02), rev, sx * 0.36, 0.68, -2.26);
+      tails.push([sx * 0.6, 0.68, -2.32]);
+    }
+    plate(k, 0.5, -2.27, -1, 0.34, 0.08);
+    put(box(1.4, 0.04, 0.3), trim, 0, 0.21, -2.14, 0.18, 0, 0, CARBON);
+    for (let i = -3; i <= 3; i++) put(box(0.014, 0.08, 0.26), trim, i * 0.18, 0.24, -2.16, 0.18, 0, 0, CARBON);
+    put(cylZ(0.07, 0.07, 0.22, 16, true), chrome, 0.5, 0.25, -2.24);
+    put(disc(0.06, 14), trim, 0.5, 0.25, -2.33, 0, 0, 0, GAP);
+    return { heads, tails, wheel: { spokes: 5, twin: true, spoke: '#e8c04a', lip: '#e8c04a', caliper: '#ff3d9a' } };
+  },
+
+  // ---- Stretch (TANK): a stretch limo (chrome grille + ornament, long windows, sunroof, party lights, flags) ----
+  stretch(k) {
+    const { put, T, paint, trim, chrome, lamp, tail, rev } = k;
+    const R = T.wheelR;
+    const AR = R + 0.08;
+    const A = { axles: [T.a, -T.b], y: R, r: AR, x: T.halfW - 0.4 };
+    const sh = makeShell({
+      smooth: 'mono', NT: 3.4, NB: 7, arches: A,
+      keys: [
+        [-3.2, 0.88, 0.3, 0.7, 0.78, 0],
+        [-3.1, 0.96, 0.24, 0.78, 0.86, 0],
+        [-2.6, 1.0, 0.22, 0.8, 0.88, 0.03],
+        [-2.1, 1.0, 0.22, 0.8, 0.88, 0.04],
+        [0.0, 0.99, 0.22, 0.78, 0.86, 0],
+        [2.0, 1.0, 0.22, 0.78, 0.84, 0.04],
+        [2.6, 0.98, 0.23, 0.76, 0.8, 0.01],
+        [3.0, 0.92, 0.25, 0.66, 0.72, 0],
+        [3.2, 0.8, 0.28, 0.56, 0.6, 0],
+      ],
+    });
+    shellPut(k, sh, { arches: A, rows: 120 });
+    cabinPut(k, sh.cabin([
+      [-2.55, 0.88, 0.7, 0.88],
+      [-2.1, 0.9, 0.76, 1.3],
+      [-1.6, 0.9, 0.78, 1.42],
+      [1.0, 0.9, 0.78, 1.44],
+      [1.35, 0.91, 0.76, 1.36],
+      [1.85, 0.93, 0.72, 0.9],
+    ], { smooth: 'mono', rows: 110, tumble: 0.025, paint: framed({ roof: [-1.9, 1.15], pillars: [[-2.55, -1.95], [-1.0, -0.85], [0.1, 0.25], [1.0, 1.12]] }) }));
+    for (const z of [1.15, 0.12, -0.95, -2.0]) seam(k, sh, z, 0.26, 0.8, 6);
+    for (const z of [0.9, -0.15, -1.25]) handles(k, sh, z, 0.74, CHROME);
+    strip(k, sh, -3.05, 3.05, 0.58, trim, CHROME, 0.012, 50, 0.004);
+    strip(k, sh, -3.0, 3.0, 0.3, trim, CHROME, 0.016, 50, 0.004);
+    // party lights: a glowing strip in rainbow dots under the windows + a sunroof with a disco glow
+    const PARTY = ['#ff3d9a', '#ffe14d', '#4dffd2', '#b46bff', '#ff7a2b', '#3db4ff'];
+    for (const sx of [-1, 1])
+      for (let i = 0; i < 26; i++) {
+        const z = -1.85 + i * 0.12;
+        put(new SphereGeometry(0.018, 6, 4), lamp, sx * (sh.side(z, 0.84) + 0.012), 0.84, z, 0, 0, 0, new Color(PARTY[i % PARTY.length]).multiplyScalar(2.2));
+      }
+    put(rb(0.9, 0.03, 1.1, 0.02), trim, 0, 1.47, -0.4, 0, 0, 0, '#050508');
+    put(box(0.8, 0.01, 1.0), lamp, 0, 1.475, -0.4, 0, 0, 0, new Color('#b46bff').multiplyScalar(0.8));
+    put(new SphereGeometry(0.11, 12, 8), chrome, 0, 1.58, -0.4); // the disco ball pokes out of the sunroof
+    put(rod([0, 1.48, -0.4], [0, 1.6, -0.4], 0.008, 5), trim, 0, 0, 0, 0, 0, 0, STEEL);
+    mirrors(k, 0.96, 0.94, 1.6, 1.0, 0.08);
+    // front: big chrome grille, quad round lamps, ornament, chrome bumper, flags
+    const heads = [];
+    grille(k, 0, 0.52, 3.17, 0.66, 0.24, 6, { frame: CHROME, slat: CHROME, t: 0.035 });
+    for (const sx of [-1, 1]) {
+      for (const dx of [0.52, 0.72]) roundLamp(k, sx * dx, 0.56, 3.12, 0.07, HEAD);
+      heads.push([sx * 0.62, 0.56, 3.22]);
+      put(rod([sx * 0.88, 0.8, 2.75], [sx * 0.88, 1.12, 2.75], 0.008, 5), chrome, 0, 0, 0);
+      put(fin([[2.75, 1.12], [2.55, 1.1], [2.55, 0.98], [2.75, 1.0]], 0.008), trim, sx * 0.88, 0, 0, 0, 0, 0, '#ffaa2b');
+      put(rb(0.012, 0.025, 0.06, 0.008), lamp, sx * (sh.side(2.5, 0.6) + 0.006), 0.6, 2.5, 0, 0, 0, AMBER);
+    }
+    put(rb(1.9, 0.1, 0.1, 0.04), chrome, 0, 0.3, 3.18);
+    put(fin([[3.06, 0.8], [2.96, 0.8], [3.0, 0.94]], 0.02), chrome, 0, 0, 0); // bonnet ornament
+    plate(k, 0.3, 3.24, 1, 0.36, 0.09);
+    for (const sx of [-1, 1]) put(rod([sx * 0.04, 0.9, 2.05], [sx * 0.46, 0.9, 2.0], 0.008, 5), trim, 0, 0, 0, 0, 0, 0, DARK);
+    // rear: tall tail lamps, chrome bumper + trim, twin pipes
+    const tails = [];
+    for (const sx of [-1, 1]) {
+      put(rb(0.16, 0.3, 0.04, 0.02), trim, sx * 0.78, 0.6, -3.15, 0, 0, 0, '#22050a');
+      put(box(0.12, 0.26, 0.02), tail, sx * 0.78, 0.6, -3.17);
+      put(box(0.1, 0.04, 0.02), rev, sx * 0.55, 0.62, -3.18);
+      tails.push([sx * 0.78, 0.62, -3.24]);
+      put(cylZ(0.04, 0.04, 0.16, 12, true), chrome, sx * 0.6, 0.2, -3.16);
+    }
+    put(rb(1.9, 0.1, 0.1, 0.04), chrome, 0, 0.3, -3.18);
+    put(box(1.0, 0.03, 0.02), trim, 0, 0.7, -3.18, 0, 0, 0, CHROME);
+    plate(k, 0.48, -3.19, -1, 0.36, 0.09);
+    return { heads, tails, wheel: { style: 'disc', spoke: CHROME, lip: '#f4f4f0', caliper: '#ffaa2b' } };
+  },
+
+  // ---- Volt (VIXEN): a sleek electric fastback (no grille, light bars front + back, glass roof, lightning decals) ----
+  volt(k) {
+    const { put, T, paint, trim, chrome, lamp, tail, rev } = k;
+    const R = T.wheelR;
+    const AR = R + 0.08;
+    const A = { axles: [T.a, -T.b], y: R, r: AR, x: T.halfW - 0.38 };
+    const sh = makeShell({
+      smooth: 'cr', NT: 2.6, NB: 5.5, arches: A,
+      keys: [
+        [-2.3, 0.78, 0.32, 0.66, 0.74, 0],
+        [-2.2, 0.9, 0.24, 0.76, 0.84, 0],
+        [-1.7, 0.95, 0.2, 0.8, 0.86, 0.05],
+        [-1.3, 0.96, 0.19, 0.78, 0.85, 0.06],
+        [-0.4, 0.94, 0.19, 0.74, 0.82, 0.02],
+        [0.6, 0.93, 0.19, 0.72, 0.78, 0.01],
+        [1.32, 0.95, 0.19, 0.7, 0.72, 0.06],
+        [1.8, 0.92, 0.2, 0.62, 0.62, 0.02],
+        [2.15, 0.84, 0.22, 0.5, 0.5, 0],
+        [2.3, 0.68, 0.26, 0.4, 0.42, 0],
+      ],
+    });
+    shellPut(k, sh, { arches: A });
+    cabinPut(k, sh.cabin([
+      [-2.05, 0.8, 0.6, 0.84],
+      [-1.4, 0.83, 0.66, 1.12],
+      [-0.7, 0.84, 0.68, 1.3],
+      [0.0, 0.84, 0.68, 1.34],
+      [0.5, 0.86, 0.66, 1.26],
+      [1.1, 0.88, 0.62, 0.86],
+      [1.38, 0.89, 0.6, 0.72],
+    ], { smooth: 'mono', tumble: 0.03, paint: framed({ pillars: [[-2.05, -1.55]] }) }));
+    seam(k, sh, 0.95, 0.24, 0.7, 6, -0.12);
+    seam(k, sh, -0.2, 0.24, 0.76, 6);
+    seam(k, sh, -1.3, 0.26, 0.74, 6, 0.1);
+    for (const z of [0.7, -0.45]) for (const sx of [-1, 1]) put(box(0.008, 0.02, 0.14), trim, sx * (sh.side(z, 0.7) + 0.003), 0.7, z, 0, 0, 0, '#c9ccd6'); // flush handles
+    strip(k, sh, -2.0, 2.0, 0.28, lamp, EBLUE, 0.008, 30, 0.004); // glowing sill line
+    for (const sx of [-1, 1]) {
+      put(rb(0.06, 0.06, 1.9, 0.025), trim, sx * 0.94, 0.22, -0.02, 0, 0, 0, '#16161c');
+      // lightning bolt decal on each door
+      const x = sx * (sh.side(0.3, 0.5) + 0.006);
+      put(fin([[0.75, 0.62], [0.25, 0.5], [0.35, 0.49], [-0.2, 0.36], [0.15, 0.48], [0.05, 0.49], [0.5, 0.63]], 0.006), lamp, x, 0, 0, 0, 0, 0, new Color('#b46bff').multiplyScalar(1.6));
+    }
+    put(rb(0.16, 0.06, 0.04, 0.02), trim, -0.93, 0.66, -1.5, 0, Math.PI / 2, 0, '#2a2a32'); // charge-port flap
+    for (const sx of [-1, 1]) {
+      put(rb(0.05, 0.035, 0.09, 0.012), trim, sx * 0.9, 0.86, 1.02, 0, 0, 0, CARBON); // camera stalks
+      put(disc(0.012, 8), lamp, sx * 0.9, 0.86, 1.07, 0, 0, 0, EBLUE);
+    }
+    // front: no grille, a full-width light bar, slim heads, a low dark intake, splitter
+    const heads = [];
+    const fz = 2.22;
+    put(box(1.3, 0.02, 0.02), lamp, 0, sh.top(fz, 0.1) - 0.02, fz + 0.02, -0.5, 0, 0, DRL);
+    for (const sx of [-1, 1]) {
+      const y = sh.top(2.12, 0.62) + 0.002;
+      put(rb(0.34, 0.03, 0.12, 0.012), trim, sx * 0.62, y, 2.12, -0.5, sx * 0.14, 0, DARK);
+      put(box(0.26, 0.012, 0.08), lamp, sx * 0.63, y + 0.012, 2.13, -0.5, sx * 0.14, 0, HEAD);
+      heads.push([sx * 0.62, y, 2.26]);
+    }
+    put(rb(0.9, 0.09, 0.05, 0.03), trim, 0, 0.3, 2.27, 0, 0, 0, '#16161c');
+    put(box(1.6, 0.025, 0.2), trim, 0, 0.21, 2.2, 0, 0, 0, '#16161c');
+    plate(k, 0.44, 2.3, 1, 0.32, 0.075);
+    // rear: a full-width tail bar, a small lip spoiler, diffuser (no exhaust!)
+    put(fin([[-1.95, 0.87], [-2.18, 0.82], [-2.2, 0.85], [-1.95, 0.9]], 1.6), paint, 0, 0, 0);
+    put(box(1.6, 0.06, 0.03), trim, 0, 0.74, -2.22, 0, 0, 0, '#22050a');
+    put(box(1.54, 0.025, 0.02), tail, 0, 0.745, -2.235);
+    const tails = [];
+    for (const sx of [-1, 1]) {
+      put(box(0.1, 0.03, 0.02), rev, sx * 0.3, 0.7, -2.24);
+      tails.push([sx * 0.66, 0.74, -2.3]);
+    }
+    plate(k, 0.5, -2.27, -1, 0.32, 0.075);
+    put(box(1.3, 0.04, 0.28), trim, 0, 0.21, -2.12, 0.18, 0, 0, '#16161c');
+    for (let i = -2; i <= 2; i++) put(box(0.014, 0.08, 0.24), trim, i * 0.22, 0.24, -2.14, 0.18, 0, 0, '#16161c');
+    return { heads, tails, wheel: { spokes: 5, spoke: '#1c1d24', lip: '#c9ccd6', caliper: '#b46bff' } };
+  },
+
+  // ---- Ronin (OKAMI): a rotary widebody (riveted overfenders, slim lamps, swan-neck wing, side-exit pipe, red glow) ----
+  ronin(k) {
+    const { put, T, paint, trim, chrome, lamp, tail, rev } = k;
+    const R = T.wheelR;
+    const AR = R + 0.09;
+    const A = { axles: [T.a, -T.b], y: R, r: AR, x: T.halfW - 0.42 };
+    const RED = new Color('#ff2a2a').multiplyScalar(1.8);
+    const sh = makeShell({
+      smooth: 'mono', NT: 3.0, NB: 6.5, arches: A,
+      keys: [
+        [-2.25, 0.8, 0.3, 0.66, 0.72, 0],
+        [-2.17, 0.92, 0.22, 0.74, 0.8, 0],
+        [-1.8, 0.98, 0.18, 0.76, 0.82, 0.08],
+        [-1.25, 1.02, 0.17, 0.75, 0.81, 0.12],
+        [-0.6, 0.92, 0.17, 0.7, 0.78, 0.03],
+        [0.4, 0.91, 0.17, 0.68, 0.74, 0.01],
+        [1.25, 1.0, 0.17, 0.7, 0.7, 0.12],
+        [1.7, 0.96, 0.18, 0.64, 0.62, 0.05],
+        [2.05, 0.86, 0.2, 0.5, 0.5, 0],
+        [2.25, 0.7, 0.23, 0.4, 0.42, 0],
+      ],
+    });
+    shellPut(k, sh, { arches: A, flare: 0.07 });
+    for (const az of A.axles) rivets(k, sh, az, R, AR + 0.06, 11, '#8a8e98');
+    cabinPut(k, sh.cabin([
+      [-1.6, 0.74, 0.54, 0.79],
+      [-1.1, 0.78, 0.6, 1.0],
+      [-0.55, 0.79, 0.62, 1.15],
+      [0.0, 0.79, 0.62, 1.18],
+      [0.4, 0.8, 0.61, 1.12],
+      [0.85, 0.82, 0.58, 0.82],
+      [1.05, 0.83, 0.56, 0.71],
+    ], { smooth: 'mono', tumble: 0.022, paint: framed({ roof: [-0.85, 0.3], pillars: [[-1.6, -1.0]] }) }));
+    seam(k, sh, 0.7, 0.22, 0.68, 6, -0.1);
+    seam(k, sh, -0.6, 0.22, 0.72, 6);
+    handles(k, sh, -0.45, 0.66, DARK);
+    strip(k, sh, -2.0, 2.0, 0.42, lamp, RED, 0.007, 30, 0.004); // red glow line
+    for (const sx of [-1, 1]) {
+      put(rb(0.1, 0.07, 1.6, 0.025), trim, sx * 0.92, 0.2, -0.02, 0, 0, 0, CARBON); // skirts
+      // side-exit exhaust just ahead of the rear wheel, with a hot tip
+      put(cylX(0.05, 0.1, 12), chrome, sx * 0.94, 0.24, -0.72);
+      put(new TorusGeometry(0.05, 0.008, 5, 14).rotateY(Math.PI / 2), lamp, sx * 0.99, 0.24, -0.72, 0, 0, 0, new Color('#ff6a2a').multiplyScalar(1.4));
+    }
+    mirrors(k, 0.8, 0.82, 0.62, 0.8, 0.1);
+    // roof scoop + shark fin, hood vents, rotary triangle badge, hood pins
+    put(rb(0.32, 0.05, 0.24, 0.02), paint, 0, 1.2, -0.25, 0.04, 0, 0);
+    put(box(0.24, 0.03, 0.02), trim, 0, 1.21, -0.14, 0, 0, 0, DARK);
+    for (const sx of [-1, 1]) louvres(k, sh, 1.15, 1.6, 6, 0.24, sx * 0.34);
+    put(fin([[0, 1.92], [-0.07, 1.8], [0.07, 1.8]], 0.008, 'flat'), lamp, 0, sh.top(1.85, 0.05) + 0.01, 0, 0, 0, 0, RED);
+    for (const sx of [-1, 1]) put(cylZ(0.016, 0.016, 0.03, 8), chrome, sx * 0.52, sh.top(1.8, 0.52) + 0.01, 1.8, -1.2);
+    // front: slim lamp slots, big mouth with mesh, splitter + canards, tow hook
+    const heads = [];
+    for (const sx of [-1, 1]) {
+      const z = 2.0;
+      const y = sh.top(z, 0.6) + 0.003;
+      put(rb(0.42, 0.026, 0.14, 0.01), trim, sx * 0.6, y, z, -0.32, sx * 0.14, 0, DARK);
+      put(box(0.34, 0.01, 0.02), lamp, sx * 0.6, y + 0.012, z + 0.06, -0.32, sx * 0.14, 0, HEAD);
+      put(box(0.3, 0.008, 0.01), lamp, sx * 0.6, y + 0.012, z - 0.04, -0.32, sx * 0.14, 0, RED);
+      heads.push([sx * 0.6, y, z + 0.15]);
+      put(fin([[sx * 0.66, 2.12], [sx * 0.96, 2.02], [sx * 0.96, 2.14], [sx * 0.7, 2.22]], 0.016, 'flat'), trim, 0, 0.36, 0, 0, 0, 0, CARBON);
+    }
+    grille(k, 0, 0.3, 2.22, 1.0, 0.14, 0, { frame: null });
+    for (let i = -5; i <= 5; i++) put(box(0.01, 0.12, 0.02), trim, i * 0.09, 0.3, 2.23, 0, 0, 0, CARBON);
+    put(box(1.8, 0.03, 0.28), trim, 0, 0.18, 2.16, 0, 0, 0, CARBON);
+    put(rb(0.05, 0.1, 0.12, 0.012), trim, 0.38, 0.23, 2.26, 0, 0, 0, '#ff2a2a');
+    plate(k, 0.44, 2.24, 1, 0.3, 0.07);
+    for (const sx of [-1, 1]) put(rod([sx * 0.04, 0.78, 1.0], [sx * 0.42, 0.78, 0.96], 0.008, 5), trim, 0, 0, 0, 0, 0, 0, DARK);
+    // rear: swan-neck wing (mounts from above), round quad tails, diffuser, ducktail
+    put(fin([[0.96, -1.72], [-0.96, -1.72], [-0.98, -2.08], [0.98, -2.08]], 0.035, 'flat'), trim, 0, 1.1, 0, 0, 0, 0, CARBON);
+    for (const sx of [-1, 1]) {
+      put(fin([[-1.66, 1.02], [-2.12, 1.04], [-2.14, 1.24], [-1.72, 1.22]], 0.022), trim, sx * 0.985, 0, 0, 0, 0, 0, CARBON);
+      for (const p of tube([[sx * 0.42, 0.76, -1.92], [sx * 0.42, 1.2, -1.86], [sx * 0.42, 1.14, -1.78]], 0.018, 6)) put(p, trim, 0, 0, 0, 0, 0, 0, CARBON);
+    }
+    put(fin([[-1.98, 0.75], [-2.22, 0.69], [-2.24, 0.72], [-1.98, 0.78]], 1.6), paint, 0, 0, 0);
+    put(box(1.5, 0.1, 0.03), trim, 0, 0.6, -2.22, 0, 0, 0, '#22050a');
+    const tails = [];
+    for (const sx of [-1, 1]) {
+      roundLamp(k, sx * 0.62, 0.6, -2.24, 0.055, 'tail', 0, 0, -1);
+      roundLamp(k, sx * 0.44, 0.6, -2.24, 0.05, 'tail', 0, 0, -1);
+      put(box(0.08, 0.03, 0.02), rev, sx * 0.24, 0.6, -2.245);
+      tails.push([sx * 0.55, 0.6, -2.3]);
+    }
+    plate(k, 0.42, -2.25, -1, 0.3, 0.07);
+    put(box(1.5, 0.04, 0.32), trim, 0, 0.2, -2.1, 0.18, 0, 0, CARBON);
+    for (let i = -3; i <= 3; i++) put(box(0.014, 0.09, 0.28), trim, i * 0.2, 0.23, -2.12, 0.18, 0, 0, CARBON);
+    return { heads, tails, wheel: { spokes: 6, twin: true, spoke: '#1a1a1f', lip: '#ff2a2a', caliper: '#ff2a2a' } };
+  },
+
   // ---- Hornet: an open-wheel buggy with a bubble canopy and two jet pods ----
   hornet(k) {
     const { put, T, paint, trim, chrome, lamp, tail, rev } = k;

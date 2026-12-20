@@ -243,11 +243,13 @@ function run(handling, name, v, dir, trace) {
 
 // vehicles that swing sides with a committed ~1 s flick instead of a tap (like the trucks and jets), and why
 const COMMITTED = {
+  stretch: 'a 6.4 m stretch limo: drifts are slow and grand, so you commit to the flick',
   riot: 'a long, heavy-tailed muscle drift car: slow to swing, so you commit to the flick',
 };
 // moves a vehicle is excused from, and why (its character, not a bug)
 const EXCUSED = {
   titan: { feather: 'an 8-tonne hauler: lift off mid-drift and the slide is over (keep your foot in)' },
+  bubble: { feather: 'a 660 cc kei car: lift mid-drift and the tiny engine can\'t keep the slide alive (keep your foot in)' },
 };
 
 let fails = 0;

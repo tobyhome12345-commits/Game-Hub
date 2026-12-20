@@ -34,6 +34,11 @@ const TARGETS = {
   riot: { t100: [4.4, 6.5], top: [250, 295], brake: [20, 32], power: true, simSpin: true, sim: true },
   ute: { t100: [5.5, 8], top: [200, 240], brake: [20, 34], power: true, simSpin: true, sim: true },
   tung: { t100: [4.8, 7.5], top: [170, 210], brake: [20, 32], power: true, simSpin: true, sim: true },
+  bubble: { t100: [4.8, 8.5], top: [160, 205], brake: [20, 32], power: true, simSpin: true, sim: true },
+  tempest: { t100: [3.4, 5], top: [220, 265], brake: [20, 32], power: false, simSpin: false, sim: false },
+  stretch: { t100: [4.8, 8], top: [180, 230], brake: [22, 38], power: false, simSpin: false, sim: false, flick: 0.5 },
+  volt: { t100: [3.5, 5.5], top: [220, 270], brake: [20, 32], power: true, simSpin: true, sim: true },
+  ronin: { t100: [3.8, 5.6], top: [250, 305], brake: [20, 32], power: true, simSpin: false, sim: true }, // (planted widebody: it needs a driver to spin it)
   hornet: { t100: [2.2, 3.4], top: [380, 450], brake: [20, 32], power: false, simSpin: false, sim: false },
   comet: { t100: [2.5, 4], top: [440, 520], brake: [20, 32], power: false, simSpin: false, sim: false },
 };
@@ -505,7 +510,7 @@ if (want('walls')) {
     S.car.vx = Math.sin(h) * 30;
     S.car.vz = Math.cos(h) * 30;
     S.car.speed = 30;
-    S.car.gear = 3;
+    S.car.gear = Math.min(3, S.car.T.gears.length - 1); // (an electric car has one gear)
     let touched = 0;
     let lastH = S.car.h;
     for (let i = 0; i < 360; i++) {

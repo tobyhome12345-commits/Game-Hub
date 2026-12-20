@@ -95,9 +95,14 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 ## Done (drift battle)
 - DB1 **Drift Battle** mode: tandem battles vs the rival KAZE on 4 courses (Lantern Park Touge, Market Mayhem, Chrome Tandem, Downtown Showdown). Run 1 you chase, run 2 you lead; judges score angle, commitment, speed and (chasing) how close you stay; contact, wall hits, spins and overtaking cost marks; a near tie = "One more time!".
 - DB2 The rival is a real drifting bot on the same physics (your car, stock tune), car-to-car bumping, per-car smoke + skids; `tools/battletest.mjs` → BATTLE OK.
-- Later: more rivals with their own cars + skill levels, a battle ladder, live judge meters.
+- Later: live judge meters.
 
 ## Done (fun cars)
 - FC1 **Jingle Ute** (new "Just for fun" class): a rear-drive V8 ute dressed for Christmas — fairy lights round the tray and roof, a tree with baubles and a glowing star, presents, door antlers, a glowing red nose and a wreath on the tailgate. Long, soft and lively at the back: big lazy slides. Its horn plays a jingle with sleigh bells.
 - FC2 **Tung Tung Sahur**: a wooden log with a face and a baseball bat, riding backwards on a plank cart so it watches you. Light, tall and peaky (a thumper that comes alive up top). Its horn knocks "tung tung tung… sahur".
 - Both pass drivetest / feel (arcade + sim, dry + wet) / racetest (par times written) / battletest.
+
+## Done (rival ladder)
+- RL1 **Five rivals** in Drift Battle, beaten in order: MOCHI (rookie) → TANK → KAZE → VIXEN → OKAMI (boss). Each one is faster, drifts at a wilder angle and chases tighter than the last.
+- RL2 **Every rival drives a brand-new car, and beating them wins it:** Bubble (a tiny kei box car), Tempest RS (an AWD rally sedan with a wing, mud flaps and a lamp pod), Stretch (a party limo with rainbow lights and a disco ball), Volt (a silent one-gear electric fastback with its own motor whine) and Ronin (a rotary widebody with a swan-neck wing). They're locked 🔒 in the garage until you win them.
+- RL3 All five pass drivetest / feel (arcade + sim, dry + wet) / racetest (medal times written); battletest `ladder` checks each rival drives its own car and that they get tougher up the ladder.

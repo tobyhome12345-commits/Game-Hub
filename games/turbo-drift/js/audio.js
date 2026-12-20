@@ -9,7 +9,8 @@
 //  • little chimes for drift bank / combo / fail
 //  • every vehicle sounds like itself (setCar(sound)): cylinder count
 //    (firing pitch), tone (filter), turbo whistle, diesel clatter, and
-//    jet cars swap the engine for a turbine whine + roar + afterburner
+//    jet cars swap the engine for a turbine whine + roar + afterburner,
+//    an electric car (ev) for a clean motor whine
 //  • horn (H): a beep, a truck's air horn, or a vehicle's own (sound.horn)
 // =============================================================
 
@@ -23,7 +24,7 @@ export function createAudio() {
   let lastThrottle = 0;
   let blowT = 0;
   // the vehicle's sound (CARS[id].sound): cyl = firings per turn (cylinders / 2), tone = brightness,
-  // turbo = whistle loudness, diesel = clatter + air brakes, jet = turbine pitch (no piston engine)
+  // turbo = whistle loudness, diesel = clatter + air brakes, jet = turbine pitch (no piston engine), ev = electric motor whine
   let snd = { cyl: 2, tone: 1, turbo: 1 };
   let airT = 0;
   let lastPud = 0; // how deep the tyres were in water last frame (a splash when they hit a puddle)
@@ -183,9 +184,13 @@ export function createAudio() {
     const t = ctx.currentTime;
     // (diesel: more of the square wave = a rough clatter)
     eng.g2.gain.setTargetAtTime(snd.diesel ? 0.7 : 0.35, t, 0.05);
-    if (snd.jet) {
+    if (snd.jet || snd.ev) {
       eng.g.gain.setTargetAtTime(0, t, 0.05);
       eng.twg.gain.setTargetAtTime(0, t, 0.05);
+      if (snd.ev) {
+        eng.jrg.gain.setTargetAtTime(0, t, 0.05);
+        eng.jbg.gain.setTargetAtTime(0, t, 0.05);
+      }
     } else {
       eng.jwg.gain.setTargetAtTime(0, t, 0.05);
       eng.jrg.gain.setTargetAtTime(0, t, 0.05);
@@ -197,7 +202,14 @@ export function createAudio() {
     if (!ctx || !eng) return;
     const t = ctx.currentTime;
     const k = 0.06;
-    if (snd.jet) {
+    if (snd.ev) {
+      // electric motor: a clean whine that climbs with the motor speed (+ a quieter fifth above it), louder on the power
+      const rk = c.rpm / Math.max(1, c.T?.redline || 16000);
+      const f = 180 + rk * 2600;
+      eng.jw1.frequency.setTargetAtTime(f, t, 0.03);
+      eng.jw2.frequency.setTargetAtTime(f * 1.5, t, 0.03);
+      eng.jwg.gain.setTargetAtTime(0.004 + Math.abs(c.throttle) * 0.014 + rk * 0.006, t, 0.06);
+    } else if (snd.jet) {
       // turbine: the whine climbs with the spool, the roar opens up, the afterburner rumbles
       const sp = c.spool || 0;
       const bn = c.burn || 0;

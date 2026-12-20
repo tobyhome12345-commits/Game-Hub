@@ -1779,3 +1779,100 @@ body.day .map-hint {
 body.day .drift-pts {
   text-shadow: 0 0 18px rgba(255, 61, 154, 0.7), 0 2px 4px rgba(0, 0, 0, 0.95), 0 0 24px rgba(0, 0, 0, 0.5);
 }
+
+/* Drift Battle: the rival ladder (beat one to unlock the next and win its car) */
+.rivals {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.rival {
+  position: relative;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--rc);
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 4px;
+  padding: 7px 7px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.rival:hover:not(:disabled) {
+  border-color: var(--line-hi);
+  border-top-color: var(--rc);
+}
+.rival.on {
+  border-color: var(--rc);
+  background: color-mix(in srgb, var(--rc) 14%, transparent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--rc) 35%, transparent);
+}
+.rival.locked {
+  opacity: 0.45;
+  border-top-color: var(--line);
+  cursor: not-allowed;
+}
+.rival .rv-n {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  font-family: var(--num);
+  font-size: 11px;
+  color: var(--dim);
+}
+.rival b {
+  font-family: var(--num);
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  color: var(--rc);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rival.locked b {
+  color: var(--muted);
+}
+.rival small {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rival em {
+  font-style: normal;
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  color: var(--yellow);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rival.beaten em {
+  color: #7dff3d;
+}
+@media (max-width: 640px) {
+  .rivals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.car-btn.locked {
+  opacity: 0.5;
+  border-top-color: var(--line);
+}
+.car-btn.locked b {
+  color: var(--muted);
+}
+.car-btn.locked small {
+  color: var(--yellow);
+}
+.stats .prize {
+  border-color: rgba(125, 255, 61, 0.6);
+  background: linear-gradient(90deg, rgba(125, 255, 61, 0.14), rgba(125, 255, 61, 0.02));
+}
+.stats .prize strong {
+  color: #7dff3d;
+}

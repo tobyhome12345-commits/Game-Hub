@@ -16,7 +16,8 @@
 //  The rival is a bot with the SAME physics + handling as you
 //  (pilotInput: handbrake entry, holds the slide round the corner with
 //  throttle + steering, catches it on exit; as the chaser it keeps a
-//  gap behind the leader). Its skill numbers are in RIVALS.
+//  gap behind the leader). Its skill numbers are in RIVALS: a ladder of
+//  5 rivals, each in its own car (won when you beat them).
 //
 //  Cars bump each other (collideCars): two circles per car, pushed
 //  apart by mass, with an impulse along the hit.
@@ -39,10 +40,20 @@ export const BATTLES = [
 ];
 export const BATTLE_BY_ID = Object.fromEntries(BATTLES.map((b) => [b.id, b]));
 
-// rivals: name, colour, skill (entry speed ×, angle wanted, how tight it follows)
+// the rival LADDER, in order: beat one to unlock the next AND win its car (a CARS id that is locked in the
+// garage until then). name, title, colour, car, skill (entry speed ×, angle wanted, how tight it follows)
 export const RIVALS = [
-  { id: 'kaze', name: 'KAZE', paint: '#ff3d9a', glow: '#ff3d9a', pace: 1, angle: 0.62, follow: 9 },
+  { id: 'mochi', name: 'MOCHI', title: 'The Rookie', car: 'bubble', paint: '#7dff3d', glow: '#7dff3d', pace: 0.88, angle: 0.5, follow: 15, blurb: 'Drifts a tiny kei car for fun. Brakes early, keeps it gentle.' },
+  { id: 'tank', name: 'TANK', title: 'The Wall', car: 'stretch', paint: '#ffaa2b', glow: '#ffaa2b', pace: 1.02, angle: 0.7, follow: 9, blurb: 'Drifts a stretch limo. Big, slow slides that fill the whole street.' },
+  { id: 'kaze', name: 'KAZE', title: 'The Wind', car: 'tempest', paint: '#ff3d9a', glow: '#ff3d9a', pace: 1, angle: 0.62, follow: 9, blurb: 'Rally kid. Fast, smooth, and always right on your door.' },
+  { id: 'vixen', name: 'VIXEN', title: 'The Spark', car: 'volt', paint: '#b46bff', glow: '#b46bff', pace: 1.04, angle: 0.7, follow: 7.5, blurb: 'Silent and electric. Huge angle and she sticks to your bumper.' },
+  { id: 'okami', name: 'OKAMI', title: 'Boss · The Wolf', car: 'ronin', paint: '#16161c', glow: '#ff2a2a', pace: 1.08, angle: 0.78, follow: 7, blurb: 'Nobody has beaten the wolf. Fastest entries, wildest angle, tightest chase.' },
 ];
+export const RIVAL_BY_ID = Object.fromEntries(RIVALS.map((r) => [r.id, r]));
+// (KAZE's skill is the default for a pilot / battle made without a rival: the tools' yardstick)
+const DEFAULT_RIVAL = RIVAL_BY_ID.kaze;
+// can you race rival i yet? (the first one is open; each one after needs the one before beaten)
+export const rivalOpen = (ladder, i) => i === 0 || !!ladder[RIVALS[i - 1].id]?.won;
 
 export const JUDGE = {
   zone: 38, // m round a corner where commitment is judged
@@ -108,7 +119,7 @@ export function progress(path, from, x, z, ahead = 30) {
 }
 
 // ---------- the rival's driving ----------
-export function createPilot(path, rival = RIVALS[0]) {
+export function createPilot(path, rival = DEFAULT_RIVAL) {
   return { path, rival, idx: 10, hb: 0, ci: 0, entered: -1, stuck: 0, back: 0 };
 }
 // one step of inputs. opt: { wet, lead: { idx, speed } } (lead = chase the leader)
@@ -313,7 +324,7 @@ export function createBattle(track, course, rivalSim, opt = {}) {
     path,
     course,
     track,
-    rival: opt.rival || RIVALS[0],
+    rival: opt.rival || DEFAULT_RIVAL,
     rs: rivalSim, // the rival's own sim (same track + road)
     wet: opt.wet || 0,
     run: 0, // 0, 1 (then 2, 3 after a one more time)

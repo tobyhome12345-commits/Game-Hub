@@ -1,7 +1,7 @@
 // =============================================================
 //  BATTLE TEST — tandem drift battles work with every car (no DOM)
 // =============================================================
-//  node games/turbo-drift/tools/battletest.mjs [--car=id,id] [--course=id,id] [--only=route,rival,battle,judge,bump,speed] [--verbose]
+//  node games/turbo-drift/tools/battletest.mjs [--car=id,id] [--course=id,id] [--only=route,rival,ladder,battle,judge,bump,speed] [--verbose]
 //
 //  route   every course runs down real streets, both start spots are clear
 //  rival   the rival bot drives every course in every car, dry AND wet:
@@ -23,7 +23,7 @@ import { TRACK, blocked } from '../js/core/track.js';
 import { CARS } from '../js/core/cars.js';
 import { wetness } from '../js/core/surface.js';
 import { DEFAULTS } from '../js/ui/settings.js';
-import { BATTLES, JUDGE, battlePath, createPilot, pilotInput, createBattle, startRun, stepBattle, progress } from '../js/core/battle.js';
+import { BATTLES, JUDGE, RIVALS, battlePath, createPilot, pilotInput, createBattle, startRun, stepBattle, progress } from '../js/core/battle.js';
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => a.replace(/^--/, '').split('=')).map(([k, v]) => [k, v ?? true]));
 const V = !!args.verbose;
@@ -53,11 +53,11 @@ if (want('route')) {
 }
 
 // ---------- rival ----------
-function soloRun(id, course, wet) {
+function soloRun(id, course, wet, rival) {
   const path = battlePath(TRACK, course);
   const S = createSim(TRACK, { handling: 'arcade', car: id, wet });
   placeCar(S.car, path.start.x, path.start.z, path.start.h);
-  const pl = createPilot(path);
+  const pl = createPilot(path, rival);
   const c = S.car;
   let t = 0;
   let hits = 0;
@@ -94,13 +94,52 @@ if (want('rival')) {
   }
 }
 
+// ---------- the rival ladder: every rival drives its OWN car well, and they get tougher up the ladder ----------
+if (want('ladder')) {
+  let pass = 0;
+  let n = 0;
+  let worst = '';
+  for (const rv of RIVALS)
+    for (const wet of [0, WET])
+      for (const b of courses) {
+        const r = soloRun(rv.car, b, wet, rv);
+        n++;
+        const good = r.done && r.hits <= 1 && r.minB > 25 / DEG;
+        if (good) pass++;
+        else worst = `${rv.name} (${rv.car}) ${wet ? 'wet' : 'dry'} ${b.id}: ${r.done ? 'done' : 'DNF'} ${r.t.toFixed(0)} s, ${r.hits} hits, weakest corner ${(r.minB * DEG).toFixed(0)}°`;
+      }
+  ok('ladder solo', pass === n, `${pass}/${n} clean runs, every rival in its own car (dry + wet) ${worst}`);
+  // battles vs a clean bot in the Aurora: they finish cleanly; the rivals' marks climb up the ladder
+  let bp = 0;
+  let bn = 0;
+  let bw = '';
+  const avg = [];
+  for (const rv of RIVALS) {
+    let sum = 0;
+    let k = 0;
+    for (const b of courses) {
+      const o = battle('aurora', b, 0, 'clean', 1, rv);
+      bn++;
+      const good = !o.nan && o.B?.phase === 'done' && o.runs.length >= 2 && o.contacts <= 2 && o.inside === 0 && o.pops === 0;
+      if (good) bp++;
+      else bw = `${rv.name} ${b.id}: ${o.runs.length} runs, ${o.contacts} contacts, inside ${o.inside}, pops ${o.pops}`;
+      for (const r of o.runs) (sum += r.rival.score), k++;
+    }
+    avg.push(sum / Math.max(1, k));
+    if (V) console.log(`      ${rv.name}: avg marks ${avg.at(-1).toFixed(1)}`);
+  }
+  ok('ladder battles', bp === bn, `${bp}/${bn} battles vs every rival finish cleanly ${bw}`);
+  ok('ladder climbs', avg[0] === Math.min(...avg) && avg[avg.length - 1] === Math.max(...avg), `rival marks ${RIVALS.map((r, i) => `${r.name} ${avg[i].toFixed(0)}`).join(' → ')} (the rookie lowest, the boss highest)`);
+}
+
 // ---------- battles: you = another bot ----------
 // style: 'clean' = the same driving as the rival; 'grip' = no drifting; 'far' = chases 30 m back; 'ram' = chases into its bumper
-function battle(id, course, wet, style = 'clean', seed = 1) {
+function battle(id, course, wet, style = 'clean', seed = 1, rival = null) {
   const S = createSim(TRACK, { handling: 'arcade', car: id, wet });
-  const R = createSim(TRACK, { handling: 'arcade', car: id, wet });
-  const B = createBattle(TRACK, course, R, { wet });
-  const me = { ...B.rival, follow: style === 'far' ? 34 : style === 'ram' ? -8 : B.rival.follow, angle: style === 'grip' ? 0 : B.rival.angle };
+  const R = createSim(TRACK, { handling: 'arcade', car: rival ? rival.car : id, wet });
+  const B = createBattle(TRACK, course, R, { wet, rival: rival || undefined });
+  const me0 = rival ? createPilot(B.path).rival : B.rival; // (vs a ladder rival you drive like KAZE)
+  const me = { ...me0, follow: style === 'far' ? 34 : style === 'ram' ? -8 : me0.follow, angle: style === 'grip' ? 0 : me0.angle };
   let pl = null;
   const out = { runs: [], contacts: 0, nan: false, inside: 0, pops: 0, steps: 0, time: 0 };
   let last = null;

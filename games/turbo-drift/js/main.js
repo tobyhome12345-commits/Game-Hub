@@ -33,7 +33,7 @@ import { createDrift, stepDrift, resetDrift, bank, bankProgress } from './core/d
 import { MODES, MODE_LIST } from './core/modes.js';
 import { RACES, RACE_BY_ID, MEDALS, ZONES, raceRoute, medalFor, paceFor, createRace, stepRace, createRush, stepRush, createZones, stepZones } from './core/races.js';
 import { PAR } from './core/par.js';
-import { BATTLES, BATTLE_BY_ID, createBattle, startRun, stepBattle, judgeScore } from './core/battle.js';
+import { BATTLES, BATTLE_BY_ID, RIVALS, RIVAL_BY_ID, rivalOpen, createBattle, startRun, stepBattle, judgeScore } from './core/battle.js';
 import { placeCar } from './core/car.js';
 import { wallGap } from './core/collide.js';
 import { fmtPts, fmtTime, fmtDist } from './hud.js';
@@ -70,7 +70,18 @@ if (!savedGfx) {
   settings.sound = store.get('sound', true);
 }
 const paint = { hex: store.get('paint', PAINTS[0].hex), glow: store.get('glow', GLOWS[0].hex) };
-let carId = CARS[store.get('car', DEFAULT_CAR)] ? store.get('car', DEFAULT_CAR) : DEFAULT_CAR; // the vehicle (garage)
+// the Drift Battle rival ladder: ladder[rivalId] = { won, played }. Beating a rival wins its car: until then
+// that car is locked in the garage (test mode can drive anything). (Old saves: a win vs KAZE counts for KAZE.)
+const ladder = store.get('ladder', null) || {};
+{
+  const old = store.get('battles', {});
+  const oldWins = Object.values(old).reduce((a, r) => a + (r.won || 0), 0);
+  if (oldWins && !ladder.kaze) (ladder.kaze = { won: oldWins, played: Object.values(old).reduce((a, r) => a + (r.played || 0), 0) }), store.set('ladder', ladder);
+}
+const CAR_RIVAL = Object.fromEntries(RIVALS.map((r) => [r.car, r]));
+const carLocked = (id) => !TEST && !!CAR_RIVAL[id] && !ladder[CAR_RIVAL[id].id]?.won;
+const ladderOpen = (i) => rivalOpen(ladder, i) || !!ladder[RIVALS[i].id]?.won;
+let carId = CARS[store.get('car', DEFAULT_CAR)] && !carLocked(store.get('car', DEFAULT_CAR)) ? store.get('car', DEFAULT_CAR) : DEFAULT_CAR; // the vehicle (garage)
 const tunes = store.get('tunes', {}) || {}; // garage tuning per car: { carId: { lock: 2, rear: -1, … } } (tune.js)
 const tuneOf = (id) => tunes[id] || {};
 function saveSettings() {
@@ -305,6 +316,12 @@ game.raceId = RACE_BY_ID[store.get('race', '')] ? store.get('race', '') : RACES[
 game.battleId = BATTLE_BY_ID[store.get('battle', '')] ? store.get('battle', '') : BATTLES[0].id;
 const battles = store.get('battles', {}); // { courseId: { won, played, best } }
 game.battle = null;
+// which rival you battle: the saved one if it's open, else the first open one you haven't beaten
+{
+  const saved = RIVALS.findIndex((r) => r.id === store.get('rival', ''));
+  const next = RIVALS.findIndex((r, i) => ladderOpen(i) && !ladder[r.id]?.won);
+  game.rivalId = RIVALS[saved >= 0 && ladderOpen(saved) ? saved : next >= 0 ? next : RIVALS.length - 1].id;
+}
 // the battle rival: its own sim (same road) + its own car model, made when a battle starts
 function dropRival() {
   if (!rival) return;
@@ -315,8 +332,8 @@ function dropRival() {
 }
 function makeRival(B) {
   dropRival();
-  const rs = createSim(TRACK, { handling: 'arcade', car: carId, wet: sim.wet });
-  const view = createCarView(env, { U: world.U, paint: B.rival.paint, car: carId, T: rs.car.T });
+  const rs = createSim(TRACK, { handling: 'arcade', car: B.rival.car, wet: sim.wet }); // (the rival drives its OWN car, stock)
+  const view = createCarView(env, { U: world.U, paint: B.rival.paint, car: B.rival.car, T: rs.car.T });
   view.setGlow(B.rival.glow);
   view.setDay(isDay(), isDay() ? dayEnv : env);
   scene.add(view.root);
@@ -511,10 +528,12 @@ function renderGarage() {
   for (const v of CAR_LIST) {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'car-btn' + (v.id === carId ? ' on' : '');
+    const lock = carLocked(v.id);
+    b.className = 'car-btn' + (v.id === carId ? ' on' : '') + (lock ? ' locked' : '');
     b.style.setProperty('--cls', CLASSES[v.cls].color);
-    b.innerHTML = `<b>${v.name}</b><small>${CLASSES[v.cls].name.toUpperCase()}</small>`;
-    b.addEventListener('click', () => chooseCar(v.id));
+    b.innerHTML = lock ? `<b>🔒 ${v.name}</b><small>BEAT ${CAR_RIVAL[v.id].name}</small>` : `<b>${v.name}</b><small>${CLASSES[v.cls].name.toUpperCase()}</small>`;
+    if (lock) b.title = `Beat ${CAR_RIVAL[v.id].name} in Drift Battle to win this car`;
+    b.addEventListener('click', () => (lock ? toast(`🔒 Beat ${CAR_RIVAL[v.id].name} in Drift Battle to win the ${v.name}!`, 2.6) : chooseCar(v.id)));
     box.appendChild(b);
   }
   const v = carSpec(carId);
@@ -596,7 +615,7 @@ $('tune-presets').addEventListener('click', (e) => {
   if (b) setTune(TUNE_PRESETS[b.dataset.pre].picks);
 });
 function chooseCar(id) {
-  if (!CARS[id] || id === carId) return;
+  if (!CARS[id] || id === carId || carLocked(id)) return;
   carId = id;
   store.set('car', id);
   setVehicle(sim, id, carT(id, tuneOf(id)));
@@ -635,12 +654,36 @@ function renderModes() {
   rb.hidden = !isRace && m.kind !== 'battle';
   if (m.kind === 'battle') {
     rb.innerHTML = '';
+    // the rival ladder: beat each one to unlock the next AND win their car
+    const lad = document.createElement('div');
+    lad.className = 'rivals';
+    RIVALS.forEach((r, i) => {
+      const open = ladderOpen(i);
+      const rec = ladder[r.id];
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'rival' + (r.id === game.rivalId ? ' on' : '') + (open ? '' : ' locked') + (rec?.won ? ' beaten' : '');
+      el.style.setProperty('--rc', r.glow);
+      el.disabled = !open;
+      const cv = CARS[r.car];
+      el.innerHTML = `<span class="rv-n">${i + 1}</span><b>${open ? r.name : '🔒 ???'}</b><small>${open ? r.title : `Beat ${RIVALS[i - 1].name} first`}</small><em>${rec?.won ? `✔ BEATEN · ${cv.name} won` : open ? `Win: ${cv.name}` : 'Locked'}</em>`;
+      el.title = open ? `${r.blurb} Drives the ${cv.name}.` : `Beat ${RIVALS[i - 1].name} to unlock`;
+      el.addEventListener('click', () => {
+        if (!open) return;
+        game.rivalId = r.id;
+        store.set('rival', r.id);
+        renderModes();
+      });
+      lad.appendChild(el);
+    });
+    rb.appendChild(lad);
+    const rv = RIVAL_BY_ID[game.rivalId];
     for (const b of BATTLES) {
       const rec = battles[b.id];
       const el = document.createElement('button');
       el.type = 'button';
       el.className = 'race' + (b.id === game.battleId ? ' on' : '');
-      el.innerHTML = `<span class="road battle">⚔ ${b.pts.length - 2} CORNERS</span><b>${b.name}</b><small>${b.area} · vs KAZE</small><em>${rec ? `${rec.won} / ${rec.played} won` : '—'}</em>`;
+      el.innerHTML = `<span class="road battle">⚔ ${b.pts.length - 2} CORNERS</span><b>${b.name}</b><small>${b.area} · vs ${rv.name}</small><em>${rec ? `${rec.won} / ${rec.played} won` : '—'}</em>`;
       el.title = b.blurb;
       el.addEventListener('click', () => {
         game.battleId = b.id;
@@ -651,7 +694,7 @@ function renderModes() {
     }
     const rec = battles[game.battleId];
     const won = Object.values(battles).reduce((a, r) => a + r.won, 0);
-    $('bests').innerHTML = `<div><small>Battles won</small><strong>${won}</strong></div><div><small>Best score here</small><strong>${rec?.best ? rec.best.toFixed(1) : '—'}</strong></div><div><small>Rival</small><strong>KAZE</strong></div>`;
+    $('bests').innerHTML = `<div><small>Battles won</small><strong>${won}</strong></div><div><small>Best score here</small><strong>${rec?.best ? rec.best.toFixed(1) : '—'}</strong></div><div><small>Rival</small><strong style="color:${rv.glow === '#ff2a2a' ? '#ff5a5a' : rv.glow}">${rv.name}</strong></div>`;
     return;
   }
   if (isRace) {
@@ -774,7 +817,7 @@ function startDrive() {
   zoneRing.set(null);
   maps.state.route = maps.state.target = null;
   if (m.kind === 'battle') {
-    const B = createBattle(TRACK, BATTLE_BY_ID[game.battleId], null, { wet: sim.wet });
+    const B = createBattle(TRACK, BATTLE_BY_ID[game.battleId], null, { wet: sim.wet, rival: RIVAL_BY_ID[game.rivalId] });
     B.rs = makeRival(B);
     startRun(B, car, placeCar);
     B.events.length = 0;
@@ -815,7 +858,7 @@ function startDrive() {
   hud.el.best.textContent = bests[m.id] ? fmtPts(bests[m.id]) : '—';
   $('total-label').textContent = race ? 'DRIFT BONUS' : m.kind === 'rush' ? 'CHECKPOINTS' : m.kind === 'battle' ? 'JUDGES' : 'SCORE';
   if (m.kind === 'battle') {
-    hud.el.bestLabel.textContent = 'KAZE';
+    hud.el.bestLabel.textContent = game.battle.rival.name;
     hud.el.best.textContent = '—';
   }
   if (race) {
@@ -907,7 +950,19 @@ function finishBattle() {
   if (win) rec.won++;
   rec.best = Math.max(rec.best, B.final.you);
   store.set('battles', battles);
-  $('r-title').textContent = win ? 'YOU WIN THE BATTLE!' : `${B.rival.name} WINS`;
+  // the ladder: the first win vs a rival wins its car and opens the next rival
+  const lr = (ladder[B.rival.id] ||= { won: 0, played: 0 });
+  const first = win && !lr.won;
+  lr.played++;
+  if (win) lr.won++;
+  store.set('ladder', ladder);
+  const ri = RIVALS.indexOf(B.rival);
+  const nextR = RIVALS[ri + 1];
+  if (first && nextR) {
+    game.rivalId = nextR.id;
+    store.set('rival', nextR.id);
+  }
+  $('r-title').textContent = win ? (first ? `YOU BEAT ${B.rival.name}!` : 'YOU WIN THE BATTLE!') : `${B.rival.name} WINS`;
   $('r-stats').classList.remove('four');
   $('r-big').textContent = `${B.final.you.toFixed(1)} – ${B.final.rival.toFixed(1)}`;
   $('r-sub').innerHTML = `${win ? '<em>🏆 WINNER</em> · ' : ''}YOU – ${B.rival.name} · ${B.course.name.toUpperCase()}${B.omt ? ` · ${B.omt} × ONE MORE TIME` : ''}`;
@@ -917,7 +972,11 @@ function finishBattle() {
     const tip = r.lead === 'you' ? 'You led' : 'You chased';
     return `<div><small>${tip}</small><strong>${mine.score.toFixed(1)} – ${r.rival.score.toFixed(1)}</strong><em class="parts">${Math.round(mine.commit * 100)}% sideways · ${Math.round(mine.angle * 100)}% angle${r.lead === 'rival' ? ` · ${Math.round(mine.prox * 100)}% close` : ''}${mine.pen ? ` · −${mine.pen}` : ''}</em></div>`;
   };
-  $('r-stats').innerHTML = pair.map(row).join('') + `<div><small>Won here</small><strong>${rec.won} / ${rec.played}</strong><em class="parts">best score ${rec.best.toFixed(1)}</em></div>`;
+  const prize = first
+    ? `<div class="prize"><small>🔓 New car!</small><strong>${CARS[B.rival.car].name}</strong><em class="parts">${B.rival.name}'s car is yours: pick it in the Garage${nextR ? ` · next rival: ${nextR.name}` : ' · you beat the whole ladder! 🐺'}</em></div>`
+    : `<div><small>vs ${B.rival.name}</small><strong>${lr.won} / ${lr.played}</strong><em class="parts">${lr.won ? `${CARS[B.rival.car].name} is in your garage` : `beat ${B.rival.name} to win the ${CARS[B.rival.car].name}`}</em></div>`;
+  $('r-stats').innerHTML = pair.map(row).join('') + prize;
+  if (first) renderGarage();
   show('results');
 }
 function finishRush() {
