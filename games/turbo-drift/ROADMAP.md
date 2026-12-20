@@ -96,3 +96,8 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - DB1 **Drift Battle** mode: tandem battles vs the rival KAZE on 4 courses (Lantern Park Touge, Market Mayhem, Chrome Tandem, Downtown Showdown). Run 1 you chase, run 2 you lead; judges score angle, commitment, speed and (chasing) how close you stay; contact, wall hits, spins and overtaking cost marks; a near tie = "One more time!".
 - DB2 The rival is a real drifting bot on the same physics (your car, stock tune), car-to-car bumping, per-car smoke + skids; `tools/battletest.mjs` → BATTLE OK.
 - Later: more rivals with their own cars + skill levels, a battle ladder, live judge meters.
+
+## Done (fun cars)
+- FC1 **Jingle Ute** (new "Just for fun" class): a rear-drive V8 ute dressed for Christmas — fairy lights round the tray and roof, a tree with baubles and a glowing star, presents, door antlers, a glowing red nose and a wreath on the tailgate. Long, soft and lively at the back: big lazy slides. Its horn plays a jingle with sleigh bells.
+- FC2 **Tung Tung Sahur**: a wooden log with a face and a baseball bat, riding backwards on a plank cart so it watches you. Light, tall and peaky (a thumper that comes alive up top). Its horn knocks "tung tung tung… sahur".
+- Both pass drivetest / feel (arcade + sim, dry + wet) / racetest (par times written) / battletest.

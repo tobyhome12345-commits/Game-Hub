@@ -292,7 +292,7 @@ hud = createHud(car.T);
 cam.setCar(carSpec(carId), car.T);
 audio.setCar(carSpec(carId).sound);
 const maps = createMaps(TRACK);
-const input = createInput({ onPause: togglePause, onReset: manualReset, onMute: toggleSound, onMap: toggleMap, onTime: () => toggleTime(true), onHorn: () => game.state === 'drive' && !game.paused && audio.sfx.horn(car.T.mass > 2000) });
+const input = createInput({ onPause: togglePause, onReset: manualReset, onMute: toggleSound, onMap: toggleMap, onTime: () => toggleTime(true), onHorn: () => game.state === 'drive' && !game.paused && audio.sfx.horn(carSpec(carId).sound.horn || (car.T.mass > 2000 ? 'air' : 'beep')) });
 applyGraphics();
 
 const game = { state: 'loading', paused: false, acc: 0, mode: MODES[store.get('mode', 'free')] ? store.get('mode', 'free') : 'free', count: 0, timeLeft: 0, flash: 0, flashKind: '' };

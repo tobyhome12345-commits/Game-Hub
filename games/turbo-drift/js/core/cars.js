@@ -11,10 +11,11 @@
 //  The SAME physics runs every vehicle (and both handling presets on top),
 //  so they handle differently only because their numbers are different.
 //  Fields for the garage:
-//    cls    class (small / truck / super / hyper / drift / jet)
+//    cls    class (small / truck / super / hyper / drift / jet / fun)
 //    rate   1..5 star-style ratings the garage can't measure (drift = how easy to slide)
 //    cam    chase-cam distance / height (big vehicles need the camera further back)
-//    sound  engine voice (audio.js): cyl = bangs per turn ÷ 2, tone, turbo whistle, jet roar
+//    sound  engine voice (audio.js): cyl = bangs per turn ÷ 2, tone, turbo whistle, jet roar,
+//           horn ('jingle' / 'tung'; default = a beep, or an air horn over 2 t)
 //  Adding one: a new entry here + a model in render/carModels.js (+ a
 //  line in tools/drivetest.mjs TARGETS).
 // =============================================================
@@ -29,6 +30,7 @@ export const CLASSES = {
   hyper: { name: 'Hypercar', color: '#ff3d9a' },
   drift: { name: 'Drift car', color: '#b46bff' },
   jet: { name: 'Jet car', color: '#ff6a1a' },
+  fun: { name: 'Just for fun', color: '#ff4d4d' },
 };
 
 const car = (o) => ({ ...o, T: { ...TUNING, ...o.T } });
@@ -246,7 +248,7 @@ export const CARS = {
       wheelR: 0.31,
       mu: 1.06,
       gripF: 0.95,
-      gripR: 1.08, // (a looser rear than most: lift or flick it and the tail comes round)
+      gripR: 1.1, // (a looser rear than most: lift or flick it and the tail comes round)
       steerMax: 0.84, // angle kit: ~48° of lock in slow corners...
       steerRate: 5.4, // quick rack: fast hands
       steerFade: 7, // ...that fades quickly with speed (calm at speed in grip; the slide lock takes over)
@@ -305,6 +307,79 @@ export const CARS = {
       drag: 0.62,
       roll: 18,
       maxYaw: 4.5,
+    },
+  }),
+  ute: car({
+    name: 'Jingle Ute',
+    cls: 'fun',
+    drive: 'Rear-wheel drive · V8 · 6-speed · tree in the back',
+    blurb: 'A V8 ute decked out for Christmas: fairy lights, a tree and presents in the tray, antlers on the doors and a glowing red nose. Long and soft with a light tail, so it swings into big lazy slides. Honk (H) for a jingle!',
+    rate: { grip: 3, drift: 5 },
+    cam: { dist: 7.2, height: 2.6 },
+    sound: { cyl: 4, tone: 0.8, turbo: 0, horn: 'jingle' },
+    T: {
+      mass: 1780,
+      inertia: 2600,
+      a: 1.4,
+      b: 1.6, // 3 m wheelbase; the engine up front and not much over the back wheels
+      cgH: 0.56,
+      halfL: 2.52,
+      halfW: 0.96,
+      wheelR: 0.34,
+      mu: 1.04,
+      gripF: 0.98,
+      gripR: 1.1, // (a light tray = a lively tail)
+      steerMax: 0.66,
+      steerRate: 3.7,
+      idle: 700,
+      redline: 6200,
+      shiftUp: 5800,
+      shiftDown: 2600,
+      shiftTime: 0.2,
+      gears: [3.2, 2.1, 1.5, 1.15, 0.9, 0.72],
+      final: 3.6,
+      torque: [[700, 495], [2000, 640], [3800, 695], [5000, 640], [6200, 530]],
+      brake: 1.0,
+      drag: 0.7,
+      roll: 20,
+      maxYaw: 4.5,
+    },
+  }),
+  tung: car({
+    name: 'Tung Tung Sahur',
+    cls: 'fun',
+    drive: 'Rear-wheel drive · one-cylinder thumper · 5-speed · solid wood',
+    blurb: 'A wooden log with a face and a baseball bat, riding backwards on a little plank cart so it can keep its eyes on you. Featherlight and tall: it leans hard, spins on the spot and bounces about. Honk (H) and it knocks: tung tung tung!',
+    rate: { grip: 2, drift: 4 },
+    cam: { dist: 6.6, height: 2.75 },
+    sound: { cyl: 0.5, tone: 0.65, turbo: 0, horn: 'tung' },
+    T: {
+      mass: 860,
+      inertia: 1080,
+      a: 1.08,
+      b: 1.12, // a short 2.2 m cart
+      cgH: 0.5, // (a tall log on top: lots of lean)
+      halfL: 1.85,
+      halfW: 0.88,
+      wheelR: 0.33,
+      mu: 1.0,
+      gripF: 0.95,
+      gripR: 1.14,
+      steerMax: 0.7,
+      steerRate: 4.6,
+      steerFade: 8,
+      idle: 900,
+      redline: 7000,
+      shiftUp: 6600,
+      shiftDown: 3400,
+      shiftTime: 0.16,
+      gears: [3.3, 2.2, 1.6, 1.22, 0.98],
+      final: 4.0,
+      torque: [[900, 200], [2500, 265], [4500, 325], [6000, 325], [7000, 265]],
+      brake: 1.0,
+      drag: 0.54,
+      roll: 22,
+      maxYaw: 6,
     },
   }),
   hornet: car({

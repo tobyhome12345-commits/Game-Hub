@@ -10,7 +10,7 @@
 //  • every vehicle sounds like itself (setCar(sound)): cylinder count
 //    (firing pitch), tone (filter), turbo whistle, diesel clatter, and
 //    jet cars swap the engine for a turbine whine + roar + afterburner
-//  • horn (H): a beep, or a truck's air horn
+//  • horn (H): a beep, a truck's air horn, or a vehicle's own (sound.horn)
 // =============================================================
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -334,9 +334,30 @@ export function createAudio() {
     transition() {
       tone(900, 0.1, 0.07, 'triangle', 0, 1.5);
     },
-    // the horn: a car's two-tone beep, or a truck's air horn
-    horn(big) {
-      if (big) {
+    // the horn (H): a car's two-tone beep, a truck's air horn, or a vehicle's own (sound.horn):
+    // 'jingle' = the start of a Christmas tune with sleigh bells, 'tung' = wooden knocks… then "sahur"
+    horn(kind) {
+      if (kind === 'jingle') {
+        const E = 659;
+        const notes = [E, E, E, E, E, E, E, 784, 523, 587, E];
+        const beats = [1, 1, 2, 1, 1, 2, 1, 1, 1.5, 0.5, 3];
+        let at = 0;
+        notes.forEach((f, i) => {
+          const len = beats[i] * 0.14;
+          tone(f, len * 0.95, 0.08, 'triangle', at);
+          tone(f * 2, len * 0.6, 0.025, 'sine', at);
+          burst({ freq: 7000, q: 2, type: 'bandpass', gain: 0.05, len: 0.09, at });
+          at += len;
+        });
+      } else if (kind === 'tung') {
+        for (let i = 0; i < 9; i++) {
+          const at = i * 0.13;
+          tone(210, 0.1, 0.22, 'sine', at, 0.55);
+          burst({ freq: 950, q: 4, type: 'bandpass', gain: 0.14, len: 0.05, at });
+        }
+        tone(170, 0.22, 0.14, 'triangle', 1.25, 0.9);
+        tone(120, 0.38, 0.14, 'triangle', 1.5, 0.75);
+      } else if (kind === 'air') {
         for (const f of [146, 185, 220]) tone(f, 1.1, 0.07, 'sawtooth');
       } else {
         tone(420, 0.32, 0.08, 'square');

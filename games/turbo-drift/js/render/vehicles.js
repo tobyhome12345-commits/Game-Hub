@@ -20,7 +20,7 @@
 //  A new vehicle = a new entry in BUILDERS (one per CARS id).
 // =============================================================
 
-import { BoxGeometry, CylinderGeometry, SphereGeometry, TorusGeometry, BufferGeometry, Color } from 'three';
+import { BoxGeometry, CylinderGeometry, SphereGeometry, TorusGeometry, OctahedronGeometry, BufferGeometry, Color, Vector3, Quaternion } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { makeShell, framed, archLiner, rod, tube, latheZ, fin } from './carkit.js';
 
@@ -639,6 +639,226 @@ const BUILDERS = {
       axles: [AX2],
       wheel: { style: 'disc', spoke: CHROME, lip: CHROME, caliper: '#2a2c33' },
     };
+  },
+
+  // ---- Jingle Ute: a V8 ute dressed for Christmas (fairy lights, a tree + presents in the tray, antlers, red nose, wreath) ----
+  ute(k) {
+    const { put, T, paint, trim, chrome, lamp, tail, rev } = k;
+    const R = T.wheelR;
+    const AR = R + 0.09;
+    const A = { axles: [T.a, -T.b], y: R, r: AR, x: T.halfW - 0.4 };
+    const sh = makeShell({
+      smooth: 'mono', NT: 4, NB: 8, arches: A,
+      keys: [
+        [-2.52, 0.9, 0.3, 0.7, 0.74, 0],
+        [-2.46, 0.95, 0.24, 0.75, 0.78, 0],
+        [-1.6, 0.96, 0.22, 0.75, 0.78, 0.05],
+        [-0.48, 0.96, 0.22, 0.75, 0.78, 0.03],
+        [-0.44, 0.96, 0.22, 0.8, 0.84, 0.03],
+        [0.6, 0.96, 0.22, 0.8, 0.85, 0.02],
+        [1.4, 0.96, 0.22, 0.79, 0.86, 0.05],
+        [2.05, 0.94, 0.24, 0.75, 0.82, 0.02],
+        [2.4, 0.88, 0.28, 0.66, 0.72, 0],
+        [2.52, 0.8, 0.32, 0.58, 0.62, 0],
+      ],
+    });
+    shellPut(k, sh, { arches: A, flare: 0.05 });
+    cabinPut(k, sh.cabin([
+      [-0.44, 0.92, 0.9, 0.84],
+      [-0.4, 0.92, 0.8, 1.42],
+      [0.42, 0.93, 0.8, 1.45],
+      [0.8, 0.93, 0.84, 1.2],
+      [1.25, 0.94, 0.9, 0.86],
+    ], { smooth: 'mono', tumble: 0.03, paint: framed({ roof: [-0.4, 0.42], pillars: [[-0.44, -0.28]] }) }));
+    // doors, handles, mirrors, side skirts
+    seam(k, sh, 1.2, 0.24, 0.82, 6, -0.06);
+    seam(k, sh, -0.36, 0.24, 0.82, 6);
+    handles(k, sh, -0.18, 0.74);
+    for (const sx of [-1, 1]) put(rb(0.06, 0.08, 1.5, 0.025), trim, sx * 0.95, 0.24, 0.4, 0, 0, 0, PLASTIC);
+    mirrors(k, 0.94, 0.98, 1.0, 1.0, 0.08);
+    // front: grille, lamps, bumper, plate + Rudolph's glowing red nose
+    const heads = [];
+    grille(k, 0, 0.5, 2.5, 0.86, 0.16, 3, { frame: CHROME, t: 0.025 });
+    for (const sx of [-1, 1]) {
+      put(rb(0.32, 0.12, 0.06, 0.03), trim, sx * 0.66, 0.56, 2.44, 0, 0, 0, DARK);
+      put(box(0.26, 0.08, 0.02), lamp, sx * 0.66, 0.56, 2.475, 0, 0, 0, HEAD);
+      put(box(0.28, 0.02, 0.02), lamp, sx * 0.66, 0.49, 2.47, 0, 0, 0, AMBER);
+      heads.push([sx * 0.66, 0.56, 2.53]);
+    }
+    put(rb(1.9, 0.16, 0.14, 0.05), trim, 0, 0.32, 2.5, 0, 0, 0, PLASTIC);
+    plate(k, 0.33, 2.575, 1, 0.4, 0.09);
+    put(new SphereGeometry(0.1, 16, 12), lamp, 0, 0.5, 2.6, 0, 0, 0, new Color('#ff1a2a').multiplyScalar(2.2));
+    // clip-on reindeer antlers on both doors
+    for (const sx of [-1, 1]) {
+      const b0 = [sx * 0.87, 1.34, 0.2];
+      const b1 = [sx * 0.95, 1.6, 0.12];
+      const b2 = [sx * 0.99, 1.84, -0.02];
+      put(rb(0.04, 0.06, 0.05, 0.012), trim, b0[0], b0[1], b0[2], 0, 0, 0, DARK);
+      put(rod(b0, b1, 0.022, 6), trim, 0, 0, 0, 0, 0, 0, '#6b3d1e');
+      put(rod(b1, b2, 0.018, 6), trim, 0, 0, 0, 0, 0, 0, '#6b3d1e');
+      put(rod(b1, [sx * 1.04, 1.74, 0.27], 0.015, 6), trim, 0, 0, 0, 0, 0, 0, '#6b3d1e');
+      put(rod([sx * 0.97, 1.72, 0.05], [sx * 0.9, 1.92, 0.1], 0.013, 6), trim, 0, 0, 0, 0, 0, 0, '#6b3d1e');
+    }
+    // the tray: floor + ribs, walls with chrome rails, tailgate, headboard with a window guard
+    const tz0 = -2.44;
+    const tz1 = -0.5;
+    const tzc = (tz0 + tz1) / 2;
+    const tl = tz1 - tz0;
+    put(box(1.8, 0.02, tl), trim, 0, 0.79, tzc, 0, 0, 0, '#141417');
+    for (let i = -4; i <= 4; i++) put(box(0.03, 0.02, tl - 0.04), trim, i * 0.19, 0.805, tzc, 0, 0, 0, '#22232a');
+    for (const sx of [-1, 1]) {
+      put(rb(0.07, 0.26, tl + 0.08, 0.025), paint, sx * 0.925, 0.9, tzc);
+      put(rod([sx * 0.925, 1.045, tz0], [sx * 0.925, 1.045, tz1], 0.018, 8), chrome, 0, 0, 0);
+    }
+    put(rb(1.92, 0.26, 0.07, 0.025), paint, 0, 0.9, -2.47);
+    put(rb(1.92, 0.26, 0.06, 0.025), paint, 0, 0.9, -0.47);
+    for (const p of tube([[0.86, 1.03, -0.5], [0.84, 1.48, -0.52], [-0.84, 1.48, -0.52], [-0.86, 1.03, -0.5]], 0.024, 8)) put(p, chrome, 0, 0, 0);
+    for (const x of [-0.42, 0, 0.42]) put(rod([x, 1.03, -0.51], [x, 1.47, -0.52], 0.014, 6), chrome, 0, 0, 0);
+    // a Christmas tree in a red bucket: three tiers, baubles, little lights and a glowing star
+    const TZ = -1.5;
+    put(cylZ(0.17, 0.17, 0.22, 16).rotateX(Math.PI / 2), trim, 0, 0.9, TZ, 0, 0, 0, '#c8202e');
+    put(new CylinderGeometry(0.05, 0.06, 0.2, 10), trim, 0, 1.0, TZ, 0, 0, 0, '#5a3418');
+    const XMAS = ['#ff2a3a', '#2aff5a', '#ffc23a', '#3a8cff'].map((c) => new Color(c).multiplyScalar(1.8));
+    const BAUBLE = ['#d8202e', '#f2c230', '#e8e8f0', '#2d5bd8'];
+    const tiers = [[0.46, 0.42, 0.96], [0.36, 0.38, 1.23], [0.25, 0.34, 1.48]];
+    tiers.forEach(([r, h, y0], t) => {
+      put(new CylinderGeometry(0, r, h, 16), trim, 0, y0 + h / 2, TZ, 0, 0, 0, t === 1 ? '#1d6b30' : '#1a5e2b');
+      const n = 7 - t * 2;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + t;
+        put(new SphereGeometry(0.04, 8, 6), trim, Math.cos(a) * r * 0.9, y0 + h * 0.1, TZ + Math.sin(a) * r * 0.9, 0, 0, 0, BAUBLE[(i + t) % 4]);
+        const b = a + Math.PI / n;
+        put(new SphereGeometry(0.022, 6, 4), lamp, Math.cos(b) * r * 0.58, y0 + h * 0.42, TZ + Math.sin(b) * r * 0.58, 0, 0, 0, XMAS[(i + t) % 4]);
+      }
+    });
+    const GOLD = new Color('#ffd34a').multiplyScalar(2.2);
+    put(new OctahedronGeometry(0.1).scale(1, 1.2, 0.45), lamp, 0, 1.9, TZ, 0, 0, 0, GOLD);
+    put(new OctahedronGeometry(0.075).scale(1, 1.2, 0.45), lamp, 0, 1.9, TZ, 0, 0, Math.PI / 4, GOLD);
+    // presents round the tree (wrapping + ribbon + bow)
+    const gifts = [
+      [-0.56, -2.12, 0.36, 0.28, 0.34, '#1f8f3a', '#f5d142'],
+      [0.55, -2.1, 0.3, 0.36, 0.3, '#c8202e', '#f2f2f2'],
+      [0.58, -0.86, 0.34, 0.24, 0.4, '#2d5bd8', '#f5d142'],
+      [-0.58, -0.9, 0.3, 0.3, 0.3, '#f2f2f2', '#c8202e'],
+      [-0.05, -2.24, 0.26, 0.2, 0.26, '#b02cc8', '#f2f2f2'],
+    ];
+    for (const [x, z, w, h, d, col, rib] of gifts) {
+      const y = 0.8 + h / 2;
+      put(rb(w, h, d, 0.012), trim, x, y, z, 0, 0, 0, col);
+      put(box(w + 0.006, h + 0.006, 0.05), trim, x, y, z, 0, 0, 0, rib);
+      put(box(0.05, h + 0.006, d + 0.006), trim, x, y, z, 0, 0, 0, rib);
+      for (const s of [-1, 1]) put(new TorusGeometry(0.04, 0.013, 5, 10), trim, x + s * 0.035, y + h / 2 + 0.03, z, 0, 0, s * 0.5, rib);
+    }
+    // fairy lights along the tray rails and round the roof
+    const fairy = (a, b, n, sag) => {
+      for (let i = 0; i <= n; i++) {
+        const f = i / n;
+        const dip = Math.sin(((f * n) % 3) / 3 * Math.PI) * sag;
+        put(new SphereGeometry(0.026, 6, 4), lamp, a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f - dip, a[2] + (b[2] - a[2]) * f, 0, 0, 0, XMAS[i % 4]);
+      }
+    };
+    for (const sx of [-1, 1]) {
+      fairy([sx * 0.965, 1.02, tz0 + 0.04], [sx * 0.965, 1.02, tz1 - 0.04], 12, 0.035);
+      fairy([sx * 0.8, 1.455, -0.36], [sx * 0.8, 1.455, 0.4], 5, 0);
+    }
+    fairy([0.9, 1.02, -2.515], [-0.9, 1.02, -2.515], 10, 0.03);
+    // rear: tail lamps on the tailgate, a wreath with a bow, bumper, tow bar, plate, exhaust
+    const tails = [];
+    for (const sx of [-1, 1]) {
+      put(rb(0.12, 0.2, 0.04, 0.015), trim, sx * 0.84, 0.88, -2.515, 0, 0, 0, '#2a0508');
+      put(box(0.09, 0.12, 0.02), tail, sx * 0.84, 0.91, -2.535);
+      put(box(0.09, 0.04, 0.02), rev, sx * 0.84, 0.82, -2.535);
+      tails.push([sx * 0.84, 0.91, -2.6]);
+    }
+    put(new TorusGeometry(0.13, 0.045, 8, 20), trim, 0, 0.9, -2.53, 0, 0, 0, '#1a6b2e');
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      put(new SphereGeometry(0.022, 6, 4), trim, Math.cos(a) * 0.13, 0.9 + Math.sin(a) * 0.13, -2.575, 0, 0, 0, '#d8202e');
+    }
+    for (const s of [-1, 1]) put(new TorusGeometry(0.04, 0.014, 5, 10), trim, s * 0.04, 0.78, -2.58, 0, 0, s * 0.5, '#d8202e');
+    put(rb(1.9, 0.14, 0.14, 0.05), trim, 0, 0.34, -2.52, 0, 0, 0, PLASTIC);
+    put(rb(0.08, 0.08, 0.26, 0.02), trim, 0, 0.3, -2.66, 0, 0, 0, STEEL);
+    put(new SphereGeometry(0.04, 10, 6), chrome, 0, 0.36, -2.76);
+    plate(k, 0.55, -2.535, -1, 0.4, 0.09);
+    put(cylZ(0.045, 0.045, 0.18, 12, true), chrome, 0.6, 0.27, -2.52);
+    return { heads, tails, wheel: { spokes: 6, spoke: '#d8dbe6', lip: '#c8202e', caliper: '#1f8f3a' } };
+  },
+
+  // ---- Tung Tung Sahur: a wooden log with a face and a baseball bat, riding a plank cart (it faces BACK: it's watching you) ----
+  tung(k) {
+    const { put, T, trim, lamp, tail, rev } = k;
+    const LOG = '#b87a45';
+    const BARK = '#7a4a26';
+    const END = '#e2b27a';
+    const RING = '#a8703e';
+    const PLANK = '#9c6435';
+    const DARKW = '#5c3518';
+    // the cart: a plank deck, side boards with nails, a log bumper, axles
+    put(rb(1.0, 0.08, 3.3, 0.02), trim, 0, 0.36, 0, 0, 0, 0, PLANK);
+    for (const x of [-0.25, 0, 0.25]) put(box(0.012, 0.01, 3.26), trim, x, 0.402, 0, 0, 0, 0, DARKW);
+    for (const sx of [-1, 1]) {
+      put(rb(0.06, 0.26, 2.9, 0.015), trim, sx * 0.5, 0.53, 0, 0, 0, 0, PLANK);
+      put(box(0.064, 0.008, 2.86), trim, sx * 0.5, 0.53, 0, 0, 0, 0, DARKW);
+      for (let i = 0; i < 6; i++) put(new SphereGeometry(0.012, 5, 4), trim, sx * 0.532, 0.6, -1.25 + i * 0.5, 0, 0, 0, '#3a3d46');
+    }
+    for (const z of [1.47, -1.47]) put(rb(1.06, 0.26, 0.06, 0.015), trim, 0, 0.53, z, 0, 0, 0, PLANK);
+    put(cylX(0.12, 1.12, 14), trim, 0, 0.42, 1.66, 0, 0, 0, BARK);
+    for (const sx of [-1, 1]) put(cylX(0.112, 0.012, 14), trim, sx * 0.562, 0.42, 1.66, 0, 0, 0, END);
+    put(cylX(0.1, 1.1, 14), trim, 0, 0.42, -1.64, 0, 0, 0, BARK);
+    for (const sx of [-1, 1]) put(cylX(0.092, 0.012, 14), trim, sx * 0.552, 0.42, -1.64, 0, 0, 0, END);
+    for (const z of [T.a, -T.b]) put(cylX(0.04, 1.44, 10), trim, 0, T.wheelR, z, 0, 0, 0, DARKW);
+    // lamps: two round headlamps on the front board, small tail lamps on the back one
+    const heads = [];
+    const tails = [];
+    for (const sx of [-1, 1]) {
+      roundLamp(k, sx * 0.3, 0.56, 1.51, 0.07, HEAD, 0, 0, 1, '#3a3d46');
+      heads.push([sx * 0.3, 0.56, 1.58]);
+      put(rb(0.12, 0.08, 0.03, 0.012), trim, sx * 0.34, 0.56, -1.505, 0, 0, 0, '#2a0508');
+      put(box(0.09, 0.05, 0.02), tail, sx * 0.34, 0.565, -1.52);
+      put(box(0.04, 0.03, 0.02), rev, sx * 0.2, 0.565, -1.505);
+      tails.push([sx * 0.34, 0.56, -1.58]);
+    }
+    // the log: bark strips, a cut top with growth rings
+    const cz = -0.15;
+    const top = 1.75;
+    put(new CylinderGeometry(0.34, 0.37, top - 0.4, 22), trim, 0, (top + 0.4) / 2, cz, 0, 0, 0, LOG);
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + 0.2;
+      if (Math.abs(Math.atan2(Math.sin(a + Math.PI / 2), Math.cos(a + Math.PI / 2))) < 0.75) continue; // (keep the face clear)
+      const len = 0.5 + ((i * 37) % 7) / 10;
+      put(box(0.035, len, 0.025), trim, Math.cos(a) * 0.36, 0.5 + len / 2 + ((i * 13) % 5) / 20, cz + Math.sin(a) * 0.36, 0, -a + Math.PI / 2, 0, BARK);
+    }
+    put(new CylinderGeometry(0.335, 0.335, 0.012, 22), trim, 0, top + 0.004, cz, 0, 0, 0, END);
+    for (const r of [0.08, 0.16, 0.24, 0.3]) put(new TorusGeometry(r, 0.008, 4, 22).rotateX(Math.PI / 2), trim, 0, top + 0.011, cz, 0, 0, 0, RING);
+    // the face (on the back, looking at the chase cam): big round eyes, brows, a wide open mouth
+    const fz = cz - 0.36;
+    for (const sx of [-1, 1]) {
+      put(new SphereGeometry(0.095, 14, 10).scale(1, 1.1, 0.45), trim, sx * 0.13, 1.42, fz, 0, 0, 0, '#f4f1ea');
+      put(new SphereGeometry(0.038, 10, 8).scale(1, 1, 0.5), trim, sx * 0.12, 1.41, fz - 0.04, 0, 0, 0, '#0a0a0c');
+      put(rb(0.15, 0.035, 0.03, 0.01), trim, sx * 0.13, 1.57, fz - 0.005, 0, 0, sx * -0.25, DARKW);
+    }
+    put(new SphereGeometry(0.045, 10, 8), trim, 0, 1.3, fz - 0.02, 0, 0, 0, LOG);
+    put(rb(0.3, 0.11, 0.05, 0.03), trim, 0, 1.17, fz + 0.01, 0, 0, 0, '#1a0c06');
+    put(rb(0.18, 0.03, 0.02, 0.01), trim, 0, 1.135, fz - 0.012, 0, 0, 0, '#c0444a');
+    // stick arms: the right one holds a baseball bat up over its shoulder, the left one grips the side board
+    const stick = (pts, r = 0.032) => {
+      for (let i = 0; i < pts.length - 1; i++) put(rod(pts[i], pts[i + 1], r, 7), trim, 0, 0, 0, 0, 0, 0, BARK);
+      const h = pts[pts.length - 1];
+      put(new SphereGeometry(0.05, 8, 6), trim, h[0], h[1], h[2], 0, 0, 0, LOG);
+    };
+    const hand = [-0.5, 1.36, cz - 0.12];
+    stick([[-0.33, 1.25, cz], [-0.54, 1.08, cz - 0.05], hand]);
+    stick([[0.33, 1.25, cz], [0.52, 0.98, cz + 0.05], [0.5, 0.7, cz + 0.2]]);
+    const tip = new Vector3(-0.36, 2.06, cz + 0.28);
+    const h0 = new Vector3(...hand).add(new Vector3(0, -0.08, 0.02));
+    const dir = tip.clone().sub(h0);
+    const L = dir.length();
+    const q = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), dir.normalize());
+    const mid = h0.clone().add(tip).multiplyScalar(0.5);
+    put(new CylinderGeometry(0.07, 0.028, L, 14).applyQuaternion(q), trim, mid.x, mid.y, mid.z, 0, 0, 0, '#e8c48a');
+    put(new CylinderGeometry(0.031, 0.031, 0.16, 10).applyQuaternion(q), trim, h0.x + dir.x * 0.1, h0.y + dir.y * 0.1, h0.z + dir.z * 0.1, 0, 0, 0, '#202024');
+    put(new SphereGeometry(0.042, 10, 8), trim, h0.x, h0.y, h0.z, 0, 0, 0, '#e8c48a');
+    return { heads, tails, wheel: { style: 'disc', spoke: '#a8703e', lip: '#5c3518', caliper: '#1a1b20' } };
   },
 
   // ---- Hornet: an open-wheel buggy with a bubble canopy and two jet pods ----

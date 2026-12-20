@@ -23,6 +23,7 @@ import { wetness } from '../js/core/surface.js';
 import { CARS } from '../js/core/cars.js';
 import { RACES, raceRoute, createRace, stepRace, createRush, nextRushGate, zoneSpots } from '../js/core/races.js';
 import { DEFAULTS } from '../js/ui/settings.js';
+import { PAR } from '../js/core/par.js';
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => a.replace(/^--/, '').split('=')).map(([k, v]) => [k, v ?? true]));
 const V = !!args.verbose;
@@ -133,10 +134,11 @@ function raceBot(S, route, maxT) {
   return { done: R.done, t: R.t, gates: R.next, of: route.gates.length, hits, resets };
 }
 
-const par = {};
+// (start from the saved times, so --write with --car / --race only replaces what it ran)
+const par = JSON.parse(JSON.stringify(PAR));
 for (const race of RACES.filter((r) => raceIds.includes(r.id))) {
   const route = raceRoute(TRACK, race);
-  par[race.id] = {};
+  par[race.id] ||= {};
   const line = [];
   for (const id of carIds) {
     const S = createSim(TRACK, { handling: 'arcade', car: id, wet: roadWet(race) });

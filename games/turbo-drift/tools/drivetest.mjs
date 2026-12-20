@@ -32,6 +32,8 @@ const TARGETS = {
   titan: { t100: [8, 17], top: [125, 155], brake: [22, 38], power: false, simSpin: false, sim: false, flick: 0.6 },
   kitsune: { t100: [4.8, 7], top: [200, 240], brake: [20, 32], power: true, simSpin: true, sim: true },
   riot: { t100: [4.4, 6.5], top: [250, 295], brake: [20, 32], power: true, simSpin: true, sim: true },
+  ute: { t100: [5.5, 8], top: [200, 240], brake: [20, 34], power: true, simSpin: true, sim: true },
+  tung: { t100: [4.8, 7.5], top: [170, 210], brake: [20, 32], power: true, simSpin: true, sim: true },
   hornet: { t100: [2.2, 3.4], top: [380, 450], brake: [20, 32], power: false, simSpin: false, sim: false },
   comet: { t100: [2.5, 4], top: [440, 520], brake: [20, 32], power: false, simSpin: false, sim: false },
 };
