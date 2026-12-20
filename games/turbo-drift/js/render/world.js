@@ -55,8 +55,10 @@ export function createWorld(scene, track, simProps) {
     day: { amb: new Color('#bfcde2').multiplyScalar(1.45), fog: new Color('#b7cadb'), top: new Color('#2f6fd6'), hor: new Color('#b6d0ec'), sun: new Color(1, 0.93, 0.82).multiplyScalar(3), bounce: new Color(0.3, 0.28, 0.25) },
     // Tung Tung Town: a warm sahur dawn (peach haze, violet-to-orange sky, low golden sun)
     tung: { amb: new Color('#e6b896').multiplyScalar(1.15), fog: new Color('#e9a77c'), top: new Color('#4a3a8a'), hor: new Color('#ffb27a'), sun: new Color(1, 0.72, 0.46).multiplyScalar(2.9), bounce: new Color(0.38, 0.24, 0.14) },
+    // Christmas Town: a snowy dusk (blue-violet sky, pink horizon, a low warm sun, light bounced off the snow)
+    xmas: { amb: new Color('#a9b8e6'), fog: new Color('#9aa6cf'), top: new Color('#1a2160'), hor: new Color('#f0a8b4'), sun: new Color(1, 0.8, 0.62).multiplyScalar(1.9), bounce: new Color(0.42, 0.45, 0.55) },
   };
-  let tung = false;
+  let theme = ''; // '' | 'tung' | 'xmas' (a themed mode's town: drawn on top of the day look)
   function fog() {
     // rain thickens the haze a little; by day it's a long, pale haze
     if (day) U.uFog.value.set(Math.min(240, far * 0.3), far);
@@ -72,7 +74,9 @@ export function createWorld(scene, track, simProps) {
     const r = day ? 0 : k; // sunny days are dry: no rain, no wet road, no puddles
     U.uRain.value = r;
     U.uWet.value = day ? 0 : 0.45 + 0.55 * Math.min(1, k * 1.6);
-    rain.setAmount(r, rainCount);
+    // (Christmas Town: the rain streaks turn into slow snowflakes, always falling; no splashes)
+    rain.uniforms.uSnow.value = theme === 'xmas' ? 1 : 0;
+    rain.setAmount(theme === 'xmas' ? 0.7 : r, rainCount);
     splash.setAmount(r, rainCount * 0.25);
     fog();
   }
@@ -85,12 +89,13 @@ export function createWorld(scene, track, simProps) {
     setRain(rainK);
   }
   // neon night ⇄ sunny day
-  function setDay(on, isTung = false) {
-    day = !!on || !!isTung;
-    tung = !!isTung;
-    const L = tung ? LOOK.tung : day ? LOOK.day : LOOK.night;
+  function setDay(on, th = '') {
+    theme = th || '';
+    day = !!on || !!theme;
+    const L = LOOK[theme] || (day ? LOOK.day : LOOK.night);
     U.uDay.value = day ? 1 : 0;
-    U.uTung.value = tung ? 1 : 0;
+    U.uTung.value = theme === 'tung' ? 1 : 0;
+    U.uXmas.value = theme === 'xmas' ? 1 : 0;
     if (day) {
       U.uSunCol.value.copy(L.sun);
       U.uBounce.value.copy(L.bounce);
@@ -101,7 +106,7 @@ export function createWorld(scene, track, simProps) {
     U.uSkyHor.value.copy(L.hor);
     U.uHead.value.w = day ? 0 : 1; // headlights off by day
     // street lamps are off by day, and the holograms only show up at night
-    glow.visible = !day || tung; // (Tung Tung Town keeps its lanterns lit at dawn)
+    glow.visible = !day || !!theme; // (the themed towns keep their lanterns / street lamps lit)
     holo.mesh.visible = !day;
     beams.mesh.visible = beamsOn && !day;
     storm.t = -1;
@@ -166,5 +171,5 @@ export function createWorld(scene, track, simProps) {
     glow.material.uniforms.uScale.value = camera.userData.pxScale || 400;
     steam.uniforms.uScale.value = camera.userData.pxScale || 400;
   }
-  return { U, update, mirrorPass, lightAt, setFar, setRain, setEffects, setDay, get day() { return day; }, get tung() { return tung; }, get fogColor() { return U.uFogCol.value; }, get fogNear() { return U.uFog.value.x; }, get fogFar() { return U.uFog.value.y; }, stats, storm, props, city, sky, glow, rain, splash, beams, holo, steam };
+  return { U, update, mirrorPass, lightAt, setFar, setRain, setEffects, setDay, get day() { return day; }, get theme() { return theme; }, get fogColor() { return U.uFogCol.value; }, get fogNear() { return U.uFog.value.x; }, get fogFar() { return U.uFog.value.y; }, stats, storm, props, city, sky, glow, rain, splash, beams, holo, steam };
 }

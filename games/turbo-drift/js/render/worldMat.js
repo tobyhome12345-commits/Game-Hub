@@ -60,6 +60,7 @@ export function sharedUniforms() {
     // ---- sunny day ----
     uDay: { value: 0 }, // 0 = neon night, 1 = sunny day
     uTung: { value: 0 }, // 1 = Tung Tung Town (on top of uDay): wooden city, plank roads, dawn light
+    uXmas: { value: 0 }, // 1 = Christmas Town (on top of uDay): snow, festive paint, twinkling lights at dusk
     uSunDir: { value: SUN_DIR.clone() },
     uSunCol: { value: new Color(1, 0.93, 0.82).multiplyScalar(3) },
     uBounce: { value: new Color(0.3, 0.28, 0.25) }, // sunlight bounced up off the street
@@ -151,6 +152,7 @@ uniform float uClip;
 uniform float uMirror;
 uniform float uDay;
 uniform float uTung;
+uniform float uXmas;
 uniform vec3 uSunDir;
 uniform vec3 uSunCol;
 uniform vec3 uBounce;
@@ -248,6 +250,19 @@ vec3 tungCol(vec3 c, int st){
   if (st == 18) return vec3(.42, .27, .13); // bronze + oiled wood
   if (st == 10) return mix(c, vec3(1., .55, .2), .65); // lanterns: warm amber
   return c;
+}
+// Christmas Town: festive paint (brick red, pine green, cream, gingerbread),
+// snowy roofs + pavements, red / green / gold lights, candy-stripe awnings
+vec3 xmasCol(vec3 c, int st){
+  float l = dot(c, vec3(.2126, .7152, .0722));
+  float h = fract(c.r * 13.1 + c.g * 7.7 + c.b * 3.3);
+  bool wall = st == 0 || st == 2 || st == 3 || st == 5;
+  if (wall) return (h < .3 ? vec3(.46, .1, .08) : h < .5 ? vec3(.1, .26, .15) : h < .8 ? vec3(.74, .68, .56) : vec3(.48, .28, .15)) * (.8 + .4 * clamp(l * 2., 0., 1.));
+  if (st == 6 || st == 7 || st == 15) return vec3(.86, .89, .96); // snow
+  if (st == 16) return h < .5 ? vec3(.8, .1, .1) : vec3(.1, .45, .2);
+  if (st == 17) return vec3(.07, .26, .13); // pine
+  if (st == 10) return h < .33 ? vec3(1., .14, .1) : h < .66 ? vec3(.2, 1., .35) : vec3(1., .78, .3);
+  return dayCol(c, st);
 }
 // wooden planks: boards along u (w m wide, about 3.2 m long, staggered)
 // → .x = shade (grain + board-to-board tone), .y = gap (0..1)
@@ -393,7 +408,8 @@ void main(){
   vec3 vin = vec3(dot(-V, Tw), -V.y, dot(V, N));
   bool D = uDay > .5;
   bool TT = uTung > .5;
-  vec3 vc = TT ? tungCol(vCol.rgb, st) : D ? dayCol(vCol.rgb, st) : vCol.rgb;
+  bool XM = uXmas > .5;
+  vec3 vc = TT ? tungCol(vCol.rgb, st) : XM ? xmasCol(vCol.rgb, st) : D ? dayCol(vCol.rgb, st) : vCol.rgb;
   vec3 alb = vc;
   vec3 emis = vec3(0.);
   float glassK = 0.;   // sky / city reflection on glass
@@ -571,6 +587,11 @@ void main(){
       vec2 pk = planks(vW.xz, .6, fwidth(vW.xz));
       alb = vec3(.3, .17, .08) * pk.x * (1. - pk.y * .75) * (.85 + .3 * n2);
     }
+    if (XM) {
+      // packed snow, greyer slushy tracks where the traffic runs
+      float slush = smoothstep(.42, .62, fbm(vW.xz * vec2(.08, .35))) * .6 + smoothstep(.5, .7, fbm(vW.xz * vec2(.35, .08))) * .6;
+      alb = mix(vec3(.66, .69, .77), vec3(.33, .34, .39), min(slush, 1.)) * (.9 + .15 * n1);
+    }
     pud = puddleAt(vW.xz);
     rough = .3 + .16 * n2 - .08 * patch2;
     wetK = .75 + .25 * pud;
@@ -583,6 +604,7 @@ void main(){
     float worn = .65 + .35 * noise(vW.xz * 3.);
     if (m < .02) discard;
     alb = vc * .75 * worn * m;
+    if (XM) alb = mix(vec3(.66, .69, .77), alb, .45); // half-buried in snow
     pud = puddleAt(vW.xz);
     rough = .4;
     wetK = .7;
@@ -591,7 +613,8 @@ void main(){
     float fl = 1.;
     if (pat == 1) fl = step(.18, h21(vec2(floor(uTime * 9.), seed * 99.))) * .8 + .2;
     if (pat == 2) fl = .55 + .45 * sin(uTime * 3. + seed * 40.);
-    emis = vc * em * fl * (TT ? .32 : D ? .04 : 1.);
+    if (XM) fl *= .55 + .45 * sin(uTime * 2.6 + vW.x * 2.1 + vW.z * 1.7 + vW.y * 3.); // fairy lights twinkle
+    emis = vc * em * fl * (TT ? .32 : XM ? .8 : D ? .04 : 1.);
     alb = D ? mix(vec3(dot(vc, vec3(.3, .55, .15))), vc, .35) * .45 : vc * .1; // by day: a muted painted trim
   } else if (st == 11) {
     // ---- sign / billboard from the atlas (uv = atlas uv) ----
@@ -624,11 +647,12 @@ void main(){
     if (D && pat == 3) emis *= .5;
     else if (D) {
       alb = clamp(t.rgb * vc, 0., 1.) * .7 + .03;
-      emis *= .06;
+      emis *= XM ? .4 : .06; // (Christmas Town: lit signs at dusk)
     }
   } else if (st == 12) {
     // ---- grass ----
     alb = vec3(.05, .11, .06) * (.6 + .6 * fbm(vW.xz * .4)) * (.8 + .4 * noise(vW.xz * 6.)) * (D ? 1.25 : 1.);
+    if (XM) alb = vec3(.86, .89, .96) * (.9 + .1 * noise(vW.xz * 3.)); // snow fields
     rough = .85;
     wetK = .25;
   } else if (st == 13) {
@@ -667,6 +691,8 @@ void main(){
     alb = vc * (.86 + .14 * noise(vec2(atan(vW.x, vW.z) * 3., vW.y * 9.)) + .08 * sin(vW.y * 31. + noise(vW.xz * 4.) * 4.));
   }
 
+  // Christmas Town: snow settles on everything that faces up
+  if (XM && st != 8 && st != 9 && st != 10 && st != 11 && st != 13) alb = mix(alb, vec3(.88, .91, .98), smoothstep(.72, .9, N.y));
   // Tung Tung Town: walls are clad in horizontal boards
   if (TT && (st == 0 || st == 5 || st == 14 || ((st == 2 || st == 3) && glassK < .05))) {
     vec2 q = vec2(uv.x, uv.y) ;

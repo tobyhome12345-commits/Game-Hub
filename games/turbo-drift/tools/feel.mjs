@@ -39,7 +39,7 @@ const args = Object.fromEntries(
 const only = args.only ? String(args.only).split(',') : null;
 const HS = args.handling === 'both' || !args.handling ? Object.keys(HANDLING) : String(args.handling).split(',');
 const V = !!args.verbose;
-const WOOD = !!args.wood; // --wood = Tung Tung Town's plank road (judged like the wet road)
+const WOOD = args.wood ? 'wood' : args.snow ? 'snow' : ''; // --wood / --snow = a themed road (judged like the wet road)
 const WET = args.wet || WOOD ? 1 : 0;
 const CAR_IDS = !args.car ? ['aurora'] : args.car === 'all' ? Object.keys(CARS) : String(args.car).split(',');
 let CAR = 'aurora';
@@ -120,7 +120,7 @@ const MOVES = {
 
 function run(handling, name, v, dir, trace) {
   const m = MOVES[name];
-  const S = createSim(makeTrack([], [], { spawn: { x: 0, z: 0, h: 0 } }), { handling, car: CAR, wet: WOOD ? 0 : WET, wood: WOOD });
+  const S = createSim(makeTrack([], [], { spawn: { x: 0, z: 0, h: 0 } }), { handling, car: CAR, wet: WOOD ? 0 : WET, road: WOOD });
   const c = S.car;
   placeCar(c, 0, 0, 0);
   c.vz = c.speed = c.u = v;

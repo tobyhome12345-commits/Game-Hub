@@ -10,7 +10,7 @@ import { Mesh, SphereGeometry, ShaderMaterial, BackSide } from 'three';
 
 export function makeSky(U) {
   const m = new ShaderMaterial({
-    uniforms: { uSkyK: U.uSkyK, uTime: U.uTime, uFlash: U.uFlash, uTop: U.uSkyTop, uHor: U.uSkyHor, uFogCol: U.uFogCol, uRain: U.uRain, uDay: U.uDay, uTung: U.uTung, uSunDir: U.uSunDir },
+    uniforms: { uSkyK: U.uSkyK, uTime: U.uTime, uFlash: U.uFlash, uTop: U.uSkyTop, uHor: U.uSkyHor, uFogCol: U.uFogCol, uRain: U.uRain, uDay: U.uDay, uTung: U.uTung, uXmas: U.uXmas, uSunDir: U.uSunDir },
     vertexShader: /* glsl */ `
       varying vec3 vD;
       void main(){
@@ -28,6 +28,7 @@ export function makeSky(U) {
       uniform float uSkyK;
       uniform float uDay;
       uniform float uTung;
+      uniform float uXmas;
       uniform vec3 uSunDir;
       varying vec3 vD;
       float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -51,6 +52,9 @@ export function makeSky(U) {
         // the sun itself (dimmed when a cloud passes)
         col += mix(vec3(1., .96, .9), vec3(1., .62, .3), uTung) * smoothstep(.99955, .9999, sd) * 40. * (1. - cl * .85);
         col += vec3(1., .5, .25) * pow(sd, 4.) * .25 * uTung; // a big orange glow round the dawn sun
+        // Christmas dusk: heavy snow clouds, stars peeking through the gaps
+        col = mix(col, mix(cc * .45, col, .5), uXmas * .5);
+        col += step(.9988, h21(floor(d.xz / max(y, .05) * 260.))) * smoothstep(.2, .5, y) * (1. - cl) * .9 * uXmas;
         // haze at the horizon (= the fog colour, so the city melts into it)
         return mix(col, uFogCol, smoothstep(.12, -.02, y));
       }

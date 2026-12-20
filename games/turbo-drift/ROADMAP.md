@@ -113,3 +113,8 @@ A neon night-city drifting game. The driving and drifting come first; the map an
 - TM3: Every tree is a Tung Tung Tung Sahur with a bat, facing the road.
 - TM4: Slick polished-plank handling, plank knocks, TUNG combo calls, Tung district names.
 
+## Done (Christmas Mode)
+- CM1: Themed modes share one setup (`THEMES`): a Christmas Mode switch next to Tung Tung Mode puts the Jingle Ute in Christmas Town (the Ute left the normal garage).
+- CM2: Christmas Town look: snowy roads with slush tracks, festive houses, snow on every ledge, twinkling red / green / gold lights, falling snow, a snowy dusk.
+- CM3: Every tree is a decorated Christmas tree; slippery packed-snow handling, sleigh bells, HO HO HO combo calls, snowy district names.
+

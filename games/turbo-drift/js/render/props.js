@@ -9,7 +9,7 @@
 //  headlights and fog work on them too.
 // =============================================================
 
-import { InstancedMesh, InstancedBufferAttribute, Matrix4, Quaternion, Vector3, Color, IcosahedronGeometry, CircleGeometry, ConeGeometry, CylinderGeometry, DynamicDrawUsage, Points, BufferGeometry, BufferAttribute, ShaderMaterial, AdditiveBlending } from 'three';
+import { InstancedMesh, InstancedBufferAttribute, Matrix4, Quaternion, Vector3, Color, IcosahedronGeometry, CircleGeometry, OctahedronGeometry, ConeGeometry, CylinderGeometry, DynamicDrawUsage, Points, BufferGeometry, BufferAttribute, ShaderMaterial, AdditiveBlending } from 'three';
 import { makeBuilder, O, ST } from './geo.js';
 import { worldMaterial } from './worldMat.js';
 import { heightAt, blocked } from '../core/track.js';
@@ -85,6 +85,39 @@ function tungFigure(v) {
     limb(g, [sx * 0.16, 1.62, 0], [sx * 0.17, 0.08, 0.02], 0.065, 0.06, bark);
     boxP(g, sx * 0.17, 0, 0.05, 0.08, 0.13, 0.1, dark);
   }
+  return g.geometry();
+}
+// a Christmas tree: trunk, 4 snowy-tipped tiers, glowing baubles (v 0 red + gold, v 1 blue + silver) and a star
+function xmasTree(v) {
+  const g = makeBuilder(1024);
+  const F = ST.figure;
+  boxP(g, 0, 0, 0, 0.14, 0.14, 1.7, O(F, '#5a3a22'));
+  const tiers = [[1.75, 1.5, 3.0], [1.4, 2.4, 3.8], [1.05, 3.25, 4.6], [0.68, 4.1, 5.3]];
+  const pine = O(F, '#1d5a32');
+  const snow = O(F, '#e8eef8');
+  for (const [r, y0, y1] of tiers) {
+    const cone = new ConeGeometry(r, y1 - y0, 10, 3, true);
+    cone.translate(0, (y0 + y1) / 2, 0);
+    // snow on the tips of each tier's lower edge, pine green above
+    g.addGeometry(cone, null, null, (i, p) => ((p[1] - y0) / (y1 - y0) < 0.05 ? snow : pine));
+    g.disc(0, 0, r, y0, O(F, '#123a20'), 10);
+  }
+  const cols = v ? ['#3a7bff', '#e8eef8', '#7ad7ff'] : ['#ff2a2a', '#ffcc3a', '#ff2a2a'];
+  const ball = new OctahedronGeometry(0.15, 0);
+  let k = 0;
+  for (const [r, y0, y1] of tiers) {
+    const n = Math.round(r * 3);
+    for (let j = 0; j < n; j++, k++) {
+      const a = (j / n) * Math.PI * 2 + k * 0.9;
+      const t = 0.25 + ((k * 0.37) % 0.5);
+      const rr = r * (1 - t) + 0.05;
+      const y = y0 + t * (y1 - y0);
+      g.addGeometry(ball, O(ST.neon, cols[k % 3], { em: 2.2 }), (p, nn) => [[Math.sin(a) * rr + p[0], y + p[1], Math.cos(a) * rr + p[2]], nn]);
+    }
+  }
+  // the star on top
+  const star = new OctahedronGeometry(0.3, 0);
+  g.addGeometry(star, O(ST.neon, '#ffd23f', { em: 5 }), (p, nn) => [[p[0] * 0.5, 5.5 + p[1] * 1.1, p[2] * 1.1], nn]);
   return g.geometry();
 }
 function models() {
@@ -174,6 +207,8 @@ function models() {
   // and a bat (variant 0 bat in the right hand, 1 in the left + a surprised face). Below car height (≤ 1.45 m
   // local, the smallest scale) everything stays inside the tree's hitbox (r 0.33 local), like the trunk did.
   for (const v of [0, 1]) M['tung' + v] = tungFigure(v);
+  // Christmas Town: every tree is a decorated Christmas tree (same hitbox rule: only the trunk below 1.45 m)
+  for (const v of [0, 1]) M['xmas' + v] = xmasTree(v);
   // parked car: body, cabin, glass, lights, wheels (tinted per instance)
   g = makeBuilder(512);
   boxP(g, 0, 0.28, 0, 0.92, 2.2, 0.92, O(ST.metal, '#ffffff'));
@@ -245,7 +280,8 @@ export function createProps(track, simProps, U) {
   const scl = new Vector3(1, 1, 1);
   const tmpC = new Color();
   const slot = new Map(); // sim prop → [mesh, index]
-  let tung = false; // Tung Tung Town look (setTung)
+  let theme = ''; // a themed town's trees: '' | 'tung' | 'xmas' (setTheme)
+  let tung = false; // (Tung Tung Tung Sahurs face the road)
   // a Tung Tung Tung Sahur faces the road (down off the kerb) or else the most open way, give or take a little
   function faceOf(it) {
     if (it.face != null) return it.face;
@@ -294,7 +330,7 @@ export function createProps(track, simProps, U) {
     ap.array[i * 4] = lit;
     ap.array[i * 4 + 1] = ((it.x * 13.1 + it.z * 7.7) % 1 + 1) % 1;
     if (mesh.instanceColor) {
-      if (it.color && !(tung && it.kind.startsWith('tree'))) tmpC.copy(it.color);
+      if (it.color && !(theme && it.kind.startsWith('tree'))) tmpC.copy(it.color);
       else if (it.kind === 'vend') tmpC.set(VEND[(p?.src.hue || 0) % 6]);
       else tmpC.setRGB(1, 1, 1);
       mesh.setColorAt(i, tmpC);
@@ -382,14 +418,17 @@ export function createProps(track, simProps, U) {
     timer = 0;
   }
   // Tung Tung Town: the trees turn into Tung Tung Tung Sahurs (same instances, hitboxes + shadows; untinted)
-  for (const v of [0, 1]) geos['tung' + v].setAttribute('aProp', meshes['tree' + v].geometry.attributes.aProp);
-  function setTung(on) {
-    if (tung === !!on) return;
-    tung = !!on;
-    for (const v of [0, 1]) meshes['tree' + v].geometry = geos[(tung ? 'tung' : 'tree') + v];
+  // (Christmas Town: they turn into decorated Christmas trees instead)
+  for (const v of [0, 1]) for (const th of ['tung', 'xmas']) geos[th + v].setAttribute('aProp', meshes['tree' + v].geometry.attributes.aProp);
+  function setTheme(th = '') {
+    th ||= '';
+    if (theme === th) return;
+    theme = th;
+    tung = th === 'tung';
+    for (const v of [0, 1]) meshes['tree' + v].geometry = geos[(th || 'tree') + v];
     force();
   }
-  return { meshes: group, byKind: meshes, update, force, setTung, get tung() { return tung; } };
+  return { meshes: group, byKind: meshes, update, force, setTheme, get theme() { return theme; } };
 }
 
 // ---------- far-away lamp heads: soft glowing dots (one draw call) ----------

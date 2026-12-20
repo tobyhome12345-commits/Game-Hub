@@ -81,16 +81,37 @@ const ladder = store.get('ladder', null) || {};
 const CAR_RIVAL = Object.fromEntries(RIVALS.map((r) => [r.car, r]));
 const carLocked = (id) => !TEST && !!CAR_RIVAL[id] && !ladder[CAR_RIVAL[id].id]?.won;
 const ladderOpen = (i) => rivalOpen(ladder, i) || !!ladder[RIVALS[i].id]?.won;
-// Tung Tung Mode (the switch on the main menu): the Tung Tung Sahur cart in Tung Tung Town (a wooden city with
-// plank roads at a sahur dawn). Neither exists outside it: the cart isn't in the normal garage and the town
-// isn't a normal time of day. Races + battles stay in the normal city (their par times + rivals are for it).
-const TUNG_CAR = 'tung';
-const TUNG_MODES = new Set(['free', 'score', 'rush', 'zones']);
-let tungOn = !!store.get('tungMode', false);
-const isTung = () => tungOn;
+// Themed modes (switches on the main menu): each is ITS car in ITS town. Neither exists outside it: the car isn't
+// in the normal garage and the town isn't a normal time of day. Races + battles stay in the normal city (their
+// par times + rivals are for it). Only one theme at a time.
+//  • tung: the Tung Tung Sahur cart in Tung Tung Town (a wooden city, plank roads, sahur dawn)
+//  • xmas: the Jingle Ute in Christmas Town (snow, festive houses, twinkling lights, Christmas trees, snowy dusk)
+const THEMES = {
+  tung: {
+    car: 'tung', road: 'wood', prefix: 'TUNG ', horn: 'tung', btn: 'tung-mode',
+    tagline: 'TUNG TUNG TOWN · WOODEN ROADS · SAHUR DAWN', cruise: 'Cruise Tung Tung Town · chain drifts for TUNGs',
+    roadText: '🪵 Wooden plank road (Tung Tung Town): polished boards, slick grip, long slides — tung tung tung!',
+    hello: '🪵 TUNG TUNG TUNG SAHUR! Welcome to Tung Tung Town', always: '🪵 Tung Tung Town is always sahur dawn',
+    calls: { 2: 'TUNG!', 3: 'TUNG TUNG!', 4: 'TUNG TUNG TUNG!', 5: 'TUNG TUNG TUNG SAHUR!' }, more: 'SAHUR', trans: 'TUNG-SITION!', close: 'BONK CLOSE!',
+    sky: ['#ffc8a0', '#8a6040', '#ffc08a'], exposure: 0.92,
+  },
+  xmas: {
+    car: 'ute', road: 'snow', prefix: 'SNOWY ', horn: 'jingle', btn: 'xmas-mode',
+    tagline: 'CHRISTMAS TOWN · SNOWY ROADS · CHRISTMAS EVE', cruise: 'Cruise Christmas Town · chain drifts for HO HO HOs',
+    roadText: '❄ Packed snow (Christmas Town): very slippery — brake early, and the drifts last forever',
+    hello: '🎄 HO HO HO! Welcome to Christmas Town', always: '🎄 Christmas Town is always Christmas Eve',
+    calls: { 2: 'HO!', 3: 'HO HO!', 4: 'HO HO HO!', 5: 'MERRY DRIFTMAS!' }, more: 'JINGLE', trans: 'SLEIGH-SITION!', close: 'NICE LIST!',
+    sky: ['#b8c8f0', '#c8d0e8', '#ffd0a8'], exposure: 0.9,
+  },
+};
+const THEME_MODES = new Set(['free', 'score', 'rush', 'zones']);
+const THEME_CARS = new Set(Object.values(THEMES).map((t) => t.car));
+let theme = store.get('theme', null) ?? (store.get('tungMode', false) ? 'tung' : ''); // (old saves: the Tung switch)
+if (!THEMES[theme]) theme = '';
+const TH = () => THEMES[theme] || null;
 let normalCar = store.get('car', DEFAULT_CAR);
-if (!CARS[normalCar] || carLocked(normalCar) || normalCar === TUNG_CAR) normalCar = DEFAULT_CAR;
-let carId = tungOn ? TUNG_CAR : normalCar; // the vehicle (garage)
+if (!CARS[normalCar] || carLocked(normalCar) || THEME_CARS.has(normalCar)) normalCar = DEFAULT_CAR;
+let carId = theme ? THEMES[theme].car : normalCar; // the vehicle (garage)
 const tunes = store.get('tunes', {}) || {}; // garage tuning per car: { carId: { lock: 2, rear: -1, … } } (tune.js)
 const tuneOf = (id) => tunes[id] || {};
 function saveSettings() {
@@ -138,29 +159,29 @@ function pixelRatio() {
 const SHADOW_R = { 0: 0, 1024: 110, 2048: 170, 4096: 240 };
 let dayEnv = null;
 let roadShown = -1; // the road wetness the HUD + garage show
-const isDay = () => tungOn || settings.time === 'day'; // (Tung Tung Town is lit like the day: sun + shadows, dry)
+const isDay = () => !!theme || settings.time === 'day'; // (the themed towns are lit like the day: sun + shadows, no rain / mirror)
 function applyGraphics() {
   renderer.setPixelRatio(pixelRatio());
   resize();
   const day = isDay();
   world.setFar(settings.far);
-  world.setDay(day, tungOn);
-  world.props.setTung(tungOn);
-  audio?.setTung(tungOn);
-  hud?.setTung(tungOn);
+  world.setDay(day, theme);
+  world.props.setTheme(theme);
+  audio?.setTheme(theme);
+  hud?.setTheme(TH()?.prefix);
   world.setEffects({ drops: settings.drops, beams: settings.beams, steam: settings.particles !== 'low' });
   world.setRain(settings.rain);
   world.storm.on = !day && settings.lightning && settings.rain > 0;
-  sim.wood = tungOn; // Tung Tung Town's polished plank roads (surface.js ROAD.wood)
+  sim.road = TH()?.road || ''; // a themed town's road: plank (wood) / snow (surface.js ROAD)
   // the road under the tyres: soaked on a rainy night, damp with the rain off, dry in the sun
   // (only time of day + rain decide it, never the graphics quality)
   const wet = wetness(day, settings.rain);
-  const roadKey = tungOn ? 99 : wet;
+  const roadKey = theme ? theme : wet;
   if (roadKey !== roadShown) {
     const first = roadShown < 0; // (the first time, the garage isn't built yet: it draws itself a little later)
     roadShown = roadKey;
     sim.wet = wet;
-    hud.setRoad(wet, tungOn);
+    hud.setRoad(wet, sim.road);
     if (!first) renderGarage();
   }
   audio?.setRain(day ? 0 : settings.rain, !day);
@@ -176,12 +197,13 @@ function applyGraphics() {
   // night: Neutral keeps neon saturated. Day: ACES = a sunny, contrasty film curve
   // (Neutral's toe would turn sunny-day shade into navy blue)
   renderer.toneMapping = day ? ACESFilmicToneMapping : NeutralToneMapping;
-  renderer.toneMappingExposure = tungOn ? 0.92 : day ? 0.86 : 1;
+  renderer.toneMappingExposure = TH()?.exposure ?? (day ? 0.86 : 1);
   scene.fog.color.copy(world.fogColor);
   if (day) {
-    hemi.color.set(tungOn ? '#ffc8a0' : '#b8d0f0');
-    hemi.groundColor.set(tungOn ? '#8a6040' : '#8a857a');
-    moon.color.set(tungOn ? '#ffc08a' : '#fff1dc');
+    const sk = TH()?.sky || ['#b8d0f0', '#8a857a', '#fff1dc'];
+    hemi.color.set(sk[0]);
+    hemi.groundColor.set(sk[1]);
+    moon.color.set(sk[2]);
     moon.position.copy(SUN_DIR);
     for (const L of lampLights) L.intensity = 0;
   } else {
@@ -190,9 +212,10 @@ function applyGraphics() {
     moon.color.set('#d8dcff');
     moon.position.set(-0.4, 1, -0.6);
   }
-  $('tagline').textContent = tungOn ? 'TUNG TUNG TOWN · WOODEN ROADS · SAHUR DAWN' : `NEON BAY · 34 DISTRICTS · ${day ? 'SUNNY DAY' : 'NIGHT RAIN'}`;
+  $('tagline').textContent = TH() ? TH().tagline : `NEON BAY · 34 DISTRICTS · ${day ? 'SUNNY DAY' : 'NIGHT RAIN'}`;
   document.body.classList.toggle('day', day);
-  document.body.classList.toggle('tung', tungOn);
+  document.body.classList.toggle('tung', theme === 'tung');
+  document.body.classList.toggle('xmas', theme === 'xmas');
   renderTimes();
   // the car + particles use three's fog: keep it matched to the city's
   scene.fog.near = world.fogNear;
@@ -253,9 +276,10 @@ async function setupPost() {
 function tunePost() {
   const day = isDay();
   if (bloomPass) {
-    bloomPass.strength = day ? 0.35 : 0.6;
-    bloomPass.radius = day ? 0.4 : 0.5;
-    bloomPass.threshold = day ? 1.5 : 0.82;
+    const xm = theme === 'xmas'; // (Christmas Town's fairy lights glow at dusk)
+    bloomPass.strength = xm ? 0.55 : day ? 0.35 : 0.6;
+    bloomPass.radius = xm ? 0.5 : day ? 0.4 : 0.5;
+    bloomPass.threshold = xm ? 1.05 : day ? 1.5 : 0.82;
   }
   if (lensPass) {
     lensPass.uniforms.uAmount.value = day ? 0.6 : 1;
@@ -489,14 +513,13 @@ function renderTimes() {
   const tb = $('time-btn');
   if (tb) {
     tb.textContent = isDay() ? '🌙 Switch to neon night' : '☀️ Switch to sunny day';
-    tb.hidden = tungOn; // (Tung Tung Town is always sahur dawn)
+    tb.hidden = !!theme; // (a themed town has its own fixed time)
   }
-  const tm = $('tung-mode');
-  if (tm) tm.classList.toggle('on', tungOn);
+  for (const [id, t] of Object.entries(THEMES)) $(t.btn)?.classList.toggle('on', theme === id);
 }
 function toggleTime(fromKey = false) {
-  if (tungOn) {
-    toast('🪵 Tung Tung Town is always sahur dawn', 1.6);
+  if (theme) {
+    toast(TH().always, 1.6);
     return;
   }
   if (game.race && game.state === 'drive') {
@@ -550,7 +573,7 @@ function renderGarage() {
   const box = $('cars');
   box.innerHTML = '';
   for (const v of CAR_LIST) {
-    if ((v.id === TUNG_CAR) !== tungOn) continue; // (the Tung Tung Sahur only lives in Tung Tung Mode, and only it does)
+    if (theme ? v.id !== TH().car : THEME_CARS.has(v.id)) continue; // (a themed mode's car lives only there, and is the only one there)
     const b = document.createElement('button');
     b.type = 'button';
     const lock = carLocked(v.id);
@@ -569,9 +592,9 @@ function renderGarage() {
   $('car-drive').textContent = v.drive;
   $('car-blurb').textContent = v.blurb;
   $('showcase-car').textContent = v.name.toUpperCase();
-  const m = measureCar(carId, tungOn ? ROAD.wood : sim.wet, tuneOf(carId));
+  const m = measureCar(carId, theme ? ROAD[TH().road] : sim.wet, tuneOf(carId));
   const rd = $('car-road');
-  rd.textContent = tungOn ? '🪵 Wooden plank road (Tung Tung Town): polished boards, slick grip, long slides — tung tung tung!' : sim.wet > 0 ? `💧 Wet road (rainy neon night${settings.rain ? '' : ', rain off'}): less grip, longer stops, puddles tug at the tyres` : '☀ Dry road (sunny day): full grip';
+  rd.textContent = theme ? TH().roadText : sim.wet > 0 ? `💧 Wet road (rainy neon night${settings.rain ? '' : ', rain off'}): less grip, longer stops, puddles tug at the tyres` : '☀ Dry road (sunny day): full grip';
   rd.classList.toggle('wet', sim.wet > 0);
   const T = car.T;
   const kmh = settings.units === 'mph' ? 0.621371 : 1;
@@ -640,7 +663,7 @@ $('tune-presets').addEventListener('click', (e) => {
   if (b) setTune(TUNE_PRESETS[b.dataset.pre].picks);
 });
 function chooseCar(id) {
-  if (!CARS[id] || id === carId || carLocked(id) || tungOn || id === TUNG_CAR) return;
+  if (!CARS[id] || id === carId || carLocked(id) || theme || THEME_CARS.has(id)) return;
   normalCar = id;
   store.set('car', id);
   swapCar(id);
@@ -662,27 +685,28 @@ function swapCar(id) {
 renderGarage();
 
 // the Tung Tung Mode switch (main menu): swaps in the Tung cart + Tung Tung Town, and back to your own car
-function setTungMode(on) {
-  if (tungOn === !!on) return;
-  tungOn = !!on;
-  store.set('tungMode', tungOn);
-  if (tungOn && !TUNG_MODES.has(game.mode)) game.mode = 'free';
-  const id = tungOn ? TUNG_CAR : normalCar;
+function setTheme(th) {
+  th = THEMES[th] ? th : '';
+  if (theme === th) return;
+  theme = th;
+  store.set('theme', theme);
+  if (theme && !THEME_MODES.has(game.mode)) game.mode = 'free';
+  const id = theme ? TH().car : normalCar;
   if (id !== carId) swapCar(id);
   applyGraphics();
   renderGarage();
   renderModes();
   modeLabel();
-  if (tungOn) audio.sfx.horn('tung');
-  toast(tungOn ? '🪵 TUNG TUNG TUNG SAHUR! Welcome to Tung Tung Town' : '🌃 Back to Neon Bay', 2);
+  if (theme) audio.sfx.horn(TH().horn);
+  toast(theme ? TH().hello : '🌃 Back to Neon Bay', 2);
 }
-$('tung-mode').addEventListener('click', () => setTungMode(!tungOn));
+for (const [id, t] of Object.entries(THEMES)) $(t.btn).addEventListener('click', () => setTheme(theme === id ? '' : id));
 
 function renderModes() {
   const box = $('modes');
   box.innerHTML = '';
   for (const m of MODE_LIST) {
-    if (tungOn && !TUNG_MODES.has(m.id)) continue; // (races + battles are set in the normal city)
+    if (theme && !THEME_MODES.has(m.id)) continue; // (races + battles are set in the normal city)
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'mode' + (m.id === game.mode ? ' on' : '');
@@ -696,7 +720,7 @@ function renderModes() {
   }
   const m = MODES[game.mode];
   const isRace = m.kind === 'race';
-  $('time-box').hidden = isRace || tungOn; // a race picks its own road (wet night / dry day); Tung Tung Town is always dawn
+  $('time-box').hidden = isRace || !!theme; // a race picks its own road (wet night / dry day); a themed town has its own time
   const rb = $('races');
   rb.hidden = !isRace && m.kind !== 'battle';
   if (m.kind === 'battle') {
@@ -900,7 +924,7 @@ function startDrive() {
   game.timeLeft = m.time;
   game.flash = 0;
   modeLabel();
-  hud.el.objText.textContent = m.time ? 'Bank as many drift points as you can before time runs out' : (tungOn ? 'Cruise Tung Tung Town · chain drifts for TUNGs' : 'Cruise Neon Bay · chain drifts for points');
+  hud.el.objText.textContent = m.time ? 'Bank as many drift points as you can before time runs out' : (TH()?.cruise || 'Cruise Neon Bay · chain drifts for points');
   hud.el.bestLabel.textContent = m.bestLabel.toUpperCase();
   hud.el.best.textContent = bests[m.id] ? fmtPts(bests[m.id]) : '—';
   $('total-label').textContent = race ? 'DRIFT BONUS' : m.kind === 'rush' ? 'CHECKPOINTS' : m.kind === 'battle' ? 'JUDGES' : 'SCORE';
@@ -1242,8 +1266,6 @@ function handleZones() {
   Zs.events.length = 0;
 }
 
-// Tung Tung Mode's combo calls (×2 … ×5)
-const TUNG_CALLS = { 2: 'TUNG!', 3: 'TUNG TUNG!', 4: 'TUNG TUNG TUNG!', 5: 'TUNG TUNG TUNG SAHUR!' };
 // drift events → pop-ups (sound comes later)
 function handleDrift() {
   for (const e of D.events) {
@@ -1266,13 +1288,13 @@ function handleDrift() {
       game.flashKind = 'failed';
       game.flashPts = e.pts;
     } else if (e.type === 'link') {
-      hud.popup(tungOn ? (TUNG_CALLS[e.mult] || `SAHUR ×${e.mult}!`) : `COMBO ×${e.mult}`, '#ffd23f');
+      hud.popup(theme ? TH().calls[e.mult] || `${TH().more} ×${e.mult}!` : `COMBO ×${e.mult}`, '#ffd23f'); // (themed combo calls)
       audio.sfx.link(e.mult);
     } else if (e.type === 'transition') {
-      hud.popup(tungOn ? 'TUNG-SITION!' : 'TRANSITION!', '#a35bff');
+      hud.popup(TH()?.trans || 'TRANSITION!', '#a35bff');
       audio.sfx.transition();
     } else if (e.type === 'close') {
-      hud.popup(tungOn ? 'BONK CLOSE!' : 'CLOSE!', '#3dff9a');
+      hud.popup(TH()?.close || 'CLOSE!', '#3dff9a');
       audio.sfx.close();
     }
     else if (e.type === 'long') hud.popup('LONG DRIFT!', '#ff8a2b');
@@ -1546,8 +1568,8 @@ if (TEST) {
     game,
     start: () => startDrive(),
     vehicle: (id) => chooseCar(id),
-    tung: (on = true) => setTungMode(on), // Tung Tung Mode on / off
-    get tungOn() { return tungOn; },
+    theme: (th = '') => setTheme(th), // a themed mode: 'tung' / 'xmas' / '' (off)
+    get themeOn() { return theme; },
     get studio() {
       return studio;
     },

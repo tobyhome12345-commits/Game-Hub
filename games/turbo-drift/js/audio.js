@@ -20,7 +20,7 @@ export function createAudio() {
   let ctx = null;
   let master = null;
   let on = true;
-  let tungRoad = false; // Tung Tung Town: wooden plank roads knock under the tyres
+  let theme = ''; // a themed town: 'tung' = plank roads knock under the tyres, 'xmas' = sleigh bells jingle as you go
   let plank = 0;
   let eng = null;
   let lastThrottle = 0;
@@ -270,13 +270,24 @@ export function createAudio() {
     }
     lastPud = pw;
     // plank roads: a hollow wooden "tung" at every board seam (every 3.2 m), faster as you go
-    if (tungRoad && c.speed > 2) {
+    if (theme === 'tung' && c.speed > 2) {
       plank += c.speed * dt;
       if (plank > 3.2) {
         plank %= 3.2;
         const v = clamp(c.speed / 40, 0, 1);
         tone(150 + v * 60 + Math.random() * 20, 0.07, 0.05 + v * 0.06, 'sine', 0, 0.6);
         burst({ freq: 800 + v * 300, q: 3, type: 'bandpass', gain: 0.03 + v * 0.05, len: 0.04 });
+      }
+    }
+    // Christmas Town: sleigh bells shake faster the quicker you go (+ a soft crunch of snow)
+    if (theme === 'xmas' && c.speed > 2) {
+      plank += c.speed * dt;
+      if (plank > 4.5) {
+        plank %= 4.5;
+        const v = clamp(c.speed / 40, 0, 1);
+        burst({ freq: 6500 + Math.random() * 1500, q: 3, type: 'bandpass', gain: 0.02 + v * 0.03, len: 0.08 });
+        tone(2093 + Math.random() * 60, 0.09, 0.006 + v * 0.008, 'sine');
+        burst({ freq: 900, q: 0.6, gain: 0.015 + v * 0.02, len: 0.06 });
       }
     }
     if (rain) {
@@ -347,7 +358,16 @@ export function createAudio() {
       if (big) tone(1760, 0.3, 0.07, 'triangle', 0.22);
     },
     link(mult) {
-      if (tungRoad) {
+      if (theme === 'xmas') {
+        // Christmas Town: a little bell chime per multiplier step, up the scale
+        const notes = [784, 880, 988, 1175, 1319];
+        for (let i = 0; i < Math.min(mult, 5); i++) {
+          tone(notes[i], 0.22, 0.07, 'triangle', i * 0.1);
+          burst({ freq: 7000, q: 2, type: 'bandpass', gain: 0.04, len: 0.08, at: i * 0.1 });
+        }
+        return;
+      }
+      if (theme === 'tung') {
         // Tung Tung Town: one wooden knock per multiplier step (×3 = TUNG TUNG TUNG)
         for (let i = 0; i < Math.min(mult, 5); i++) {
           tone(230, 0.1, 0.18, 'sine', i * 0.12, 0.55);
@@ -418,6 +438,6 @@ export function createAudio() {
     eng.jbg.gain.setTargetAtTime(0, t, 0.05);
     rain?.wg.gain.setTargetAtTime(0, t, 0.1);
   }
-  const setTung = (v) => (tungRoad = !!v);
-  return { start, update, sfx, setOn, quiet, setRain, thunder, setCar, setTung };
+  const setTheme = (th) => (theme = th || '');
+  return { start, update, sfx, setOn, quiet, setRain, thunder, setCar, setTheme };
 }

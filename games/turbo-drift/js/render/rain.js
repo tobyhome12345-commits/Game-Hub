@@ -49,6 +49,7 @@ export function createRain(U) {
     uWind: { value: new Vector3(1.6, 0, 0.8) },
     uDensity: { value: 0.5 }, // share of the drops shown (0–1)
     uBright: { value: 1 },
+    uSnow: { value: 0 }, // 1 = Christmas Town: slow, fluttering snowflakes instead of rain streaks
   };
   const mat = new ShaderMaterial({
     uniforms,
@@ -71,28 +72,31 @@ export function createRain(U) {
       uniform vec3 uWind;
       uniform float uDensity;
       uniform float uBright;
+      uniform float uSnow;
       varying vec3 vC;
       varying vec2 vQ;
       const float BOX = 44.;   // metres across
       const float H = 26.;     // metres tall
       void main(){
         if (aSeed.w > uDensity) { gl_Position = vec4(0., 0., 2., 1.); return; }
-        float fall = 10. + fract(aSeed.x * 91.7) * 3.;
+        bool SN = uSnow > .5;
+        float fall = SN ? 1.3 + fract(aSeed.x * 91.7) * .9 : 10. + fract(aSeed.x * 91.7) * 3.;
         vec3 v = vec3(uWind.x, -fall, uWind.z);
         vec3 p;
         p.y = uCenter.y - 6. + mod(aSeed.y * H - uTime * fall, H);
         vec2 base = aSeed.xz * BOX + uWind.xz * uTime;
         p.xz = uCenter.xz + (fract((base - uCenter.xz) / BOX) - .5) * BOX;
+        if (SN) p.xz += vec2(sin(uTime * 1.3 + aSeed.y * 40.), cos(uTime * 1.1 + aSeed.x * 37.)) * .7; // flutter
         // the streak: where the drop was a moment ago, seen from the moving camera
         vec3 rel = v - uCamVel;
         float L = clamp(length(rel) * .028, .35, 2.6);
-        vec3 tail = p - normalize(rel) * L;
+        vec3 tail = SN ? p + vec3(0., .06, 0.) : p - normalize(rel) * L;
         vec4 a = viewMatrix * vec4(p, 1.);
         vec4 b = viewMatrix * vec4(tail, 1.);
         vec3 ax = b.xyz - a.xyz;
         vec3 side = normalize(cross(ax, a.xyz + vec3(0., 0., 1e-3)));
         float d = -a.z;
-        float w = .006 + d * .0009; // never thinner than ~a pixel
+        float w = SN ? .03 + d * .0012 : .006 + d * .0009; // never thinner than ~a pixel
         vec4 q = mix(a, b, aCorner.y);
         q.xyz += side * aCorner.x * w;
         gl_Position = projectionMatrix * q;
@@ -105,7 +109,7 @@ export function createRain(U) {
         float fd = dot(rr, F);
         float lat = abs(dot(rr, vec2(F.y, -F.x)));
         float head = step(0., fd) * (1. - smoothstep(.3, .75, lat / max(fd, .1))) / (1. + fd * fd * .004) * step(p.y, 3.5) * uHead.w;
-        vec3 c = vec3(.13, .14, .22) + lm * 1.15 + uHead.rgb * head * 3.4 + uFlash * vec3(.6, .65, 1.);
+        vec3 c = (SN ? vec3(.5, .53, .62) : vec3(.13, .14, .22)) + lm * 1.15 + uHead.rgb * head * 3.4 + uFlash * vec3(.6, .65, 1.);
         float fade = smoothstep(.8, 3., d) * (1. - smoothstep(BOX * .3, BOX * .5, d));
         fade *= step(0., p.y); // nothing below the road
         fade *= 1. - smoothstep(uFog.x * 1.5, uFog.y, d);

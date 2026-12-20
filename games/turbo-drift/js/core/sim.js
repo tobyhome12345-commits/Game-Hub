@@ -29,7 +29,7 @@ export function createSim(track, opts = {}) {
     events: [],
     contact: { scrape: 0, impact: 0, x: 0, z: 0, nx: 0, nz: 0 },
     left: 0, // deepest overlap after the last step (tests)
-    wood: !!opts.wood, // Tung Tung Town's plank roads (surface.js ROAD.wood): slick, never puddled
+    road: opts.road || '', // a themed road: 'wood' (Tung Tung Town) / 'snow' (Christmas Town), see surface.js ROAD; slick, never puddled
     wet: opts.wet || 0, // the road: 0 = dry (sunny day) … 1 = soaked (rainy night); see surface.js
   };
   const sp = track.spawn || { x: 0, z: 0, h: 0 };
@@ -46,7 +46,7 @@ export function stepSim(S, inp, dt = STEP) {
   const h = dt / n;
   let left = 0;
   for (let i = 0; i < n; i++) {
-    sampleSurface(c, S.wet, S.wood);
+    sampleSurface(c, S.wet, S.road);
     stepCar(c, inp, h);
     left = Math.max(left, collideCar(c, S.track, ct));
   }

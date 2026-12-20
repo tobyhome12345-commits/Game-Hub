@@ -54,11 +54,11 @@ const CAR_IDS = args.car ? String(args.car).split(',') : Object.keys(CARS);
 for (const id of CAR_IDS) if (!CARS[id] || !TARGETS[id]) throw new Error(`no vehicle / targets for "${id}"`);
 let CAR = DEFAULT_CAR; // the vehicle under test
 // road surface: --wet = soaked rainy-night road only, --dry = sunny dry road only, default = both
-//  --wood = Tung Tung Town's polished plank road only (slick like a road ROAD.wood wet, no puddles)
-const WOOD = !!args.wood;
-const SURFACES = WOOD ? [ROAD.wood] : args.wet ? [1] : args.dry ? [0] : [0, 1];
+//  --wood / --snow = a themed road only (Tung Tung Town's planks / Christmas Town's snow: slick like a road ROAD[kind] wet, no puddles)
+const WOOD = args.wood ? 'wood' : args.snow ? 'snow' : '';
+const SURFACES = WOOD ? [ROAD[WOOD]] : args.wet ? [1] : args.dry ? [0] : [0, 1];
 let WET = 0; // how wet the road is for the run in progress (0 dry … 1 soaked)
-const createSim = (track, opts = {}) => makeSim(track, { ...opts, wet: WOOD ? 0 : WET, wood: WOOD && WET > 0 });
+const createSim = (track, opts = {}) => makeSim(track, { ...opts, wet: WOOD ? 0 : WET, road: WET > 0 ? WOOD : '' });
 // wet targets: same top speed, but slower off the line (wheelspin) and longer stops
 // (top speed a bit lower: water in the puddles drags at the tyres)
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -141,7 +141,7 @@ function fuzzDrive(S, r, secs, add) {
 }
 for (const wet of SURFACES) {
 WET = wet;
-console.log(`\n=========== ${WOOD ? 'WOOD ROAD (Tung Tung Town)' : wet ? 'WET ROAD (rainy neon night)' : 'DRY ROAD (sunny day)'} ===========`);
+console.log(`\n=========== ${WOOD === 'wood' ? 'WOOD ROAD (Tung Tung Town)' : WOOD ? 'SNOW ROAD (Christmas Town)' : wet ? 'WET ROAD (rainy neon night)' : 'DRY ROAD (sunny day)'} ===========`);
 for (CAR of CAR_IDS) {
 const TG = wet ? wetT(TARGETS[CAR]) : TARGETS[CAR];
 const TT = CARS[CAR].T;
