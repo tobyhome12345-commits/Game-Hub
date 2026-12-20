@@ -10,7 +10,7 @@ import { Mesh, SphereGeometry, ShaderMaterial, BackSide } from 'three';
 
 export function makeSky(U) {
   const m = new ShaderMaterial({
-    uniforms: { uSkyK: U.uSkyK, uTime: U.uTime, uFlash: U.uFlash, uTop: U.uSkyTop, uHor: U.uSkyHor, uFogCol: U.uFogCol, uRain: U.uRain, uDay: U.uDay, uTung: U.uTung, uXmas: U.uXmas, uHuss: U.uHuss, uSunDir: U.uSunDir },
+    uniforms: { uSkyK: U.uSkyK, uTime: U.uTime, uFlash: U.uFlash, uTop: U.uSkyTop, uHor: U.uSkyHor, uFogCol: U.uFogCol, uRain: U.uRain, uDay: U.uDay, uTung: U.uTung, uXmas: U.uXmas, uHuss: U.uHuss, uHall: U.uHall, uSunDir: U.uSunDir },
     vertexShader: /* glsl */ `
       varying vec3 vD;
       void main(){
@@ -30,6 +30,7 @@ export function makeSky(U) {
       uniform float uTung;
       uniform float uXmas;
       uniform float uHuss;
+      uniform float uHall;
       uniform vec3 uSunDir;
       varying vec3 vD;
       float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -51,7 +52,7 @@ export function makeSky(U) {
         cc *= mix(vec3(1.), vec3(1.2, .82, .78), uTung); // dawn: pink-gold clouds
         col = mix(col, cc, cl * .92);
         // the sun itself (dimmed when a cloud passes)
-        col += mix(vec3(1., .96, .9), vec3(1., .62, .3), uTung) * smoothstep(.99955, .9999, sd) * 40. * (1. - cl * .85);
+        col += mix(vec3(1., .96, .9), vec3(1., .62, .3), uTung) * smoothstep(.99955, .9999, sd) * 40. * (1. - cl * .85) * (1. - uHall);
         col += vec3(1., .5, .25) * pow(sd, 4.) * .25 * uTung; // a big orange glow round the dawn sun
         // Christmas dusk: heavy snow clouds, stars peeking through the gaps
         col = mix(col, mix(cc * .45, col, .5), uXmas * .5);
@@ -66,6 +67,29 @@ export function makeSky(U) {
             col += vec3(1., .35 + .3 * sin(fi * 2.), .85) * beam * .35;
           }
           col += step(.9988, h21(floor(d.xz / max(y, .05) * 260.))) * smoothstep(.25, .55, y) * (1. - cl) * .6;
+        }
+        // Pumpkin Hollow: dark ragged clouds, a huge cratered moon where the sun would be, stars, bats flapping past it
+        if (uHall > .5) {
+          col = mix(col, cc * vec3(.22, .2, .3), cl * .85);
+          vec3 R = normalize(cross(uSunDir, vec3(0., 1., 0.)));
+          vec3 Up = cross(R, uSunDir);
+          vec2 m = vec2(dot(d, R), dot(d, Up)) / max(sd, .01);
+          float md = length(m);
+          float disc = 1. - smoothstep(.068, .072, md);
+          float crater = .82 + .18 * noise(m * 60.) - .12 * smoothstep(.5, .7, noise(m * 22. + 3.));
+          col = mix(col, vec3(1.25, 1.18, .95) * crater, disc * step(0., dot(d, uSunDir)) * (1. - cl * .6));
+          col += vec3(.5, .45, .35) * exp(-md * 9.) * .4 * step(0., dot(d, uSunDir)); // moon glow
+          col += step(.9986, h21(floor(d.xz / max(y, .05) * 260.))) * smoothstep(.15, .45, y) * (1. - cl) * .8;
+          for (int i = 0; i < 4; i++) {
+            float fi = float(i);
+            vec2 b = vec2(sin(uTime * (.11 + fi * .03) + fi * 2.1) * .16, .02 + cos(uTime * (.09 + fi * .02) + fi) * .06);
+            vec2 q = (m - b) * (55. + fi * 12.);
+            float flap = sin(uTime * (9. + fi) + fi * 3.);
+            float w = abs(q.x);
+            float yy = q.y - w * w * .35 * flap + w * .25;
+            float bat = step(w, 1.3) * step(abs(yy), .22 * (1.3 - w) + .06) + step(length(q * vec2(1.6, 1.)), .22);
+            col = mix(col, vec3(.02, .015, .03), min(bat, 1.) * step(0., dot(d, uSunDir)));
+          }
         }
         // haze at the horizon (= the fog colour, so the city melts into it)
         return mix(col, uFogCol, smoothstep(.12, -.02, y));

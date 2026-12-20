@@ -61,6 +61,7 @@ export function sharedUniforms() {
     uDay: { value: 0 }, // 0 = neon night, 1 = sunny day
     uTung: { value: 0 }, // 1 = Tung Tung Town (on top of uDay): wooden city, plank roads, dawn light
     uHuss: { value: 0 }, // 1 = Huss Valley (on top of uDay): a party town at dusk, running-track roads, disco lights
+    uHall: { value: 0 }, // 1 = Pumpkin Hollow (on top of uDay): a Halloween town under the moon, leafy roads, flickering lanterns
     uXmas: { value: 0 }, // 1 = Christmas Town (on top of uDay): snow, festive paint, twinkling lights at dusk
     uSunDir: { value: SUN_DIR.clone() },
     uSunCol: { value: new Color(1, 0.93, 0.82).multiplyScalar(3) },
@@ -155,6 +156,7 @@ uniform float uDay;
 uniform float uTung;
 uniform float uXmas;
 uniform float uHuss;
+uniform float uHall;
 uniform vec3 uSunDir;
 uniform vec3 uSunCol;
 uniform vec3 uBounce;
@@ -277,6 +279,37 @@ vec3 hussCol(vec3 c, int st){
   if (st == 15) return vec3(.85, .85, .9);
   if (st == 16) return h < .5 ? vec3(1., .25, .65) : vec3(.15, .9, 1.);
   return dayCol(c, st);
+}
+// Pumpkin Hollow: spooky paint (charcoal stone, deep purple, moss green, rotting timber), slate roofs,
+// cobbled pavements, orange / purple / poison-green lights
+vec3 hallCol(vec3 c, int st){
+  float l = dot(c, vec3(.2126, .7152, .0722));
+  float h = fract(c.r * 13.1 + c.g * 7.7 + c.b * 3.3);
+  bool wall = st == 0 || st == 2 || st == 3 || st == 5;
+  if (wall || st == 14) return (h < .3 ? vec3(.17, .16, .17) : h < .55 ? vec3(.2, .1, .26) : h < .8 ? vec3(.11, .16, .1) : vec3(.24, .15, .09)) * (.8 + .4 * clamp(l * 2., 0., 1.));
+  if (st == 6) return vec3(.08, .07, .1); // slate
+  if (st == 7) return vec3(.2, .19, .19); // cobbles
+  if (st == 15) return vec3(.28, .26, .26);
+  if (st == 16) return h < .5 ? vec3(.85, .38, .06) : vec3(.3, .1, .4);
+  if (st == 17) return vec3(.5, .2, .05);
+  if (st == 10) return h < .45 ? vec3(1., .5, .1) : h < .75 ? vec3(.62, .25, 1.) : vec3(.4, 1., .25);
+  return dayCol(c, st);
+}
+// fallen autumn leaves scattered over a surface: rgb = leaf colour, a = how much leaf is here
+vec4 leaves(vec2 p, float dens){
+  vec2 q = p * 2.4;
+  vec2 id = floor(q);
+  vec2 f = fract(q) - .5;
+  float hh = h21(id);
+  float a = hh * 6.2832;
+  f = mat2(cos(a), -sin(a), sin(a), cos(a)) * f;
+  float e = length(f * vec2(1., 2.1));
+  float patchK = smoothstep(.3, .65, fbm(p * .07 + 11.));
+  float on = step(1. - dens * (.35 + .65 * patchK), fract(hh * 7.3));
+  float k = (1. - smoothstep(.27, .33, e)) * on;
+  float c = h21(id + 3.7);
+  vec3 col = c < .4 ? vec3(.5, .16, .03) : c < .7 ? vec3(.55, .34, .04) : c < .88 ? vec3(.34, .07, .03) : vec3(.24, .15, .07);
+  return vec4(col * (.75 + .4 * h21(id + 9.1)), k);
 }
 vec3 rainbow(float t){ return clamp(abs(fract(t + vec3(0., .667, .333)) * 6. - 3.) - 1., 0., 1.); }
 // wooden planks: boards along u (w m wide, about 3.2 m long, staggered)
@@ -425,7 +458,8 @@ void main(){
   bool TT = uTung > .5;
   bool XM = uXmas > .5;
   bool HU = uHuss > .5;
-  vec3 vc = TT ? tungCol(vCol.rgb, st) : XM ? xmasCol(vCol.rgb, st) : HU ? hussCol(vCol.rgb, st) : D ? dayCol(vCol.rgb, st) : vCol.rgb;
+  bool HW = uHall > .5;
+  vec3 vc = TT ? tungCol(vCol.rgb, st) : XM ? xmasCol(vCol.rgb, st) : HU ? hussCol(vCol.rgb, st) : HW ? hallCol(vCol.rgb, st) : D ? dayCol(vCol.rgb, st) : vCol.rgb;
   vec3 alb = vc;
   vec3 emis = vec3(0.);
   float glassK = 0.;   // sky / city reflection on glass
@@ -588,6 +622,7 @@ void main(){
     alb = vc * t * (1. - gap * .45) * (.85 + .3 * noise(vW.xz * .6));
     if (TT) { vec2 pk = planks(vW.zx, .45, fwidth(vW.zx)); alb = vc * pk.x * (1. - pk.y * .6); }
     if (HU) alb = vc * (.85 + .3 * noise(vW.xz * 7.)) * (1. - gap * .15);
+    if (HW) { vec4 lf = leaves(vW.xz, .7); alb = mix(alb, lf.rgb, lf.a); }
     pud = smoothstep(.6, .66, fbm(vW.xz * .09 + 5.)) * .9;
     rough = .42 - gap * .2;
     wetK = .6 + .3 * gap;
@@ -605,6 +640,7 @@ void main(){
       alb = vec3(.3, .17, .08) * pk.x * (1. - pk.y * .75) * (.85 + .3 * n2);
     }
     if (HU) alb = vec3(.4, .075, .055) * (.82 + .3 * n1) * (.9 + .2 * n2); // red rubber running track
+    if (HW) { vec4 lf = leaves(vW.xz, .55); alb = mix(alb * .8, lf.rgb, lf.a); } // fallen leaves blown over the road
     if (XM) {
       // packed snow, greyer slushy tracks where the traffic runs
       float slush = smoothstep(.42, .62, fbm(vW.xz * vec2(.08, .35))) * .6 + smoothstep(.5, .7, fbm(vW.xz * vec2(.35, .08))) * .6;
@@ -624,6 +660,7 @@ void main(){
     alb = vc * .75 * worn * m;
     if (XM) alb = mix(vec3(.66, .69, .77), alb, .45); // half-buried in snow
     if (HU) alb = vec3(.8) * m; // crisp white track lines
+    if (HW) { vec4 lf = leaves(vW.xz, .55); alb = mix(alb * .7, lf.rgb, lf.a); }
     pud = puddleAt(vW.xz);
     rough = .4;
     wetK = .7;
@@ -633,8 +670,9 @@ void main(){
     if (pat == 1) fl = step(.18, h21(vec2(floor(uTime * 9.), seed * 99.))) * .8 + .2;
     if (pat == 2) fl = .55 + .45 * sin(uTime * 3. + seed * 40.);
     if (XM) fl *= .55 + .45 * sin(uTime * 2.6 + vW.x * 2.1 + vW.z * 1.7 + vW.y * 3.); // fairy lights twinkle
+    if (HW) fl *= .45 + .55 * step(.12, h21(vec2(floor(uTime * 8. + seed * 13.), seed))) * (.8 + .2 * sin(uTime * 11. + seed * 30.)); // lanterns gutter + flicker
     if (HU) vc = rainbow(uTime * .12 + (vW.x + vW.z) * .004 + seed * 3.) * 1.2; // disco: every light cycles the rainbow
-    emis = vc * em * fl * (TT ? .32 : XM ? .8 : HU ? .9 : D ? .04 : 1.);
+    emis = vc * em * fl * (TT ? .32 : XM ? .8 : HU ? .9 : HW ? .85 : D ? .04 : 1.);
     alb = D ? mix(vec3(dot(vc, vec3(.3, .55, .15))), vc, .35) * .45 : vc * .1; // by day: a muted painted trim
   } else if (st == 11) {
     // ---- sign / billboard from the atlas (uv = atlas uv) ----
@@ -667,12 +705,13 @@ void main(){
     if (D && pat == 3) emis *= .5;
     else if (D) {
       alb = clamp(t.rgb * vc, 0., 1.) * .7 + .03;
-      emis *= XM || HU ? .4 : .06; // (Christmas Town / Huss Valley: lit signs at dusk)
+      emis *= XM || HU || HW ? .4 : .06; // (Christmas Town / Huss Valley: lit signs at dusk)
     }
   } else if (st == 12) {
     // ---- grass ----
     alb = vec3(.05, .11, .06) * (.6 + .6 * fbm(vW.xz * .4)) * (.8 + .4 * noise(vW.xz * 6.)) * (D ? 1.25 : 1.);
     if (XM) alb = vec3(.86, .89, .96) * (.9 + .1 * noise(vW.xz * 3.)); // snow fields
+    if (HW) { vec4 lf = leaves(vW.xz, .9); alb = mix(vec3(.13, .11, .05) * (.8 + .4 * noise(vW.xz * 5.)), lf.rgb, lf.a); } // dead grass under a carpet of leaves
     if (HU) alb = vec3(.06, .3, .09) * (.85 + .2 * step(.5, fract(vW.x / 4.))) * (.9 + .15 * noise(vW.xz * 8.)); // striped sports turf
     rough = .85;
     wetK = .25;

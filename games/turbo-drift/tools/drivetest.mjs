@@ -34,6 +34,7 @@ const TARGETS = {
   riot: { t100: [4.4, 6.5], top: [250, 295], brake: [20, 32], power: true, simSpin: true, sim: true },
   ute: { t100: [5.5, 8], top: [200, 240], brake: [20, 34], power: true, simSpin: true, sim: true },
   tung: { t100: [4.8, 7.5], top: [170, 210], brake: [20, 32], power: true, simSpin: true, sim: true },
+  jack: { t100: [5.5, 8], top: [200, 240], brake: [20, 34], power: true, simSpin: true, sim: true },
   huss: { t100: [4.8, 7.5], top: [170, 215], brake: [20, 32], power: true, simSpin: true, sim: true },
   bubble: { t100: [4.8, 8.5], top: [160, 205], brake: [20, 32], power: true, simSpin: true, sim: true },
   tempest: { t100: [3.4, 5], top: [220, 265], brake: [20, 32], power: false, simSpin: false, sim: false },
@@ -56,7 +57,7 @@ for (const id of CAR_IDS) if (!CARS[id] || !TARGETS[id]) throw new Error(`no veh
 let CAR = DEFAULT_CAR; // the vehicle under test
 // road surface: --wet = soaked rainy-night road only, --dry = sunny dry road only, default = both
 //  --wood / --snow = a themed road only (Tung Tung Town's planks / Christmas Town's snow: slick like a road ROAD[kind] wet, no puddles)
-const WOOD = args.wood ? 'wood' : args.snow ? 'snow' : '';
+const WOOD = args.wood ? 'wood' : args.snow ? 'snow' : args.leaves ? 'leaves' : '';
 const SURFACES = WOOD ? [ROAD[WOOD]] : args.wet ? [1] : args.dry ? [0] : [0, 1];
 let WET = 0; // how wet the road is for the run in progress (0 dry … 1 soaked)
 const createSim = (track, opts = {}) => makeSim(track, { ...opts, wet: WOOD ? 0 : WET, road: WET > 0 ? WOOD : '' });
@@ -142,7 +143,7 @@ function fuzzDrive(S, r, secs, add) {
 }
 for (const wet of SURFACES) {
 WET = wet;
-console.log(`\n=========== ${WOOD === 'wood' ? 'WOOD ROAD (Tung Tung Town)' : WOOD ? 'SNOW ROAD (Christmas Town)' : wet ? 'WET ROAD (rainy neon night)' : 'DRY ROAD (sunny day)'} ===========`);
+console.log(`\n=========== ${WOOD === 'wood' ? 'WOOD ROAD (Tung Tung Town)' : WOOD === 'leaves' ? 'LEAF ROAD (Pumpkin Hollow)' : WOOD ? 'SNOW ROAD (Christmas Town)' : wet ? 'WET ROAD (rainy neon night)' : 'DRY ROAD (sunny day)'} ===========`);
 for (CAR of CAR_IDS) {
 const TG = wet ? wetT(TARGETS[CAR]) : TARGETS[CAR];
 const TT = CARS[CAR].T;

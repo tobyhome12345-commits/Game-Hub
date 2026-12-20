@@ -20,7 +20,7 @@
 //  A new vehicle = a new entry in BUILDERS (one per CARS id).
 // =============================================================
 
-import { BoxGeometry, CylinderGeometry, SphereGeometry, TorusGeometry, OctahedronGeometry, BufferGeometry, Color, Vector3, Quaternion } from 'three';
+import { BoxGeometry, CylinderGeometry, ConeGeometry, SphereGeometry, TorusGeometry, OctahedronGeometry, BufferGeometry, Color, Vector3, Quaternion } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { makeShell, framed, archLiner, rod, tube, latheZ, fin } from './carkit.js';
 
@@ -862,6 +862,119 @@ const BUILDERS = {
   },
 
   // ---- Huss Runner (Brainrot Mode): a treadmill on wheels + a runner mid-stride (shirt = the paint colour) ----
+  // ---- Jack-O-Rod (Pumpkin Hollow): a hot-rod frame, a blown V8 out front, a giant glowing jack-o'-lantern body
+  //      and a skeleton in a witch hat at the wheel. The pumpkin stays orange; the paint goes on the fenders + hat band ----
+  jack(k) {
+    const { put, T, paint, trim, chrome, lamp, tail, rev } = k;
+    const R = T.wheelR;
+    const ORANGE = '#e8701a';
+    const BONE = '#ece6d6';
+    const GLOWO = new Color('#ff8c1a').multiplyScalar(2.6);
+    const GHOST = new Color('#7dff6a').multiplyScalar(2.2);
+    // the frame: two rails, axle beams, a crossbar at each end
+    for (const sx of [-1, 1]) put(rb(0.1, 0.12, 4.1, 0.02), trim, sx * 0.36, 0.34, -0.15, 0, 0, 0, '#141418');
+    for (const z of [T.a, -T.b]) put(cylX(0.045, 1.5, 10), chrome, 0, R, z, 0, 0, 0);
+    for (const z of [1.95, -2.15]) put(rb(0.9, 0.08, 0.1, 0.02), trim, 0, 0.36, z, 0, 0, 0, '#141418');
+    // cycle fenders over all four wheels (paint)
+    for (const sx of [-1, 1])
+      for (const [z, w] of [[T.a, 0.05], [-T.b, 0.07]]) put(new TorusGeometry(R + 0.09, w, 6, 22, Math.PI * 0.95), paint, sx * (T.halfW - 0.13), R, z, 0, Math.PI / 2, 0.08);
+    // the engine: block, chrome blower + bug-catcher scoop, rocker covers, headers into side pipes
+    put(rb(0.5, 0.36, 0.72, 0.04), trim, 0, 0.62, 1.12, 0, 0, 0, '#2a2a30');
+    for (const sx of [-1, 1]) put(rb(0.1, 0.08, 0.66, 0.03), chrome, sx * 0.2, 0.84, 1.12, 0, 0, sx * -0.4);
+    put(rb(0.34, 0.2, 0.5, 0.05), chrome, 0, 0.98, 1.1);
+    for (let i = 0; i < 6; i++) put(box(0.35, 0.012, 0.02), trim, 0, 0.98 + (i - 2.5) * 0.028, 1.36, 0, 0, 0, '#8a8e98');
+    put(rb(0.28, 0.2, 0.3, 0.04), chrome, 0, 1.18, 1.18, -0.1, 0, 0);
+    put(box(0.22, 0.12, 0.01), trim, 0, 1.19, 1.335, -0.1, 0, 0, GAP);
+    for (const sx of [-1, 1]) {
+      for (let i = 0; i < 4; i++) {
+        const z = 0.86 + i * 0.17;
+        put(rod([sx * 0.26, 0.6, z], [sx * 0.44, 0.42, z - 0.1], 0.024, 6), chrome, 0, 0, 0, 0, 0, 0);
+      }
+      put(rod([sx * 0.46, 0.4, 1.4], [sx * 0.5, 0.32, -2.05], 0.045, 10), chrome, 0, 0, 0, 0, 0, 0);
+      put(cylZ(0.055, 0.06, 0.12, 12, true), chrome, sx * 0.5, 0.32, -2.1);
+    }
+    // the classic rod grille shell up front + headlamps on stalks
+    grille(k, 0, 0.66, 1.72, 0.4, 0.46, 8, { frame: CHROME, t: 0.045 });
+    const heads = [];
+    for (const sx of [-1, 1]) {
+      put(rod([sx * 0.25, 0.66, 1.66], [sx * 0.5, 0.8, 1.66], 0.02, 6), chrome, 0, 0, 0, 0, 0, 0);
+      put(new SphereGeometry(0.12, 14, 10).scale(1, 1, 0.8), chrome, sx * 0.52, 0.8, 1.62);
+      roundLamp(k, sx * 0.52, 0.8, 1.7, 0.095, HEAD, 0, 0, 1);
+      heads.push([sx * 0.52, 0.8, 1.76]);
+    }
+    // the giant jack-o'-lantern body: a ribbed pumpkin sitting on the frame
+    const PZ = -0.42;
+    const PY = 1.0;
+    const PR = 0.82;
+    const PH = 0.64;
+    const pg = new SphereGeometry(1, 30, 18);
+    const pp = pg.attributes.position;
+    for (let i = 0; i < pp.count; i++) {
+      const x = pp.getX(i);
+      const y = pp.getY(i);
+      const z = pp.getZ(i);
+      const rib = 1 + 0.05 * Math.cos(10 * Math.atan2(x, z)) * (1 - y * y);
+      const dimple = 1 - 0.18 * Math.max(0, Math.abs(y) - 0.75) / 0.25;
+      pp.setXYZ(i, x * PR * rib, y * PH * dimple, z * PR * rib);
+    }
+    pg.computeVertexNormals();
+    put(pg, trim, 0, PY, PZ, 0, 0, 0, ORANGE);
+    // the carved face, glowing from inside: triangle eyes + nose, a jagged grin
+    const front = (x, y) => PZ + PR * Math.sqrt(Math.max(0, 1 - (x / PR) ** 2 - ((y - PY) / PH) ** 2));
+    for (const sx of [-1, 1]) {
+      const x = sx * 0.26;
+      put(cylZ(0.13, 0.13, 0.1, 3), lamp, x, 1.2, front(x, 1.2), 0, sx * 0.32, Math.PI, GLOWO);
+    }
+    put(cylZ(0.07, 0.07, 0.1, 3), lamp, 0, 1.03, front(0, 1.03), 0, 0, Math.PI, GLOWO);
+    for (let i = -3; i <= 3; i++) {
+      const x = i * 0.085;
+      const y = 0.86 + 0.13 * (x / 0.3) ** 2;
+      const h = i % 2 ? 0.07 : 0.12;
+      put(box(0.08, h, 0.1), lamp, x, y, front(x, y), 0, Math.atan2(x, 0.8), 0, GLOWO);
+    }
+    // the top is cut open (dark inside, a lighter rim); the lid with its stem lies on the back
+    put(new CylinderGeometry(0.4, 0.4, 0.02, 22), trim, 0, PY + PH * 0.9, PZ, 0, 0, 0, '#2a0e02');
+    put(new TorusGeometry(0.4, 0.025, 6, 22), trim, 0, PY + PH * 0.9, PZ, Math.PI / 2, 0, 0, '#f2a050');
+    put(new SphereGeometry(0.4, 16, 6, 0, Math.PI * 2, 0, 0.9).scale(1, 0.45, 1), trim, 0.05, 1.25, -1.28, -1.1, 0, 0.2, ORANGE);
+    put(rod([0.05, 1.42, -1.42], [0.1, 1.55, -1.5], 0.04, 7), trim, 0, 0, 0, 0, 0, 0, '#5a4a20');
+    // the skeleton driver: ribcage, spine, skull with glowing green eyes, bony arms on the wheel
+    put(rb(0.34, 0.34, 0.2, 0.08), trim, 0, 1.82, -0.5, 0.1, 0, 0, BONE);
+    for (let i = 0; i < 3; i++) put(box(0.35, 0.025, 0.21), trim, 0, 1.73 + i * 0.08, -0.5, 0.1, 0, 0, '#1a1410');
+    put(rod([0, 1.6, -0.6], [0, 2.0, -0.56], 0.03, 6), trim, 0, 0, 0, 0, 0, 0, BONE);
+    put(new SphereGeometry(0.15, 16, 12).scale(1, 1.05, 1.05), trim, 0, 2.14, -0.47, 0, 0, 0, BONE);
+    put(rb(0.18, 0.07, 0.14, 0.03), trim, 0, 2.0, -0.42, 0, 0, 0, BONE);
+    for (const sx of [-1, 1]) {
+      put(new SphereGeometry(0.045, 10, 8), trim, sx * 0.058, 2.15, -0.34, 0, 0, 0, '#100c08');
+      put(new SphereGeometry(0.018, 8, 6), lamp, sx * 0.058, 2.15, -0.31, 0, 0, 0, GHOST);
+      const sh = [sx * 0.2, 1.95, -0.52];
+      const el = [sx * 0.28, 1.72, -0.3];
+      const ha = [sx * 0.15, 1.82, -0.06];
+      put(rod(sh, el, 0.024, 6), trim, 0, 0, 0, 0, 0, 0, BONE);
+      put(rod(el, ha, 0.02, 6), trim, 0, 0, 0, 0, 0, 0, BONE);
+      put(new SphereGeometry(0.035, 8, 6), trim, ...el, 0, 0, 0, BONE);
+      put(new SphereGeometry(0.04, 8, 6), trim, ...ha, 0, 0, 0, BONE);
+    }
+    put(new SphereGeometry(0.02, 6, 4).scale(1, 1.4, 1), trim, 0, 2.08, -0.33, 0, 0, 0, '#100c08');
+    for (let i = -2; i <= 2; i++) put(box(0.022, 0.03, 0.01), trim, i * 0.03, 2.03, -0.35, 0, 0, 0, '#f8f4ea');
+    // the steering wheel + column
+    put(new TorusGeometry(0.15, 0.018, 6, 20), trim, 0, 1.82, -0.04, -0.5, 0, 0, '#1a1a1e');
+    put(rod([0, 1.82, -0.04], [0, 1.3, 0.38], 0.022, 6), chrome, 0, 0, 0, 0, 0, 0);
+    // a witch hat (brim + bent cone), its band in the paint colour
+    put(new CylinderGeometry(0.3, 0.3, 0.02, 22), trim, 0, 2.28, -0.48, -0.12, 0, 0, '#22102e');
+    put(new CylinderGeometry(0.155, 0.16, 0.06, 18), paint, 0, 2.32, -0.49, -0.12, 0, 0);
+    put(new ConeGeometry(0.15, 0.38, 16), trim, 0, 2.53, -0.52, -0.12, 0, 0, '#22102e');
+    put(new ConeGeometry(0.06, 0.18, 10), trim, 0, 2.76, -0.62, -0.6, 0, 0, '#22102e');
+    // rear: round tail lamps on the crossbar, reverse lamps, the plate
+    const tails = [];
+    for (const sx of [-1, 1]) {
+      roundLamp(k, sx * 0.34, 0.48, -2.18, 0.07, 'tail', 0, 0, -1);
+      put(box(0.06, 0.04, 0.02), rev, sx * 0.16, 0.44, -2.2);
+      tails.push([sx * 0.34, 0.48, -2.25]);
+    }
+    plate(k, 0.5, -2.21, -1, 0.26, 0.08);
+    return { heads, tails, wheel: { spokes: 5, spoke: '#ff7a1a', lip: '#15151a', caliper: '#7dff3d' } };
+  },
+
   huss(k) {
     const { put, T, paint, trim, chrome, tail, rev } = k;
     const BASE = '#2a2c34';

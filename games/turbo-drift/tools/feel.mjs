@@ -39,7 +39,7 @@ const args = Object.fromEntries(
 const only = args.only ? String(args.only).split(',') : null;
 const HS = args.handling === 'both' || !args.handling ? Object.keys(HANDLING) : String(args.handling).split(',');
 const V = !!args.verbose;
-const WOOD = args.wood ? 'wood' : args.snow ? 'snow' : ''; // --wood / --snow = a themed road (judged like the wet road)
+const WOOD = args.wood ? 'wood' : args.snow ? 'snow' : args.leaves ? 'leaves' : ''; // --wood / --snow = a themed road (judged like the wet road)
 const WET = args.wet || WOOD ? 1 : 0;
 const CAR_IDS = !args.car ? ['aurora'] : args.car === 'all' ? Object.keys(CARS) : String(args.car).split(',');
 let CAR = 'aurora';

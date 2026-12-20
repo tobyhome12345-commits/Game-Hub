@@ -167,6 +167,64 @@ function husser(v) {
   }
   return g.geometry();
 }
+// a spooky dead tree (Pumpkin Hollow): a crooked trunk, bare twisted branches, glowing eyes in a hollow, and
+// things hanging off the branches (v 0: two jack-o'-lanterns, v 1: a ghost + a lantern). Faces the road (+z).
+// Below 1.45 m only the trunk (r ≤ 0.22, inside the hitbox); everything hanging stays above 1.6 m.
+function spookyTree(v) {
+  const g = makeBuilder(1024);
+  const F = ST.figure;
+  const bark = O(F, '#3a2e2a');
+  const twig = O(F, '#2a201e');
+  const t = [[0, 0, 0], [0.06, 1.3, 0], [-0.12, 2.3, 0.05], [0.08, 3.4, -0.06], [-0.05, 4.2, 0]];
+  const tr = [0.22, 0.18, 0.14, 0.1, 0.05];
+  for (let i = 0; i < t.length - 1; i++) limb(g, t[i], t[i + 1], tr[i], tr[i + 1], bark, 7);
+  // roots flaring into the ground (low + inside the hitbox)
+  for (let k = 0; k < 4; k++) {
+    const a = k * 1.57 + 0.4;
+    limb(g, [Math.sin(a) * 0.08, 0.35, Math.cos(a) * 0.08], [Math.sin(a) * 0.3, 0.0, Math.cos(a) * 0.3], 0.09, 0.03, twig, 5);
+  }
+  // branches: [start on the trunk, elbow, tip]; tips hook up / droop like claws
+  const flip = v ? -1 : 1;
+  const br = [
+    [[-0.1, 2.2, 0.04], [flip * 0.9, 2.7, 0.3], [flip * 1.55, 3.3, 0.5]],
+    [[0.0, 2.6, 0.0], [-flip * 0.85, 3.0, -0.2], [-flip * 1.45, 2.9, -0.55]],
+    [[0.05, 3.2, -0.05], [flip * 0.6, 3.8, -0.5], [flip * 0.8, 4.5, -0.9]],
+    [[0.04, 3.4, -0.06], [-flip * 0.5, 4.0, 0.4], [-flip * 0.95, 4.6, 0.55]],
+  ];
+  for (const [a, b, c] of br) {
+    limb(g, a, b, 0.09, 0.06, bark, 6);
+    limb(g, b, c, 0.06, 0.025, twig, 5);
+    // a couple of twigs off each elbow
+    limb(g, b, [b[0] * 1.2, b[1] + 0.55, b[2] + 0.35], 0.03, 0.01, twig, 4);
+    limb(g, [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2, (b[2] + c[2]) / 2], [c[0] * 0.9, c[1] - 0.35, c[2] * 1.3 + 0.2], 0.025, 0.01, twig, 4);
+  }
+  // a hollow with two glowing eyes peeking out
+  g.addGeometry(new CircleGeometry(0.11, 10), O(F, '#0a0606'), (p, n) => [[p[0] - 0.06, 1.95 + p[1] * 1.4, 0.18], n]);
+  for (const sx of [-1, 1]) g.addGeometry(new CircleGeometry(0.022, 6), O(ST.neon, '#fff23a', { em: 3 }), (p, n) => [[-0.06 + sx * 0.04 + p[0], 1.97 + p[1], 0.19], n]);
+  // hanging things: a rope from a branch, then a jack-o'-lantern (or a ghost)
+  const lantern = (x, y, z) => {
+    limb(g, [x, y, z], [x, y - 0.45, z], 0.012, 0.012, twig, 4);
+    const body = new IcosahedronGeometry(0.24, 1);
+    g.addGeometry(body, O(F, '#e06a14'), (p, n) => [[x + p[0] * (1 + 0.06 * Math.cos(Math.atan2(p[0], p[2]) * 8)), y - 0.66 + p[1] * 0.8, z + p[2]], n]);
+    limb(g, [x, y - 0.47, z], [x + 0.02, y - 0.4, z], 0.035, 0.03, O(F, '#4a3a18'), 5);
+    const glow = O(ST.neon, '#ff8a1a', { em: 2.6 });
+    for (const sx of [-1, 1]) g.addGeometry(new CircleGeometry(0.06, 3), glow, (p, n) => [[x + sx * 0.08 + p[0], y - 0.6 + p[1], z + 0.235], n]);
+    g.addGeometry(new CircleGeometry(0.1, 6), glow, (p, n) => [[x + p[0], y - 0.74 + p[1] * 0.35, z + 0.225], n]);
+  };
+  const ghost = (x, y, z) => {
+    limb(g, [x, y, z], [x, y - 0.3, z], 0.012, 0.012, twig, 4);
+    const sheet = new ConeGeometry(0.34, 0.75, 10, 1, true);
+    const white = O(ST.neon, '#e4ecff', { em: 0.35 });
+    g.addGeometry(sheet, white, (p, n) => [[x + p[0], y - 0.78 + p[1], z + p[2]], n]);
+    g.addGeometry(new IcosahedronGeometry(0.22, 1), white, (p, n) => [[x + p[0], y - 0.48 + p[1], z + p[2]], n]);
+    for (const sx of [-1, 1]) g.addGeometry(new CircleGeometry(0.045, 8), O(F, '#101014'), (p, n) => [[x + sx * 0.08 + p[0], y - 0.47 + p[1] * 1.3, z + 0.215], n]);
+    g.addGeometry(new CircleGeometry(0.05, 8), O(F, '#101014'), (p, n) => [[x + p[0], y - 0.6 + p[1] * 1.4, z + 0.2], n]);
+  };
+  lantern(flip * 1.2, 3.0, 0.42);
+  if (v) ghost(flip * 1.2, 2.75, -0.42);
+  else lantern(-flip * 1.15, 2.95, -0.4);
+  return g.geometry();
+}
 function models() {
   const M = {};
   const pole = O(ST.metal, '#3a3c48');
@@ -258,6 +316,8 @@ function models() {
   for (const v of [0, 1]) M['xmas' + v] = xmasTree(v);
   // Huss Valley: every tree is a giant runner mid-stride, panting "huss huss huss" (only shins + shoes below 1.45 m)
   for (const v of [0, 1]) M['huss' + v] = husser(v);
+  // Pumpkin Hollow: every tree is a dead, twisted tree with jack-o'-lanterns / a ghost hanging off it (trunk only below 1.45 m)
+  for (const v of [0, 1]) M['hall' + v] = spookyTree(v);
   // parked car: body, cabin, glass, lights, wheels (tinted per instance)
   g = makeBuilder(512);
   boxP(g, 0, 0.28, 0, 0.92, 2.2, 0.92, O(ST.metal, '#ffffff'));
@@ -329,7 +389,7 @@ export function createProps(track, simProps, U) {
   const scl = new Vector3(1, 1, 1);
   const tmpC = new Color();
   const slot = new Map(); // sim prop → [mesh, index]
-  let theme = ''; // a themed town's trees: '' | 'tung' | 'xmas' (setTheme)
+  let theme = ''; // a themed town's trees: '' | 'tung' | 'huss' | 'xmas' | 'hall' (setTheme)
   let tung = false; // (Tung Tung Tung Sahurs face the road)
   // a Tung Tung Tung Sahur faces the road (down off the kerb) or else the most open way, give or take a little
   function faceOf(it) {
@@ -468,12 +528,12 @@ export function createProps(track, simProps, U) {
   }
   // Tung Tung Town: the trees turn into Tung Tung Tung Sahurs (same instances, hitboxes + shadows; untinted)
   // (Christmas Town: they turn into decorated Christmas trees instead)
-  for (const v of [0, 1]) for (const th of ['tung', 'xmas', 'huss']) geos[th + v].setAttribute('aProp', meshes['tree' + v].geometry.attributes.aProp);
+  for (const v of [0, 1]) for (const th of ['tung', 'xmas', 'huss', 'hall']) geos[th + v].setAttribute('aProp', meshes['tree' + v].geometry.attributes.aProp);
   function setTheme(th = '') {
     th ||= '';
     if (theme === th) return;
     theme = th;
-    tung = th === 'tung' || th === 'huss';
+    tung = th === 'tung' || th === 'huss' || th === 'hall';
     for (const v of [0, 1]) meshes['tree' + v].geometry = geos[(th || 'tree') + v];
     force();
   }

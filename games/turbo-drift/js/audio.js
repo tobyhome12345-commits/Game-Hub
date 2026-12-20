@@ -20,7 +20,7 @@ export function createAudio() {
   let ctx = null;
   let master = null;
   let on = true;
-  let theme = ''; // a themed town: 'tung' = plank roads knock under the tyres, 'xmas' = sleigh bells jingle as you go
+  let theme = ''; // a themed town: 'tung' = plank roads knock under the tyres, 'xmas' = sleigh bells jingle as you go, 'huss' = panting, 'hall' = crunchy leaves
   let plank = 0;
   let eng = null;
   let lastThrottle = 0;
@@ -288,6 +288,15 @@ export function createAudio() {
         huss(0, 0.025 + v * 0.03);
       }
     }
+    // Pumpkin Hollow: dry leaves crunching under the tyres
+    if (theme === 'hall' && c.speed > 2) {
+      plank += c.speed * dt;
+      if (plank > 2.6) {
+        plank %= 2.6;
+        const v = clamp(c.speed / 40, 0, 1);
+        burst({ freq: 3000 + Math.random() * 2500, q: 1.2, type: 'bandpass', gain: 0.012 + v * 0.025, len: 0.05 + Math.random() * 0.05 });
+      }
+    }
     // Christmas Town: sleigh bells shake faster the quicker you go (+ a soft crunch of snow)
     if (theme === 'xmas' && c.speed > 2) {
       plank += c.speed * dt;
@@ -377,6 +386,15 @@ export function createAudio() {
         for (let i = 0; i < Math.min(mult, 5); i++) huss(i * 0.22, 0.1);
         return;
       }
+      if (theme === 'hall') {
+        // Pumpkin Hollow: a spooky music-box note per multiplier step, down a minor scale
+        const notes = [880, 831, 698, 659, 587];
+        for (let i = 0; i < Math.min(mult, 5); i++) {
+          tone(notes[i], 0.32, 0.06, 'triangle', i * 0.13);
+          tone(notes[i] * 1.5, 0.25, 0.015, 'sine', i * 0.13);
+        }
+        return;
+      }
       if (theme === 'xmas') {
         // Christmas Town: a little bell chime per multiplier step, up the scale
         const notes = [784, 880, 988, 1175, 1319];
@@ -428,6 +446,14 @@ export function createAudio() {
         }
         tone(170, 0.22, 0.14, 'triangle', 1.25, 0.9);
         tone(120, 0.38, 0.14, 'triangle', 1.5, 0.75);
+      } else if (kind === 'spooky') {
+        // a haunted organ chord, then a ghost's "wooOOooo" wail
+        for (const f of [147, 175, 220, 294]) tone(f, 1.1, 0.035, 'sawtooth', 0, 0.97);
+        for (let i = 0; i < 3; i++) {
+          tone(330, 0.5, 0.06, 'sine', 0.5 + i * 0.35, 1.6);
+          tone(528, 0.45, 0.05, 'sine', 0.75 + i * 0.35, 0.62);
+        }
+        burst({ freq: 900, q: 0.8, gain: 0.04, len: 1.4, at: 0.5 });
       } else if (kind === 'huss') {
         // "huss huss huss": three hard breaths out, then a gasp in
         for (let i = 0; i < 3; i++) huss(i * 0.3, 0.16);

@@ -87,7 +87,9 @@ const ladderOpen = (i) => rivalOpen(ladder, i) || !!ladder[RIVALS[i].id]?.won;
 //  • Brainrot Mode (one switch + a picker; the pause screen / N key flips between them while driving):
 //     – tung: the Tung Tung Sahur cart in Tung Tung Town (a wooden city, plank roads, sahur dawn)
 //     – huss: the Huss Runner in Huss Valley (a party town at dusk, running-track roads, giant panting runners)
-//  • xmas: the Jingle Ute in Christmas Town (snow, festive houses, twinkling lights, Christmas trees, snowy dusk)
+//  • Holiday Mode (same idea):
+//     – xmas: the Jingle Ute in Christmas Town (snow, festive houses, twinkling lights, Christmas trees, snowy dusk)
+//     – hall: the Jack-O-Rod in Pumpkin Hollow (a Halloween town under the moon, leafy roads, dead trees with jack-o'-lanterns)
 const THEMES = {
   tung: {
     car: 'tung', road: 'wood', prefix: 'TUNG ', horn: 'tung', group: 'brainrot', name: '🪵 Tung Tung Town',
@@ -106,12 +108,20 @@ const THEMES = {
     sky: ['#d0a8f0', '#6a3a70', '#ffb0d0'], exposure: 0.92,
   },
   xmas: {
-    car: 'ute', road: 'snow', prefix: 'SNOWY ', horn: 'jingle', btn: 'xmas-mode',
+    car: 'ute', road: 'snow', prefix: 'SNOWY ', horn: 'jingle', group: 'holiday', name: '🎄 Christmas Town',
     tagline: 'CHRISTMAS TOWN · SNOWY ROADS · CHRISTMAS EVE', cruise: 'Cruise Christmas Town · chain drifts for HO HO HOs',
     roadText: '❄ Packed snow (Christmas Town): very slippery — brake early, and the drifts last forever',
     hello: '🎄 HO HO HO! Welcome to Christmas Town', always: '🎄 Christmas Town is always Christmas Eve',
     calls: { 2: 'HO!', 3: 'HO HO!', 4: 'HO HO HO!', 5: 'MERRY DRIFTMAS!' }, more: 'JINGLE', trans: 'SLEIGH-SITION!', close: 'NICE LIST!',
     sky: ['#b8c8f0', '#c8d0e8', '#ffd0a8'], exposure: 0.9,
+  },
+  hall: {
+    car: 'jack', road: 'leaves', prefix: 'SPOOKY ', horn: 'spooky', group: 'holiday', name: '🎃 Pumpkin Hollow',
+    tagline: 'PUMPKIN HOLLOW · LEAFY ROADS · HALLOWEEN NIGHT', cruise: 'Cruise Pumpkin Hollow · chain drifts for BOOs',
+    roadText: '🍂 Fallen leaves (Pumpkin Hollow): a little slick — the tail steps out easily and slides run long',
+    hello: '🎃 BOO! Welcome to Pumpkin Hollow', always: '🎃 Pumpkin Hollow is always Halloween night',
+    calls: { 2: 'BOO!', 3: 'BOO BOO!', 4: 'SPOOKY!', 5: 'HAPPY HALLOWEEN!' }, more: 'BOO', trans: 'SPOOK-SITION!', close: 'TOO CLOSE TO THE CRYPT!',
+    sky: ['#9a8ad0', '#3a2a40', '#ffa060'], exposure: 0.95,
   },
 };
 const THEME_MODES = new Set(['free', 'score', 'rush', 'zones']);
@@ -119,8 +129,16 @@ const THEME_CARS = new Set(Object.values(THEMES).map((t) => t.car));
 let theme = store.get('theme', null) ?? (store.get('tungMode', false) ? 'tung' : ''); // (old saves: the Tung switch)
 if (!THEMES[theme]) theme = '';
 const TH = () => THEMES[theme] || null;
-const BRAINROT = Object.keys(THEMES).filter((id) => THEMES[id].group === 'brainrot');
-let brainrotPick = BRAINROT.includes(store.get('brainrot', 'tung')) ? store.get('brainrot', 'tung') : 'tung'; // (the last one picked)
+// theme groups: one main-menu switch + a picker each; the pause button / N key flips between the group's towns
+const GROUPS = {
+  brainrot: { btn: 'brainrot-mode', picks: 'brainrot-picks', icon: '🧠', def: 'tung' },
+  holiday: { btn: 'holiday-mode', picks: 'holiday-picks', icon: '🎁', def: 'xmas' },
+};
+const members = (g) => Object.keys(THEMES).filter((id) => THEMES[id].group === g);
+const GROUP = () => TH()?.group || '';
+const nextIn = (g) => { const m = members(g); return m[(m.indexOf(theme) + 1) % m.length]; };
+const groupPick = {}; // (the last town picked in each group, saved under the group's name)
+for (const g in GROUPS) groupPick[g] = members(g).includes(store.get(g, GROUPS[g].def)) ? store.get(g, GROUPS[g].def) : GROUPS[g].def;
 let normalCar = store.get('car', DEFAULT_CAR);
 if (!CARS[normalCar] || carLocked(normalCar) || THEME_CARS.has(normalCar)) normalCar = DEFAULT_CAR;
 let carId = theme ? THEMES[theme].car : normalCar; // the vehicle (garage)
@@ -229,6 +247,7 @@ function applyGraphics() {
   document.body.classList.toggle('tung', theme === 'tung');
   document.body.classList.toggle('xmas', theme === 'xmas');
   document.body.classList.toggle('huss', theme === 'huss');
+  document.body.classList.toggle('hall', theme === 'hall');
   renderTimes();
   // the car + particles use three's fog: keep it matched to the city's
   scene.fog.near = world.fogNear;
@@ -289,7 +308,7 @@ async function setupPost() {
 function tunePost() {
   const day = isDay();
   if (bloomPass) {
-    const xm = theme === 'xmas' || theme === 'huss'; // (Christmas Town's fairy lights / Huss Valley's disco lights glow at dusk)
+    const xm = theme === 'xmas' || theme === 'huss' || theme === 'hall'; // (fairy lights / disco lights / jack-o'-lanterns glow at dusk)
     bloomPass.strength = xm ? 0.55 : day ? 0.35 : 0.6;
     bloomPass.radius = xm ? 0.5 : day ? 0.4 : 0.5;
     bloomPass.threshold = xm ? 1.05 : day ? 1.5 : 0.82;
@@ -525,20 +544,22 @@ function renderTimes() {
   for (const b of box.children) b.classList.toggle('on', b.dataset.time === settings.time);
   const tb = $('time-btn');
   if (tb) {
-    const other = TH()?.group === 'brainrot' ? THEMES[BRAINROT.find((id) => id !== theme)] : null;
-    tb.textContent = other ? `🧠 Switch to ${other.name}` : isDay() ? '🌙 Switch to neon night' : '☀️ Switch to sunny day';
-    tb.hidden = !!theme && !other; // (a themed town has its own fixed time; Brainrot Mode flips between its towns)
+    const g = GROUP();
+    const other = g ? THEMES[nextIn(g)] : null;
+    tb.textContent = other ? `${GROUPS[g].icon} Switch to ${other.name}` : isDay() ? '🌙 Switch to neon night' : '☀️ Switch to sunny day';
+    tb.hidden = !!theme && !other; // (a themed town has its own fixed time; Brainrot / Holiday Mode flip between their towns)
   }
-  $('xmas-mode').classList.toggle('on', theme === 'xmas');
-  const br = TH()?.group === 'brainrot';
-  $('brainrot-mode').classList.toggle('on', br);
-  $('brainrot-picks').hidden = !br;
-  for (const b of $('brainrot-picks').children) b.classList.toggle('on', b.dataset.th === theme);
+  for (const g in GROUPS) {
+    const on = GROUP() === g;
+    $(GROUPS[g].btn).classList.toggle('on', on);
+    $(GROUPS[g].picks).hidden = !on;
+    for (const b of $(GROUPS[g].picks).children) b.classList.toggle('on', b.dataset.th === theme);
+  }
 }
 function toggleTime(fromKey = false) {
-  if (TH()?.group === 'brainrot') {
-    // Brainrot Mode: N / the pause button flips between its towns (+ their cars)
-    setTheme(BRAINROT.find((id) => id !== theme));
+  if (GROUP()) {
+    // Brainrot / Holiday Mode: N / the pause button flips between its towns (+ their cars)
+    setTheme(nextIn(GROUP()));
     return;
   }
   if (theme) {
@@ -713,7 +734,7 @@ function setTheme(th) {
   if (theme === th) return;
   theme = th;
   store.set('theme', theme);
-  if (TH()?.group === 'brainrot') store.set('brainrot', (brainrotPick = theme));
+  if (GROUP()) store.set(GROUP(), (groupPick[GROUP()] = theme));
   if (theme && !THEME_MODES.has(game.mode)) game.mode = 'free';
   const id = theme ? TH().car : normalCar;
   if (id !== carId) swapCar(id);
@@ -724,12 +745,13 @@ function setTheme(th) {
   if (theme) audio.sfx.horn(TH().horn);
   toast(theme ? TH().hello : '🌃 Back to Neon Bay', 2);
 }
-$('xmas-mode').addEventListener('click', () => setTheme(theme === 'xmas' ? '' : 'xmas'));
-$('brainrot-mode').addEventListener('click', () => setTheme(TH()?.group === 'brainrot' ? '' : brainrotPick));
-$('brainrot-picks').addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-th]');
-  if (b) setTheme(b.dataset.th);
-});
+for (const g in GROUPS) {
+  $(GROUPS[g].btn).addEventListener('click', () => setTheme(GROUP() === g ? '' : groupPick[g]));
+  $(GROUPS[g].picks).addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-th]');
+    if (b) setTheme(b.dataset.th);
+  });
+}
 
 function renderModes() {
   const box = $('modes');
@@ -1597,7 +1619,7 @@ if (TEST) {
     game,
     start: () => startDrive(),
     vehicle: (id) => chooseCar(id),
-    theme: (th = '') => setTheme(th), // a themed mode: 'tung' / 'xmas' / '' (off)
+    theme: (th = '') => setTheme(th), // a themed mode: 'tung' / 'huss' / 'xmas' / 'hall' / '' (off)
     get themeOn() { return theme; },
     get studio() {
       return studio;

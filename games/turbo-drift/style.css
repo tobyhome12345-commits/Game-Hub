@@ -2003,3 +2003,15 @@ body.huss .mode.on::before {
 body.huss .logo b {
   color: #ff7ac8;
 }
+/* ---- Pumpkin Hollow (Holiday Mode): pumpkin orange + witchy purple ---- */
+body.hall .mode.on {
+  border-color: rgba(255, 140, 40, 0.75);
+  background: linear-gradient(90deg, rgba(255, 120, 20, 0.16), rgba(150, 60, 220, 0.05));
+}
+body.hall .mode.on::before {
+  background: #ff8a1a;
+  box-shadow: 0 0 10px #ff8a1a;
+}
+body.hall .logo b {
+  color: #ff9a3a;
+}

@@ -24,6 +24,7 @@ export const ROAD = {
   wood: 0.55, // Tung Tung Town's polished plank roads: slides run long
   snow: 0.85, // Christmas Town's packed snow: slipperier still — brake early, drift forever
   track: 0, // Huss Valley's rubber running track: full dry grip
+  leaves: 0.45, // Pumpkin Hollow's roads under fallen autumn leaves: a bit slick, slides run on
 };
 
 // how wet the road is: 0 = dry (sunny day) … 1 = soaked. Night streets stay damp even with the rain off.
